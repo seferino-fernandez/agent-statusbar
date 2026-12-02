@@ -31,6 +31,8 @@ import { BUILTIN_PRESETS } from "../presets/data";
 import type { BuiltinPresetName, PresetConfig } from "../presets/types";
 import { DEFAULT_SEPARATOR } from "../text/styled";
 import {
+  BUILTIN_PALETTES,
+  BUILTIN_THEMES,
   createThemeResolutionCache,
   defaultPalette,
   defaultTheme,
@@ -40,7 +42,7 @@ import {
 } from "../themes";
 import type { ThemeResolutionCache } from "../themes";
 import { recordTheme } from "./themeOverrides";
-import { deepFreeze } from "../platform/primitives";
+import { deepFreeze, isDeepFrozen } from "../platform/primitives";
 import { carryDescriptorMarks, settleAuthoredKeys, settleWrittenAt } from "./types";
 import type {
   Config,
@@ -126,8 +128,40 @@ export function defaultConfig(): Config {
   };
 }
 
+let defaultAgentPanelCache: AgentPanelConfig | undefined;
+function sharedDefaultAgentPanel(): AgentPanelConfig {
+  return (defaultAgentPanelCache ??= deepFreeze(defaultAgentPanel()));
+}
+const EMPTY_AUTHORED_THEME: Config["authoredTheme"] = deepFreeze({
+  palette: {},
+  slots: {},
+  glyphs: {},
+});
+
+/**
+ * Fast structural clone for plain config tables and arrays.
+ *
+ * Avoids `structuredClone` serialization overhead on hot config resolution paths while preserving
+ * primitive values and deeply frozen leaf objects (e.g. `Color`).
+ */
 function clone<T>(value: T): T {
-  return structuredClone(value);
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out: Array<unknown> = [];
+    for (const item of value) {
+      out.push(clone(item));
+    }
+    return out as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) {
+      out[key] = clone((value as Record<string, unknown>)[key]);
+    }
+  }
+  return out as T;
 }
 
 /**
@@ -197,8 +231,10 @@ function applyTheme(config: Config, runtime: PlatformRuntime, themes: ThemeResol
     iconPack: record.iconPack,
     glyphs: record.glyphs,
   });
-  config.theme = clone(resolution.theme);
-  config.palette = clone(resolution.palette);
+  config.theme = isDeepFrozen(resolution.theme) ? resolution.theme : clone(resolution.theme);
+  config.palette = isDeepFrozen(resolution.palette)
+    ? resolution.palette
+    : clone(resolution.palette);
 }
 
 /**
@@ -357,11 +393,16 @@ export function cascade(
   runtime: PlatformRuntime = getDefaultPlatformRuntime(),
   themes: ThemeResolutionCache = createThemeResolutionCache(),
 ): Config {
-  const config = defaultConfig();
-  // Runtime policy is the first operation after static layer zero. Keeping it inside the fold
-  // gives production defaults NO_COLOR without making the pure baseline ambient; `auto` is the
-  // theme an absent `name` selects, below.
-  config.color = defaultColorEnabled(runtime);
+  const hasLinesScope = scopes.some((scope) => scope.layout?.lines !== undefined);
+  const config: Config = {
+    color: defaultColorEnabled(runtime),
+    separator: DEFAULT_SEPARATOR,
+    theme: defaultTheme,
+    palette: defaultPalette,
+    authoredTheme: EMPTY_AUTHORED_THEME,
+    lines: hasLinesScope ? [] : defaultConfig().lines,
+    agentPanel: sharedDefaultAgentPanel(),
+  };
   for (const scope of scopes) {
     applyScope(config, scope);
   }
@@ -445,12 +486,44 @@ export function resolveTrustedProviderDefault(
   }
   // Layer zero depends on two environment facts. Both belong in the identity; otherwise a
   // long-lived host would reuse whichever theme and colour policy its first render detected.
-  const key = `${detectThemeSelection(runtime).name}\0${defaultColorEnabled(runtime)}\0${agent}\0${builtinName}`;
+  const themeSelection = detectThemeSelection(runtime).name;
+  const colorEnabled = defaultColorEnabled(runtime);
+  const key = `${themeSelection}\0${colorEnabled}\0${agent}\0${builtinName}`;
   const cached = providerDefaults.get(key);
   if (cached) {
     return cached;
   }
-  const config = cascade(presetScopes(BUILTIN_PRESETS[builtinName], agent), runtime);
+  const builtin = BUILTIN_PRESETS[builtinName];
+  let config: Config;
+  if (!builtin.agents && !builtin.widgets && builtin.theme === undefined && builtin.layout?.lines) {
+    // Fast path for immutable built-in presets with no per-agent overrides, widget defaults, or
+    // theme overrides: reuse the deeply frozen preset subtrees and built-in theme directly instead
+    // of cloning every descriptor and re-freezing the graph. Presets that author a theme go
+    // through `cascade` so theme resolution stays single-owner.
+    const layout: LayoutConfig = {};
+    if (builtin.layout.drop_marker_only_rows !== undefined) {
+      layout.drop_marker_only_rows = builtin.layout.drop_marker_only_rows;
+    }
+    if (builtin.layout.breakpoints) {
+      layout.breakpoints = builtin.layout.breakpoints;
+    }
+    config = {
+      color: builtin.color ?? colorEnabled,
+      separator: builtin.separator ?? DEFAULT_SEPARATOR,
+      theme: BUILTIN_THEMES[themeSelection] ?? defaultTheme,
+      palette: BUILTIN_PALETTES[themeSelection] ?? defaultPalette,
+      authoredTheme: EMPTY_AUTHORED_THEME,
+      lines: builtin.layout.lines,
+      layout,
+      agentPanel: builtin.agent_panel ?? sharedDefaultAgentPanel(),
+    };
+    if (builtin.powerline !== undefined) {
+      config.powerline = builtin.powerline;
+    }
+    deepFreeze(config);
+  } else {
+    config = cascade(presetScopes(builtin, agent), runtime);
+  }
   providerDefaults.set(key, config);
   return config;
 }

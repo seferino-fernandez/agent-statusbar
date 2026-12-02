@@ -30,7 +30,7 @@ const defaultActivity: Array<WidgetDescriptor> = [
  * because a widget draws its authored `style` at every width. From 80 columns up, tools, agents
  * and todos each keep their own row at every width.
  */
-export const defaultPreset: PresetConfig = {
+export const defaultPreset: PresetConfig = deepFreeze({
   separator: " │ ",
   layout: {
     lines: [
@@ -49,9 +49,9 @@ export const defaultPreset: PresetConfig = {
       },
     ],
   },
-};
+});
 
-export const minimalPreset: PresetConfig = {
+export const minimalPreset: PresetConfig = deepFreeze({
   separator: "  ",
   layout: {
     lines: [
@@ -66,9 +66,9 @@ export const minimalPreset: PresetConfig = {
       ],
     ],
   },
-};
+});
 
-export const powerlinePreset: PresetConfig = {
+export const powerlinePreset: PresetConfig = deepFreeze({
   separator: "",
   theme: { icons: "nerdfonts" },
   powerline: {
@@ -93,7 +93,7 @@ export const powerlinePreset: PresetConfig = {
       ],
     ],
   },
-};
+});
 
 const densePreset: PresetConfig = {
   separator: " │ ",
@@ -151,6 +151,21 @@ const cyberpunkPreset: PresetConfig = {
   },
 };
 
+function frozenPresetEntries<T extends Record<string, PresetConfig>>(entries: T): Readonly<T> {
+  const registry = {} as Record<string, PresetConfig>;
+  for (const [key, raw] of Object.entries(entries)) {
+    let frozen: PresetConfig | undefined;
+    Object.defineProperty(registry, key, {
+      enumerable: true,
+      configurable: false,
+      get(): PresetConfig {
+        return (frozen ??= deepFreeze(raw));
+      },
+    });
+  }
+  return Object.freeze(registry) as Readonly<T>;
+}
+
 /**
  * The shipped presets, exactly as declared: each one a fragment of the configuration document,
  * written in the shape a preset file or `config.toml` writes it.
@@ -160,8 +175,10 @@ const cyberpunkPreset: PresetConfig = {
  * `test/presets/presets.test.ts`'s "a built-in's trusted resolution is exactly what the validator
  * would produce" runs every one through it and asserts the result is what is written above with no
  * diagnostics.
+ *
+ * Each preset freezes lazily on first read so cold renders do not deep-freeze unused presets.
  */
-export const BUILTIN_PRESETS = deepFreeze({
+export const BUILTIN_PRESETS = frozenPresetEntries({
   default: defaultPreset,
   minimal: minimalPreset,
   powerline: powerlinePreset,

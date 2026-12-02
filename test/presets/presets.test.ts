@@ -93,6 +93,18 @@ describe("PresetEngine Test Suite", () => {
       expect(meters?.[1]?.fg).toBeUndefined();
     });
 
+    test("directly exported built-in presets are deeply frozen on import", async () => {
+      const { defaultPreset, minimalPreset, powerlinePreset } =
+        await import("../../src/presets/data");
+      for (const preset of [defaultPreset, minimalPreset, powerlinePreset]) {
+        expect(Object.isFrozen(preset)).toBe(true);
+        expect(Object.isFrozen(preset.layout)).toBe(true);
+        expect(Object.isFrozen(preset.layout?.lines)).toBe(true);
+        expect(Object.isFrozen(preset.layout?.lines?.[0])).toBe(true);
+        expect(Object.isFrozen(preset.layout?.lines?.[0]?.[0])).toBe(true);
+      }
+    });
+
     test("resolves built-in presets by name", () => {
       const defaultLayout = resolved(findPreset("default")).fragment;
       expect(defaultLayout.separator).toBe(" │ ");
