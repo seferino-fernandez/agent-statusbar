@@ -317,7 +317,7 @@ export const SHARED_COMMAND_OPTIONS = {
   timeout_ms: {
     kind: "number",
     min: 0,
-    doc: "Budget for a blocking run, cut at the render's shared 4 s inline budget.",
+    doc: "Budget for a blocking inline run (bypasses the cache; ignores `interval`), cut at the render's shared 4 s inline budget.",
   },
   raw: {
     kind: "boolean",
@@ -331,12 +331,27 @@ export const SHARED_COMMAND_OPTIONS = {
   },
 } as const satisfies Readonly<Record<string, WidgetOptionSpec>>;
 
-/** Cross-field invocation check shared by `command` and `script`. */
-export function checkCommandInvocation(
+/** Cross-field invocation and scheduling check shared by `command` and `script`. */
+export function checkCommandDescriptor(
   descriptor: WidgetDescriptor,
 ): { readonly path: string; readonly message: string } | null {
   const invocation = resolveInvocation(descriptor);
-  return "error" in invocation
-    ? { path: "", message: `${invocation.error}; it will render nothing.` }
-    : null;
+  if ("error" in invocation) {
+    return { path: "", message: `${invocation.error}; it will render nothing.` };
+  }
+  if (
+    typeof descriptor.interval === "number" &&
+    Number.isFinite(descriptor.interval) &&
+    descriptor.interval >= 0 &&
+    typeof descriptor.timeout_ms === "number" &&
+    Number.isFinite(descriptor.timeout_ms) &&
+    descriptor.timeout_ms > 0
+  ) {
+    return {
+      path: "interval",
+      message:
+        "'interval' is ignored when 'timeout_ms' is positive; inline runs bypass the cache. Remove 'interval', or omit 'timeout_ms' to use the non-blocking cache.",
+    };
+  }
+  return null;
 }

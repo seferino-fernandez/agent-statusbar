@@ -1,5 +1,5 @@
 import {
-  checkCommandInvocation,
+  checkCommandDescriptor,
   renderCommandWidget,
   SHARED_COMMAND_OPTIONS,
 } from "../commandRunner";
@@ -26,7 +26,7 @@ export default defineWidget({
     ...SHARED_COMMAND_OPTIONS,
   },
   check: (descriptor) => {
-    const failure = checkCommandInvocation(descriptor);
+    const failure = checkCommandDescriptor(descriptor);
     if (failure) {
       return failure;
     }
