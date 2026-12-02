@@ -16,6 +16,22 @@ export type BoundedStdinResult =
   | { ok: true; input: string }
   | { ok: false; reason: "overflow" | "timeout" | "unavailable" | "error" };
 
+const PARSED_DOCUMENTS = new WeakMap<object, unknown>();
+
+function withParsedDocument(input: string, parsed: unknown): BoundedStdinResult {
+  const result: BoundedStdinResult = { ok: true, input };
+  PARSED_DOCUMENTS.set(result, parsed);
+  return result;
+}
+
+/**
+ * Returns the JSON value already parsed by {@link readBoundedStream} / {@link readBoundedWebStream}
+ * when early JSON-object detection accepted the document, or `undefined` if not parsed yet.
+ */
+export function parsedStdinDocument(result: BoundedStdinResult): unknown {
+  return result.ok ? PARSED_DOCUMENTS.get(result) : undefined;
+}
+
 /**
  * Read a Node stream under `maxBytes` and `timeoutMs`, accepting it at EOF or as soon as it holds
  * a complete JSON object; the contract is the one {@link readBoundedWebStream} states.
@@ -61,13 +77,13 @@ export function readBoundedStream(
       }
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       bytes += chunkBytes;
-      const input = completeObjectDocument(chunks, bytes);
-      if (input !== undefined) {
-        finish({ ok: true, input }, true);
+      const doc = completeObjectDocument(chunks, bytes);
+      if (doc !== undefined) {
+        finish(withParsedDocument(doc.input, doc.parsed), true);
       }
     };
     const onEnd = () => {
-      finish({ ok: true, input: Buffer.concat(chunks, bytes).toString("utf8") });
+      finish({ ok: true, input: decodeChunks(chunks, bytes) });
     };
     const onError = () => finish({ ok: false, reason: "error" }, true);
     const timer = setTimeout(
@@ -137,7 +153,7 @@ async function drainBounded(reader: BoundedReader, maxBytes: number): Promise<Bo
       return { ok: false, reason: "error" };
     }
     if (chunk.done) {
-      return { ok: true, input: Buffer.concat(chunks, bytes).toString("utf8") };
+      return { ok: true, input: decodeChunks(chunks, bytes) };
     }
     const value = chunk.value;
     if (value === undefined) {
@@ -148,11 +164,31 @@ async function drainBounded(reader: BoundedReader, maxBytes: number): Promise<Bo
     }
     chunks.push(value);
     bytes += value.byteLength;
-    const input = completeObjectDocument(chunks, bytes);
-    if (input !== undefined) {
-      return { ok: true, input };
+    const doc = completeObjectDocument(chunks, bytes);
+    if (doc !== undefined) {
+      return withParsedDocument(doc.input, doc.parsed);
     }
   }
+}
+
+function decodeChunks(chunks: ReadonlyArray<Uint8Array>, bytes: number): string {
+  if (bytes === 0) {
+    return "";
+  }
+  if (chunks.length === 1) {
+    const only = chunks[0];
+    if (only !== undefined) {
+      return Buffer.isBuffer(only)
+        ? only.toString("utf8")
+        : Buffer.from(only.buffer, only.byteOffset, only.byteLength).toString("utf8");
+    }
+  }
+  return Buffer.concat(chunks, bytes).toString("utf8");
+}
+
+interface ParsedObjectDocument {
+  readonly input: string;
+  readonly parsed: unknown;
 }
 
 /**
@@ -168,7 +204,7 @@ async function drainBounded(reader: BoundedReader, maxBytes: number): Promise<Bo
 function completeObjectDocument(
   chunks: ReadonlyArray<Uint8Array>,
   bytes: number,
-): string | undefined {
+): ParsedObjectDocument | undefined {
   for (let c = chunks.length - 1; c >= 0; c--) {
     const chunk = chunks[c] as Uint8Array;
     for (let i = chunk.byteLength - 1; i >= 0; i--) {
@@ -179,10 +215,10 @@ function completeObjectDocument(
       if (byte !== 0x7d) {
         return undefined;
       }
-      const input = Buffer.concat(chunks, bytes).toString("utf8");
+      const input = decodeChunks(chunks, bytes);
       try {
-        JSON.parse(input);
-        return input;
+        const parsed: unknown = JSON.parse(input);
+        return { input, parsed };
       } catch {
         return undefined;
       }

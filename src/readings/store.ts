@@ -345,9 +345,8 @@ abstract class DiskReading<T, I> {
   /** The serialized envelope an entry currently holds, or null when it holds none. */
   protected abstract serializedAt(entryPath: string): string | null;
 
-  /** Read the newest complete value for `input`, or miss. */
-  protected readEntry(input: I): ReadingResult<T> {
-    const entryPath = this.entry(input);
+  /** Read the newest complete value at an already-resolved `entryPath`, or miss. */
+  protected readEntryAt(entryPath: string | null, input: I): ReadingResult<T> {
     if (!entryPath) {
       return MISS;
     }
@@ -357,6 +356,11 @@ abstract class DiskReading<T, I> {
     } catch {
       return MISS;
     }
+  }
+
+  /** Read the newest complete value for `input`, or miss. */
+  protected readEntry(input: I): ReadingResult<T> {
+    return this.readEntryAt(this.entry(input), input);
   }
 
   protected entry(input: I): string | null {
@@ -430,15 +434,36 @@ abstract class DiskReading<T, I> {
 
     const ttlMs =
       typeof freshness.ttlMs === "function" ? freshness.ttlMs(value, input) : freshness.ttlMs;
+    if (ageMs >= ttlMs) {
+      return { state: "stale", value, ageMs };
+    }
     const fingerprint = freshness.fingerprint?.(input);
     const matches = fingerprint === undefined || envelope.fp === fingerprint;
-    return { state: ageMs < ttlMs && matches ? "fresh" : "stale", value, ageMs };
+    return { state: matches ? "fresh" : "stale", value, ageMs };
   }
 }
 
 class DiskCursorReading<T, I> extends DiskReading<T, I> implements CursorReading<T, I> {
+  private lastInput: I | undefined;
+  private lastEntryPath: string | null | undefined;
+
+  private cachedEntry(input: I): string | null {
+    // Only cache primitive/nullish inputs: an object input can be mutated between `read` and
+    // `publish`, changing `definition.key(input)` even though `Object.is` still matches.
+    if (input !== null && typeof input === "object") {
+      return this.entry(input);
+    }
+    if (this.lastEntryPath !== undefined && Object.is(input, this.lastInput)) {
+      return this.lastEntryPath;
+    }
+    const entryPath = this.entry(input);
+    this.lastInput = input;
+    this.lastEntryPath = entryPath;
+    return entryPath;
+  }
+
   read(input: I): ReadingResult<T> {
-    return this.readEntry(input);
+    return this.readEntryAt(this.cachedEntry(input), input);
   }
 
   /**
@@ -448,7 +473,7 @@ class DiskCursorReading<T, I> extends DiskReading<T, I> implements CursorReading
    * generation claim (`runHandoff`), never by a caller.
    */
   publish(input: I, value: T): void {
-    const entryPath = this.entry(input);
+    const entryPath = this.cachedEntry(input);
     if (!entryPath) {
       return;
     }
@@ -493,11 +518,14 @@ class DiskFencedReading<T, I> extends DiskReading<T, I> implements FencedReading
    * start a detached refresh and serve the stale value, or nothing on a miss.
    */
   current(input: I): T | null {
-    const result = this.readEntry(input);
+    const entryPath = this.entry(input);
+    const result = this.readEntryAt(entryPath, input);
     if (result.state === "fresh") {
       return result.value;
     }
-    this.refreshDetached(input);
+    if (entryPath) {
+      this.refreshDetached(entryPath, input);
+    }
     return result.state === "stale" ? result.value : null;
   }
 
@@ -526,11 +554,7 @@ class DiskFencedReading<T, I> extends DiskReading<T, I> implements FencedReading
    * Only argv values cross the boundary (no serialized closures, no file descriptors, no
    * environment smuggling), so the child can validate every part of the handoff independently.
    */
-  private refreshDetached(input: I): void {
-    const entryPath = this.entry(input);
-    if (!entryPath) {
-      return;
-    }
+  private refreshDetached(entryPath: string, input: I): void {
     const runtime = this.store.platform();
     let claim: RefreshClaim | null = null;
     try {

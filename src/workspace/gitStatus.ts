@@ -304,12 +304,9 @@ function repositoryFingerprint(
   const headContent = safeRead(headPath, runtime);
   const targetRef = safeTargetRef(headContent);
   const targetRefPaths = targetRef
-    ? [
-        ...new Set([
-          path.join(identity.gitDir, targetRef),
-          path.join(identity.commonDir, targetRef),
-        ]),
-      ]
+    ? identity.gitDir === identity.commonDir
+      ? [path.join(identity.gitDir, targetRef)]
+      : [path.join(identity.gitDir, targetRef), path.join(identity.commonDir, targetRef)]
     : [];
 
   return {

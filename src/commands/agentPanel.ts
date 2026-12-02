@@ -1,5 +1,5 @@
 import { ConfigEngine } from "../config/engine";
-import { readBoundedStdinSafe } from "../platform/boundedStdin";
+import { parsedStdinDocument, readBoundedStdinSafe } from "../platform/boundedStdin";
 import { PROVIDER_DEFAULT_PRESETS } from "../providers/defaults";
 import { renderAgentPanelRows } from "../statusline/agentPanel";
 import { parseArguments, reportArgumentError } from "./args";
@@ -19,13 +19,15 @@ export class AgentPanelCommand implements CliCommand {
   readonly usage = agentPanelUsage;
 
   async execute(ctx: CommandContext): Promise<number> {
-    const parse = parseArguments(ctx.args, {
-      command: "agent-panel",
-      maxPositionals: 1,
-      positionalValues: ["claude"],
-    });
-    if (!parse.ok) {
-      return reportArgumentError(ctx, parse.error, agentPanelUsage);
+    if (ctx.args.length > 0 && !(ctx.args.length === 1 && ctx.args[0] === "claude")) {
+      const parse = parseArguments(ctx.args, {
+        command: "agent-panel",
+        maxPositionals: 1,
+        positionalValues: ["claude"],
+      });
+      if (!parse.ok) {
+        return reportArgumentError(ctx, parse.error, agentPanelUsage);
+      }
     }
     const bounded = await readBoundedStdinSafe(
       ctx.runtime,
@@ -40,7 +42,12 @@ export class AgentPanelCommand implements CliCommand {
     const resolution = await new ConfigEngine(ctx.runtime, PROVIDER_DEFAULT_PRESETS).resolve(
       "claude",
     );
-    const output = renderAgentPanelRows(bounded.input, resolution.config, ctx.runtime.now());
+    const output = renderAgentPanelRows(
+      bounded.input,
+      resolution.config,
+      ctx.runtime.now(),
+      parsedStdinDocument(bounded),
+    );
     // HUD rows: the agent panel's NDJSON overrides.
     if (output) {
       writers(ctx).out(report`${rendered(output)}\n`);

@@ -33,7 +33,11 @@ import {
   latestResultPath,
   mtimeAgeMs,
 } from "../../src/readings/claims";
-import type { FencedReadingDefinition, FencedReadingName } from "../../src/readings/registry";
+import type {
+  CursorReadingDefinition,
+  FencedReadingDefinition,
+  FencedReadingName,
+} from "../../src/readings/registry";
 import { createReadingStore, memoizeReadingStore } from "../../src/readings/store";
 import { cachedCommandValue, commandReading } from "../../src/widgets/commandRunner";
 
@@ -189,6 +193,56 @@ describe("ReadingStore cursor readings", () => {
       state: "stale",
       value: { label: "first", count: 1 },
       ageMs: 1,
+    });
+  });
+
+  test("a fingerprint is not computed once the entry has already passed its TTL", () => {
+    const runtime = toyRuntime();
+    let fingerprintCalls = 0;
+    const definition = toyDefinition({
+      freshness: {
+        ttlMs: 500,
+        fingerprint: () => {
+          fingerprintCalls++;
+          return "fp";
+        },
+      },
+    });
+    storeAt(runtime).open(definition).publish(INPUT, { label: "first", count: 1 });
+    fingerprintCalls = 0;
+
+    expect(
+      storeAt(runtime, START_MS + 500)
+        .open(definition)
+        .read(INPUT),
+    ).toEqual({
+      state: "stale",
+      value: { label: "first", count: 1 },
+      ageMs: 500,
+    });
+    expect(fingerprintCalls).toBe(0);
+  });
+
+  test("mutating an object input between read and publish computes the updated entry path", () => {
+    const runtime = toyRuntime();
+    const definition: CursorReadingDefinition<Toy, { id: string }> = {
+      name: "transcript-scan",
+      ownerTtlMs: OWNER_TTL_MS,
+      version: 1,
+      key: (input) => input.id,
+      decode: (raw) => (isToy(raw) ? raw : null),
+    };
+    const reading = storeAt(runtime).open(definition);
+    const input = { id: "first" };
+    expect(reading.read(input)).toEqual({ state: "miss" });
+
+    input.id = "second";
+    reading.publish(input, { label: "published-second", count: 2 });
+
+    expect(storeAt(runtime).open(definition).read({ id: "first" })).toEqual({ state: "miss" });
+    expect(storeAt(runtime).open(definition).read({ id: "second" })).toMatchObject({
+      state: "fresh",
+      value: { label: "published-second", count: 2 },
     });
   });
 

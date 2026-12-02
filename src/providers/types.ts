@@ -7,6 +7,8 @@ export type AgentType = "antigravity" | "claude";
 
 export interface ProviderRenderRequest {
   input: string;
+  /** Optional already-parsed JSON value from `readBoundedStdin` to avoid a second `JSON.parse`. */
+  parsedInput?: unknown;
   agent?: AgentType;
   configSource?: ConfigSource;
 }
