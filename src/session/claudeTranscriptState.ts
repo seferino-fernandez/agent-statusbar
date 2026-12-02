@@ -265,7 +265,11 @@ function reviveToolCalls(state: ScanState, raw: SerializedScanState): void {
     if (!startTime) {
       continue;
     }
-    state.tools.set(id, { ...tool, startTime, endTime: reviveDate(tool.endTime) });
+    state.tools.set(id, {
+      ...tool,
+      startTime,
+      endTime: tool.endTime === undefined ? undefined : reviveDate(tool.endTime),
+    });
   }
 }
 
@@ -276,7 +280,11 @@ function reviveSubagents(state: ScanState, raw: SerializedScanState): void {
     if (!startTime) {
       continue;
     }
-    state.agents.set(id, { ...agent, startTime, endTime: reviveDate(agent.endTime) });
+    state.agents.set(id, {
+      ...agent,
+      startTime,
+      endTime: agent.endTime === undefined ? undefined : reviveDate(agent.endTime),
+    });
   }
 }
 
@@ -346,17 +354,18 @@ function reviveNameSets(state: ScanState, raw: SerializedScanState): void {
  * session's token totals, so the whole cache is rejected and the transcript rescanned.
  */
 function reviveMessageUsage(state: ScanState, raw: SerializedScanState): boolean {
+  const map = state.usageByMessageId;
   for (const entry of raw.usageByMessageId) {
     if (!validSerializedMessageUsage(entry)) {
       return false;
     }
     const [messageId, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens] = entry;
-    setBounded(
-      state.usageByMessageId,
-      messageId,
-      { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens },
-      USAGE_BY_MESSAGE_MAX,
-    );
+    const usage = { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens };
+    if (map.size < USAGE_BY_MESSAGE_MAX) {
+      map.set(messageId, usage);
+    } else {
+      setBounded(map, messageId, usage, USAGE_BY_MESSAGE_MAX);
+    }
   }
   return true;
 }
@@ -426,7 +435,22 @@ function validSerializedMessageUsage(entry: unknown): entry is SerializedMessage
   if (!Array.isArray(entry) || entry.length !== 5 || normalizeMessageId(entry[0]) !== entry[0]) {
     return false;
   }
-  return entry
-    .slice(1)
-    .every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0);
+  const v1: unknown = entry[1];
+  const v2: unknown = entry[2];
+  const v3: unknown = entry[3];
+  const v4: unknown = entry[4];
+  return (
+    typeof v1 === "number" &&
+    Number.isFinite(v1) &&
+    v1 >= 0 &&
+    typeof v2 === "number" &&
+    Number.isFinite(v2) &&
+    v2 >= 0 &&
+    typeof v3 === "number" &&
+    Number.isFinite(v3) &&
+    v3 >= 0 &&
+    typeof v4 === "number" &&
+    Number.isFinite(v4) &&
+    v4 >= 0
+  );
 }
