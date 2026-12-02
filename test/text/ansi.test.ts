@@ -15,12 +15,14 @@ test("visibleLen strips ANSI escape sequences", () => {
   expect(visibleLen("plain")).toBe(5);
 });
 
-test("visibleLen ignores terminated OSC-8 hyperlinks", () => {
+test("visibleLen ignores terminated OSC-8 hyperlinks and ST-terminated control strings", () => {
   const text = "#42 approved";
   expect(visibleLen(`\x1b]8;;https://example.test/pr/42\x1b\\${text}\x1b]8;;\x1b\\`)).toBe(
     text.length,
   );
   expect(visibleLen(`\x1b]8;;https://example.test/pr/42\x07${text}\x1b]8;;\x07`)).toBe(text.length);
+  expect(visibleLen(`\x1b_Ga=T,f=100;AAAA\x1b\\${text}\x1bPq#0\x1b\\`)).toBe(text.length);
+  expect(strip(`a\x1bXsos\x1b\\b\x1b^pm\x1b\\c`)).toBe("abc");
 });
 
 test("visibleLen counts CJK characters as two columns", () => {
@@ -398,6 +400,14 @@ test("truncateRawColumns drops an unterminated OSC and everything after it", () 
   expect(truncateRawColumns(`${LINK_OPEN}ok${ESC}]0;title`, 80)).toBe(
     `${LINK_OPEN}ok${LINK_CLOSE}`,
   );
+});
+
+test("truncateRawColumns drops an unterminated control string (DCS/SOS/PM/APC) and everything after it", () => {
+  expect(truncateRawColumns(`ok${ESC}_Ga=T,f=100;AAAA`, 80)).toBe("ok");
+  expect(truncateRawColumns(`ok${ESC}Pq#0;2;0;0;0`, 80)).toBe("ok");
+  expect(truncateRawColumns(`ok${ESC}Xsos`, 80)).toBe("ok");
+  expect(truncateRawColumns(`ok${ESC}^pm`, 80)).toBe("ok");
+  expect(truncateRawColumns(`${LINK_OPEN}ok${ESC}_Ga=T`, 80)).toBe(`${LINK_OPEN}ok${LINK_CLOSE}`);
 });
 
 test("truncateRawColumns drops a CSI with no final byte", () => {

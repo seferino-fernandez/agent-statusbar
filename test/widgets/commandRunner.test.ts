@@ -915,20 +915,44 @@ describe("command widget output handling", () => {
         "link",
       ],
       ["a BEL before a space", "\x07 x", "x", "x"],
+      ["a complete Kitty APC graphics sequence", "\x1b_Ga=T,f=100;AAAA\x1b\\ok", "ok", "ok"],
+      ["a complete Sixel DCS sequence", "\x1bPq#0;2;0;0;0\x1b\\ok", "ok", "ok"],
+      ["a truncated Kitty APC payload", "ok\x1b_Ga=T,f=100;AAAA", "ok", "ok"],
     ] as const;
     const pick = (...names: Array<string>) => rows.filter(([name]) => names.includes(name));
     const paths = [
       [
         "inline",
         renderInline,
-        pick("SGR colour"),
-        pick("SGR colour", "erase and cursor CSI", "an OSC 8 whose payload holds CAN and bidi"),
+        pick(
+          "SGR colour",
+          "a complete Kitty APC graphics sequence",
+          "a complete Sixel DCS sequence",
+          "a truncated Kitty APC payload",
+        ),
+        pick(
+          "SGR colour",
+          "erase and cursor CSI",
+          "an OSC 8 whose payload holds CAN and bidi",
+          "a complete Kitty APC graphics sequence",
+          "a truncated Kitty APC payload",
+        ),
       ],
       [
         "cached",
         render,
-        pick("SGR colour", "a BEL before a space"),
-        pick("SGR colour", "a private-marker CSI ending in m", "a BEL before a space"),
+        pick(
+          "SGR colour",
+          "a BEL before a space",
+          "a complete Kitty APC graphics sequence",
+          "a truncated Kitty APC payload",
+        ),
+        pick(
+          "SGR colour",
+          "a private-marker CSI ending in m",
+          "a BEL before a space",
+          "a complete Sixel DCS sequence",
+        ),
       ],
     ] as const;
 
