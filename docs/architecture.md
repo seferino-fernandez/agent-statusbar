@@ -181,7 +181,7 @@ Structured under `src/install/`:
 - `types.ts` — adapter, plan, diagnosis, repair, and uninstall types, and the constants more than one module reads.
 - `pluginFiles.ts` — Antigravity's `plugin.json` and bundled skill, compiled into the binary as text and staged with the staged binary's path written into the skill's commands (`pluginFiles`).
 - `claudeModFiles.ts` — the `AgentPanelMod`'s files for a staged binary (`claudeModFiles`).
-- `claudeModText.ts` — the Bun macro that inlines, at build time, the text of each `plugins/claude/` file `claudeModFiles` copies (`claudeModText`).
+- `claudeModText.js` (with `claudeModText.d.ts`) — inlines, at build time via `with { type: "text" }`, the raw text of each `plugins/claude/` file `claudeModFiles` copies (`pluginJson`, `hooksJson`, `registerTs`).
 
 ### PreviewRuntime
 
