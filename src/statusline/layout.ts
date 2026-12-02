@@ -29,6 +29,7 @@
  */
 
 import type { Config, WidgetDescriptor } from "../config/types";
+import { columns } from "../text/ansi";
 import {
   concat,
   DEFAULT_SEPARATOR,
@@ -100,6 +101,8 @@ export interface Frame {
   /** Visible columns the line has. Callers own their own width policy; this applies none. */
   readonly width: number;
   readonly separator: string;
+  /** Precomputed visible columns of {@link separator}. */
+  readonly separatorWidth?: number;
   /**
    * What a widget's join span prints inside its cell: the separator's glyph, trimmed, with one
    * space each side. Widgets mark where facts join and never spell this; see {@link frameFor}.
@@ -191,6 +194,7 @@ export function frameFor(config: Config, width: number, options: FrameOptions = 
   return {
     width,
     separator,
+    separatorWidth: columns(separator),
     delimiter: delimiterFor(separator),
     powerline,
     color: config.color,
@@ -209,6 +213,8 @@ export interface TextCell {
   readonly text: StyledText;
   /** The vocabulary-resolved style Powerline uses after the descriptor has left its scope. */
   readonly base: TextStyle;
+  /** Precomputed visible column width of {@link text} (0 for spacers). */
+  readonly width?: number;
 }
 
 /** A cell whose vocabulary cannot render it until `needs` have been collected. */
@@ -231,14 +237,22 @@ type Cell<Need = never> = TextCell | DeferredCell<Need>;
 
 /** Join one run of cells with the plain separator, for when no powerline styler is configured. */
 function joinPlain(run: ReadonlyArray<TextCell>, separator: string): StyledText {
-  const parts: Array<StyledText> = [];
-  for (const [index, cell] of run.entries()) {
-    if (index > 0) {
-      parts.push([text(separator)]);
-    }
-    parts.push(withBase(cell.text, cell.base));
+  if (run.length === 0) {
+    return [];
   }
-  return concat(...parts);
+  const out: Array<Span> = [];
+  const sepSpan = separator.length > 0 ? text(separator) : undefined;
+  let first = true;
+  for (const cell of run) {
+    if (!first && sepSpan !== undefined) {
+      out.push(sepSpan);
+    }
+    first = false;
+    for (const span of withBase(cell.text, cell.base)) {
+      out.push(span);
+    }
+  }
+  return out;
 }
 
 /**
@@ -249,6 +263,18 @@ function joinPlain(run: ReadonlyArray<TextCell>, separator: string): StyledText 
  * partition cannot become a visible separator field while degradation is still choosing what
  * survives. Nothing here cuts: a result wider than the frame is degradation's to resolve.
  */
+function cellWidth(cell: TextCell): number {
+  return cell.spacer ? 0 : (cell.width ?? styledWidth(cell.text));
+}
+
+function plainRunWidth(run: ReadonlyArray<TextCell>, separatorWidth: number): number {
+  let total = 0;
+  for (const cell of run) {
+    total += cellWidth(cell);
+  }
+  return run.length > 1 ? total + (run.length - 1) * separatorWidth : total;
+}
+
 function composeSpans(cells: ReadonlyArray<TextCell>, frame: Frame): StyledText {
   const { width, separator, powerline } = frame;
 
@@ -288,13 +314,44 @@ function composeSpans(cells: ReadonlyArray<TextCell>, frame: Frame): StyledText 
   }
 
   const activeRuns = runs.slice(0, lastActiveRun + 1);
+  const gapCount = activeRuns.length - 1;
+  if (!powerline) {
+    if (gapCount === 0) {
+      return joinPlain(activeRuns[0] ?? [], separator);
+    }
+    const separatorWidth = frame.separatorWidth ?? columns(separator);
+    let contentWidth = 0;
+    for (const run of activeRuns) {
+      contentWidth += plainRunWidth(run, separatorWidth);
+    }
+    const remaining = width - contentWidth;
+    if (remaining >= gapCount) {
+      const baseGapWidth = Math.floor(remaining / gapCount);
+      const extraColumns = remaining % gapCount;
+      const out: Array<Span> = [];
+      for (const [index, run] of activeRuns.entries()) {
+        if (index > 0) {
+          const gapWidth = baseGapWidth + (index - 1 < extraColumns ? 1 : 0);
+          out.push(text(" ".repeat(gapWidth)));
+        }
+        for (const span of joinPlain(run, separator)) {
+          out.push(span);
+        }
+      }
+      return out;
+    }
+    return joinPlain(
+      cells.filter((cell) => !cell.spacer),
+      separator,
+    );
+  }
+
   const runTexts = activeRuns.map((run, index) => {
     const shape: PowerlineRunShape =
       index === 0 ? "forward" : index === lastActiveRun ? "reverse" : "bridge";
     return joinRun(run, shape);
   });
   const contentWidth = runTexts.reduce((total, spans) => total + styledWidth(spans), 0);
-  const gapCount = activeRuns.length - 1;
   if (gapCount === 0) {
     return runTexts[0] ?? [];
   }
@@ -385,10 +442,6 @@ function isSpacer(descriptor: WidgetDescriptor): boolean {
  * since a newline measures as one ordinary column and would otherwise quietly under-measure the
  * line.
  */
-function expandable(line: LineWidgets): boolean {
-  return line.filter((descriptor) => !isSpacer(descriptor)).length === 1;
-}
-
 interface StagedLine<Need> {
   readonly cells: ReadonlyArray<Cell<Need>>;
   readonly canExpand: boolean;
@@ -405,38 +458,100 @@ interface StagedText extends TextCell {
   readonly source: number;
 }
 
+/** Whether a line has exactly one non-spacer widget, allowing multiline expansion. */
+function expandable(line: LineWidgets): boolean {
+  let count = 0;
+  for (const descriptor of line) {
+    if (!isSpacer(descriptor)) {
+      count++;
+      if (count > 1) {
+        return false;
+      }
+    }
+  }
+  return count === 1;
+}
+
+function spacerCell(descriptor: WidgetDescriptor, priority: number): TextCell {
+  return {
+    kind: "text",
+    descriptor,
+    priority,
+    spacer: true,
+    text: [],
+    base: {},
+    width: 0,
+  };
+}
+
+function foldNewlines(spans: StyledText, frame: Frame): StyledText {
+  return spans.map((span) => {
+    const replaced = span.text.split("\n").join(frame.delimiter);
+    // Raw spans come only from `commandRunner`, whose output folds newlines into spaces first,
+    // so the raw arm is never taken.
+    return span.kind === "raw" ? raw(replaced) : text(replaced, span.style);
+  });
+}
+
+function buildTextCell(
+  descriptor: WidgetDescriptor,
+  priority: number,
+  rendered: RenderedCell,
+  frame: Frame,
+  canExpand: boolean,
+): TextCell | null {
+  const rawWidth = styledWidth(rendered.text);
+  if (rawWidth === 0) {
+    return null;
+  }
+  let spans = resolveJoins(rendered.text, frame);
+  let width = spans === rendered.text ? rawWidth : styledWidth(spans);
+  if (!canExpand && spans.some((span) => span.text.includes("\n"))) {
+    spans = foldNewlines(spans, frame);
+    width = styledWidth(spans);
+  }
+  return {
+    kind: "text",
+    descriptor,
+    priority,
+    spacer: false,
+    text: spans,
+    base: rendered.base,
+    width,
+  };
+}
+
 function stageLine<Ctx, Need>(
   line: LineWidgets,
   ctx: Ctx,
   frame: Frame,
   vocabulary: Vocabulary<Ctx, Need>,
 ): StagedLine<Need> {
+  const canExpand = expandable(line);
   const cells: Array<Cell<Need>> = [];
   for (const descriptor of line) {
     const priority = vocabulary.priority(descriptor);
     if (isSpacer(descriptor)) {
-      cells.push({ kind: "text", descriptor, priority, spacer: true, text: [], base: {} });
+      cells.push(spacerCell(descriptor, priority));
       continue;
     }
-    const needs = vocabulary.defer?.(descriptor, ctx) ?? [];
-    if (needs.length > 0) {
+    const needs = vocabulary.defer?.(descriptor, ctx);
+    if (needs && needs.length > 0) {
       cells.push({ kind: "deferred", descriptor, priority, spacer: false, needs });
       continue;
     }
-    const rendered = vocabulary.render(descriptor, ctx);
-    if (styledWidth(rendered.text) === 0) {
-      continue;
-    }
-    cells.push({
-      kind: "text",
+    const cell = buildTextCell(
       descriptor,
       priority,
-      spacer: false,
-      text: resolveJoins(rendered.text, frame),
-      base: rendered.base,
-    });
+      vocabulary.render(descriptor, ctx),
+      frame,
+      canExpand,
+    );
+    if (cell !== null) {
+      cells.push(cell);
+    }
   }
-  return { cells, canExpand: expandable(line) };
+  return { cells, canExpand };
 }
 
 /**
@@ -456,40 +571,33 @@ function materialize<Ctx, Need>(
 ): Array<StagedText> {
   const cells: Array<StagedText> = [];
   for (const [source, cell] of staged.cells.entries()) {
-    let rendered: RenderedCell;
     if (cell.kind === "deferred") {
       if (!resolved) {
-        rendered = { text: [text(DEFERRED_MINIMUM_TEXT)], base: {} };
+        cells.push({
+          kind: "text",
+          source,
+          descriptor: cell.descriptor,
+          priority: cell.priority,
+          spacer: false,
+          text: [text(DEFERRED_MINIMUM_TEXT)],
+          base: {},
+          width: 1,
+        });
       } else if (cell.needs.every((need) => resolved.has(need))) {
-        const late = vocabulary.render(cell.descriptor, ctx);
-        rendered = { text: resolveJoins(late.text, frame), base: late.base };
-      } else {
-        continue;
+        const rendered = buildTextCell(
+          cell.descriptor,
+          cell.priority,
+          vocabulary.render(cell.descriptor, ctx),
+          frame,
+          staged.canExpand,
+        );
+        if (rendered !== null) {
+          cells.push({ ...rendered, source });
+        }
       }
-      if (styledWidth(rendered.text) === 0) {
-        continue;
-      }
-    } else {
-      rendered = cell;
+      continue;
     }
-    let spans = rendered.text;
-    if (!cell.spacer && spans.some((span) => span.text.includes("\n")) && !staged.canExpand) {
-      spans = spans.map((span) => {
-        const replaced = span.text.split("\n").join(frame.delimiter);
-        // Raw spans come only from `commandRunner`, whose output folds newlines into spaces first,
-        // so the raw arm is never taken.
-        return span.kind === "raw" ? raw(replaced) : text(replaced, span.style);
-      });
-    }
-    cells.push({
-      kind: "text",
-      source,
-      descriptor: cell.descriptor,
-      priority: cell.priority,
-      spacer: cell.spacer,
-      text: spans,
-      base: rendered.base,
-    });
+    cells.push({ ...cell, source });
   }
   return cells;
 }
@@ -556,14 +664,17 @@ function fitLine<Placed extends TextCell>(
     const degraded = degrade(cells, frame);
     return { rows: [degraded.text], retained: degraded.retained };
   }
-  const rows = splitLines(stacked.text).map((line) =>
-    styledWidth(line) === 0
+  const rows = splitLines(stacked.text).map((line) => {
+    const lineWidth = styledWidth(line);
+    return lineWidth === 0
       ? []
       : degrade(
-          cells.map((cell, at) => (at === index ? { ...stacked, text: line } : cell)),
+          cells.map((cell, at) =>
+            at === index ? { ...stacked, text: line, width: lineWidth } : cell,
+          ),
           frame,
-        ).text,
-  );
+        ).text;
+  });
   return { rows, retained: [stacked] };
 }
 
@@ -590,77 +701,125 @@ function splitLines(spans: StyledText): Array<Array<Span>> {
 }
 
 /** Which retained cell has the lowest priority and may be dropped next? Spacers are never dropped. */
+interface PlainFit {
+  readonly fits: boolean;
+  readonly survivorCount: number;
+}
+
 function lowestPriorityCellIndex(cells: ReadonlyArray<TextCell>): number {
   let lowestIndex = -1;
   let lowestPriority = Infinity;
-  cells.forEach((cell, index) => {
+  for (const [index, cell] of cells.entries()) {
     if (!cell.spacer && cell.priority < lowestPriority) {
       lowestPriority = cell.priority;
       lowestIndex = index;
     }
-  });
+  }
   return lowestIndex;
 }
 
 /**
- * Fit a line to width by dropping its least wanted cells, and say so when it did.
- *
- * The marker is charged to the budget the moment something is dropped, because a line that
- * overflows by exactly the marker has not fit. When one cell is left and it still does not fit, the
- * frame's {@link Frame.overflow} decides: it is cut with an ellipsis, or dropped too. A cut is not a
- * drop, so a line whose one cell was only cut carries no marker, while a line that dropped cells
- * and then cut the survivor carries both, the marker still charged to the budget. In a frame of one
- * or two columns the marker cannot be charged beside a cut cell, so the budget stays the whole frame
- * and no marker is appended: the cut's own ellipsis already says something is missing. Under
- * powerline, a last cell whose text fits once its edge caps are gone is drawn without them instead
- * of being cut: the caps are chrome, and the text is what the cell is protected for. Each line
- * of a stacked cell follows the same rule on its own ({@link fitLine}).
+ * Arithmetic fit check for non-Powerline lines using pre-measured cell widths.
+ * Mirrors {@link composeSpans} exactly without allocating intermediate span arrays per drop.
  */
+function measurePlainFit(
+  cells: ReadonlyArray<TextCell>,
+  budgetWidth: number,
+  separatorWidth: number,
+): PlainFit {
+  let survivorCount = 0;
+  let totalCellWidth = 0;
+  let runCellCount = 0;
+  let contentWidth = 0;
+  let lastActiveRun = -1;
+  let currentRun = 0;
+  for (const cell of cells) {
+    if (cell.spacer) {
+      currentRun++;
+      runCellCount = 0;
+      continue;
+    }
+    const w = cellWidth(cell);
+    survivorCount++;
+    totalCellWidth += w;
+    if (runCellCount > 0) {
+      contentWidth += separatorWidth;
+    }
+    runCellCount++;
+    contentWidth += w;
+    lastActiveRun = currentRun;
+  }
+  if (survivorCount === 0) {
+    return { fits: 0 <= budgetWidth, survivorCount: 0 };
+  }
+  const gapCount = lastActiveRun;
+  if (gapCount > 0 && budgetWidth - contentWidth >= gapCount) {
+    return { fits: true, survivorCount };
+  }
+  const collapsedWidth = totalCellWidth + (survivorCount - 1) * separatorWidth;
+  return { fits: collapsedWidth <= budgetWidth, survivorCount };
+}
+
 function degrade<Placed extends TextCell>(
   cells: ReadonlyArray<Placed>,
   frame: Frame,
 ): DegradedLine<Placed> {
-  // A newline is unreachable here by construction: `materialize` rewrites a non-expanding
+  // A newline is unreachable here by construction: `buildTextCell` rewrites a non-expanding
   // multiline cell's newlines to the frame delimiter, and `fitLine` splits an expanding one.
   // Two budgets, resolved once: the whole width, and the width less the marker that a drop makes
   // mandatory. A line that overflows by exactly the marker has not fit.
   const whole = frame;
-  const droppedBudget: Frame = {
-    ...frame,
-    width: markerFits(frame) ? frame.width - DROP_MARKER_WIDTH : frame.width,
-  };
+  const droppedWidth = markerFits(frame) ? frame.width - DROP_MARKER_WIDTH : frame.width;
+  const droppedBudget: Frame =
+    droppedWidth === whole.width ? whole : { ...frame, width: droppedWidth };
+  const separatorWidth = frame.powerline ? 0 : (frame.separatorWidth ?? columns(frame.separator));
   const active = [...cells];
   let dropped = false;
 
+  const finish = (spans: StyledText): DegradedLine<Placed> => ({
+    text: dropped ? finishDegraded(spans, frame) : spans,
+    retained: active,
+  });
+
   while (active.length > 0) {
     const budget = dropped ? droppedBudget : whole;
-    const candidate = composeSpans(active, budget);
-    if (styledWidth(candidate) <= budget.width) {
-      return { text: dropped ? finishDegraded(candidate, frame) : candidate, retained: active };
+    if (!frame.powerline) {
+      const { fits, survivorCount } = measurePlainFit(active, budget.width, separatorWidth);
+      if (fits) {
+        return finish(survivorCount === 0 ? [] : composeSpans(active, budget));
+      }
+      if (frame.overflow === "truncate" && survivorCount === 1) {
+        return finish(
+          truncateSpans(composeSpans(active, budget), budget.width, TRUNCATION_ELLIPSIS),
+        );
+      }
+    } else {
+      const candidate = composeSpans(active, budget);
+      if (styledWidth(candidate) <= budget.width) {
+        return finish(candidate);
+      }
+      const survivors = active.filter((cell) => !cell.spacer);
+      const sole = survivors[0];
+      if (frame.overflow === "truncate" && survivors.length === 1 && sole !== undefined) {
+        // A line too wide for its one cell has already collapsed its spacers into a forward run, so
+        // its only chrome is that run's closing cap, which a cut would take with the text's last
+        // column. Dropping the caps first keeps every column of text that has room.
+        const uncapped = frame.powerline.segment({ text: sole.text, base: sole.base });
+        const fitted =
+          styledWidth(uncapped) <= budget.width
+            ? uncapped
+            : truncateSpans(candidate, budget.width, TRUNCATION_ELLIPSIS);
+        return finish(fitted);
+      }
     }
 
     // A line of spacers alone composes to nothing and has already fit, so a line still too wide
-    // holds at least one cell that can go. The last one is the highest-priority cell on the line,
-    // because every cell below it went first.
-    const survivors = active.filter((cell) => !cell.spacer);
-    const sole = survivors[0];
-    if (frame.overflow === "truncate" && survivors.length === 1 && sole !== undefined) {
-      // A line too wide for its one cell has already collapsed its spacers into a forward run, so
-      // its only chrome is that run's closing cap, which a cut would take with the text's last
-      // column. Dropping the caps first keeps every column of text that has room.
-      const uncapped = frame.powerline?.segment({ text: sole.text, base: sole.base });
-      const fitted =
-        uncapped && styledWidth(uncapped) <= budget.width
-          ? uncapped
-          : truncateSpans(candidate, budget.width, TRUNCATION_ELLIPSIS);
-      return { text: dropped ? finishDegraded(fitted, frame) : fitted, retained: active };
-    }
-
+    // holds at least one cell that can go.
     active.splice(lowestPriorityCellIndex(active), 1);
     dropped = true;
   }
 
-  return { text: dropped ? finishDegraded([], frame) : [], retained: active };
+  return finish([]);
 }
 
 type PlannedLine<Need> =
@@ -670,13 +829,43 @@ type PlannedLine<Need> =
   | { readonly kind: "pending"; readonly staged: StagedLine<Need> };
 
 /**
- * Stage every line, degrade it conservatively, and report what is still missing.
+ * Render one line directly for a vocabulary with no deferral (e.g. `TASK_VOCABULARY`).
  *
- * Conservative means a deferred cell is assumed to render *something*: one column, so it holds its
- * place in the degradation order without claiming width it may not use. A cell that does not
- * survive that pass is never collected for, which is the whole point, and is why `gitStatus` is
- * read on a narrow terminal only when a widget that reads it made the cut.
+ * Shares {@link expandable}, {@link buildTextCell}, and {@link fitLine} with `planLines` while
+ * skipping the deferral `Set`, `StagedLine`, and `materialize` copy.
  */
+export function renderLine<Ctx>(
+  line: LineWidgets,
+  ctx: Ctx,
+  frame: Frame,
+  vocabulary: Vocabulary<Ctx, never>,
+): string {
+  const canExpand = expandable(line);
+  const cells: Array<TextCell> = [];
+  for (const descriptor of line) {
+    const priority = vocabulary.priority(descriptor);
+    if (isSpacer(descriptor)) {
+      cells.push(spacerCell(descriptor, priority));
+      continue;
+    }
+    const cell = buildTextCell(
+      descriptor,
+      priority,
+      vocabulary.render(descriptor, ctx),
+      frame,
+      canExpand,
+    );
+    if (cell !== null) {
+      cells.push(cell);
+    }
+  }
+  const rows = fitLine(cells, frame, canExpand).rows;
+  if (rows.length === 1 && rows[0] !== undefined) {
+    return protectLeadingWhitespace(serialize(rows[0], frame.color));
+  }
+  return rows.map((row) => protectLeadingWhitespace(serialize(row, frame.color))).join("\n");
+}
+
 export function planLines<Ctx, Need = never>(
   lines: ReadonlyArray<LineWidgets>,
   ctx: Ctx,

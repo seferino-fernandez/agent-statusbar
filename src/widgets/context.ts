@@ -1,4 +1,5 @@
 import type { Config, WidgetDescriptor } from "../config/types";
+import type { Color } from "../text/color";
 import { iconsEnabled } from "../themes/icons";
 import type { IconSlot } from "../themes/slots";
 import { widgetTone } from "./define";
@@ -52,25 +53,16 @@ function lazyDetail(widget: WidgetDescriptor, config: Config): DetailSpanner {
  * The helpers one cell's renderer is handed, bound to that cell's descriptor and the render's
  * config.
  */
-function cellHelpers(widget: WidgetDescriptor, config: Config): CellHelpers {
-  return {
-    glyph: glyphLookup(widget, config),
-    detail: lazyDetail(widget, config),
-    tone: widgetTone(widget, config),
-  };
-}
-
-/**
- * A render context as one cell's renderer sees it: the same facts, with the helpers bound to
- * `widget`.
- *
- * The vocabulary builder calls this for every cell it renders (`src/widgets/vocabulary.ts`), for the
- * HUD's context and the task row's alike. It reads `ctx.config` at that moment, so a context the
- * config-fallback path has already copied with a different config binds to that one.
- */
 export function forCell<Ctx extends { readonly config: Config }>(
   ctx: Ctx,
   widget: WidgetDescriptor,
+  resolvedFg?: Color | null,
 ): Ctx & CellHelpers {
-  return { ...ctx, ...cellHelpers(widget, ctx.config) };
+  const config = ctx.config;
+  return {
+    ...ctx,
+    glyph: glyphLookup(widget, config),
+    detail: lazyDetail(widget, config),
+    tone: widgetTone(widget, config, resolvedFg),
+  };
 }

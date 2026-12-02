@@ -268,59 +268,6 @@ export function truncateSpans(spans: StyledText, columns: number, ellipsis = "")
   return out;
 }
 
-/** A style with every field settled, so two styles compare field by field. */
-interface Resolved {
-  readonly fg: Color;
-  readonly bg: Color;
-  readonly bold: boolean;
-  readonly dim: boolean;
-  readonly italic: boolean;
-  readonly underline: boolean;
-}
-
-/** Null when the style would emit nothing, so "unstyled" and "styled to no effect" are one case. */
-function resolve(style: TextStyle | undefined): Resolved | null {
-  if (!style) {
-    return null;
-  }
-  const resolved: Resolved = {
-    fg: style.fg ?? NO_COLOR,
-    bg: style.bg ?? NO_COLOR,
-    bold: style.bold === true,
-    dim: style.dim === true,
-    italic: style.italic === true,
-    underline: style.underline === true,
-  };
-  return resolved.fg.kind !== "none" ||
-    resolved.bg.kind !== "none" ||
-    resolved.bold ||
-    resolved.dim ||
-    resolved.italic ||
-    resolved.underline
-    ? resolved
-    : null;
-}
-
-function sameStyle(a: Resolved, b: Resolved): boolean {
-  return (
-    sameColor(a.fg, b.fg) &&
-    sameColor(a.bg, b.bg) &&
-    a.bold === b.bold &&
-    a.dim === b.dim &&
-    a.italic === b.italic &&
-    a.underline === b.underline
-  );
-}
-
-const DEFAULT_RESOLVED: Resolved = {
-  fg: NO_COLOR,
-  bg: NO_COLOR,
-  bold: false,
-  dim: false,
-  italic: false,
-  underline: false,
-};
-
 /** The SGR parameters that put a colour on one channel. */
 interface Channel {
   /** The standard eight: 30-37 or 40-47. */
@@ -336,6 +283,9 @@ interface Channel {
 const FOREGROUND: Channel = { standard: 30, bright: 90, extended: 38, reset: "\x1b[39m" };
 const BACKGROUND: Channel = { standard: 40, bright: 100, extended: 48, reset: "\x1b[49m" };
 
+const FG_SGR_CACHE = new WeakMap<Color, string>();
+const BG_SGR_CACHE = new WeakMap<Color, string>();
+
 /**
  * The SGR that sets `color` on `channel`, or "" for `none`.
  *
@@ -344,18 +294,31 @@ const BACKGROUND: Channel = { standard: 40, bright: 100, extended: 48, reset: "\
  * never folded into `34`.
  */
 function colorSequence(color: Color, channel: Channel): string {
-  switch (color.kind) {
-    case "none":
-      return "";
-    case "ansi16":
-      return color.index < 8
-        ? `\x1b[${channel.standard + color.index}m`
-        : `\x1b[${channel.bright + color.index - 8}m`;
-    case "ansi256":
-      return `\x1b[${channel.extended};5;${color.index}m`;
-    case "rgb":
-      return `\x1b[${channel.extended};2;${color.r};${color.g};${color.b}m`;
+  if (color.kind === "none") {
+    return "";
   }
+  const cache = channel === FOREGROUND ? FG_SGR_CACHE : BG_SGR_CACHE;
+  const cached = cache.get(color);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let seq: string;
+  switch (color.kind) {
+    case "ansi16":
+      seq =
+        color.index < 8
+          ? `\x1b[${channel.standard + color.index}m`
+          : `\x1b[${channel.bright + color.index - 8}m`;
+      break;
+    case "ansi256":
+      seq = `\x1b[${channel.extended};5;${color.index}m`;
+      break;
+    case "rgb":
+      seq = `\x1b[${channel.extended};2;${color.r};${color.g};${color.b}m`;
+      break;
+  }
+  cache.set(color, seq);
+  return seq;
 }
 
 /** The SGR that moves one channel from `current` to `next`: nothing, the new colour, or default. */
@@ -364,65 +327,6 @@ function colorChange(current: Color, next: Color, channel: Channel): string {
     return "";
   }
   return next.kind === "none" ? channel.reset : colorSequence(next, channel);
-}
-
-/** Attributes first, then colours, preserving the established terminal-byte order. */
-function openSequence(style: Resolved): string {
-  let out = "";
-  if (style.bold) {
-    out += "\x1b[1m";
-  }
-  if (style.dim) {
-    out += "\x1b[2m";
-  }
-  if (style.italic) {
-    out += "\x1b[3m";
-  }
-  if (style.underline) {
-    out += "\x1b[4m";
-  }
-  out += colorSequence(style.fg, FOREGROUND);
-  out += colorSequence(style.bg, BACKGROUND);
-  return out;
-}
-
-/**
- * What it costs to get from `current` to `next`.
- *
- * SGR's disable and default-channel codes let every transition name only the fields that changed.
- * The common case, a detail run changing nothing but the foreground, is therefore one colour
- * code rather than an open/reset/re-open sequence.
- */
-function deltaSequence(current: Resolved, next: Resolved): string {
-  let out = "";
-
-  // Bold and dim share SGR 22 as their off switch. When only one is withdrawn, clear both and
-  // restore the survivor; this is still smaller and more precise than resetting the whole style.
-  if ((current.bold && !next.bold) || (current.dim && !next.dim)) {
-    out += "\x1b[22m";
-    if (next.bold) {
-      out += "\x1b[1m";
-    }
-    if (next.dim) {
-      out += "\x1b[2m";
-    }
-  } else {
-    if (next.bold && !current.bold) {
-      out += "\x1b[1m";
-    }
-    if (next.dim && !current.dim) {
-      out += "\x1b[2m";
-    }
-  }
-  if (current.italic !== next.italic) {
-    out += next.italic ? "\x1b[3m" : "\x1b[23m";
-  }
-  if (current.underline !== next.underline) {
-    out += next.underline ? "\x1b[4m" : "\x1b[24m";
-  }
-  out += colorChange(current.fg, next.fg, FOREGROUND);
-  out += colorChange(current.bg, next.bg, BACKGROUND);
-  return out;
 }
 
 /**
@@ -442,7 +346,13 @@ function deltaSequence(current: Resolved, next: Resolved): string {
  */
 export function serialize(spans: StyledText, enabled: boolean): string {
   let out = "";
-  let current = DEFAULT_RESOLVED;
+  let curFg: Color = NO_COLOR;
+  let curBg: Color = NO_COLOR;
+  let curBold = false;
+  let curDim = false;
+  let curItalic = false;
+  let curUnderline = false;
+  let curIsDefault = true;
   let tainted = false;
 
   for (const span of spans) {
@@ -454,14 +364,26 @@ export function serialize(spans: StyledText, enabled: boolean): string {
       // A user's `raw = true` command may leave its colours open. Reset before any compositor-owned
       // content so that output cannot recolour a separator or the following widget.
       out += RESET;
-      current = DEFAULT_RESOLVED;
+      curFg = NO_COLOR;
+      curBg = NO_COLOR;
+      curBold = false;
+      curDim = false;
+      curItalic = false;
+      curUnderline = false;
+      curIsDefault = true;
       tainted = false;
     }
 
     if (span.kind === "raw") {
-      if (!sameStyle(current, DEFAULT_RESOLVED)) {
+      if (!curIsDefault) {
         out += RESET;
-        current = DEFAULT_RESOLVED;
+        curFg = NO_COLOR;
+        curBg = NO_COLOR;
+        curBold = false;
+        curDim = false;
+        curItalic = false;
+        curUnderline = false;
+        curIsDefault = true;
       }
       out += span.text;
       // ANSI-free raw text cannot have changed terminal state, and a raw run ending in reset has
@@ -470,18 +392,97 @@ export function serialize(spans: StyledText, enabled: boolean): string {
       continue;
     }
 
-    const target = enabled ? (resolve(span.style) ?? DEFAULT_RESOLVED) : DEFAULT_RESOLVED;
+    const style = enabled ? span.style : undefined;
+    let nextFg: Color = NO_COLOR;
+    let nextBg: Color = NO_COLOR;
+    let nextBold = false;
+    let nextDim = false;
+    let nextItalic = false;
+    let nextUnderline = false;
+    let nextIsDefault = true;
 
-    if (sameStyle(current, DEFAULT_RESOLVED)) {
-      out += openSequence(target);
-    } else if (!sameStyle(current, target)) {
-      out += deltaSequence(current, target);
+    if (style !== undefined) {
+      nextFg = style.fg ?? NO_COLOR;
+      nextBg = style.bg ?? NO_COLOR;
+      nextBold = style.bold === true;
+      nextDim = style.dim === true;
+      nextItalic = style.italic === true;
+      nextUnderline = style.underline === true;
+      nextIsDefault =
+        nextFg.kind === "none" &&
+        nextBg.kind === "none" &&
+        !nextBold &&
+        !nextDim &&
+        !nextItalic &&
+        !nextUnderline;
     }
-    current = target;
+
+    if (curIsDefault) {
+      if (!nextIsDefault) {
+        if (nextBold) {
+          out += "\x1b[1m";
+        }
+        if (nextDim) {
+          out += "\x1b[2m";
+        }
+        if (nextItalic) {
+          out += "\x1b[3m";
+        }
+        if (nextUnderline) {
+          out += "\x1b[4m";
+        }
+        if (nextFg.kind !== "none") {
+          out += colorSequence(nextFg, FOREGROUND);
+        }
+        if (nextBg.kind !== "none") {
+          out += colorSequence(nextBg, BACKGROUND);
+        }
+      }
+    } else if (
+      curBold !== nextBold ||
+      curDim !== nextDim ||
+      curItalic !== nextItalic ||
+      curUnderline !== nextUnderline ||
+      !sameColor(curFg, nextFg) ||
+      !sameColor(curBg, nextBg)
+    ) {
+      if ((curBold && !nextBold) || (curDim && !nextDim)) {
+        out += "\x1b[22m";
+        if (nextBold) {
+          out += "\x1b[1m";
+        }
+        if (nextDim) {
+          out += "\x1b[2m";
+        }
+      } else {
+        if (nextBold && !curBold) {
+          out += "\x1b[1m";
+        }
+        if (nextDim && !curDim) {
+          out += "\x1b[2m";
+        }
+      }
+      if (curItalic !== nextItalic) {
+        out += nextItalic ? "\x1b[3m" : "\x1b[23m";
+      }
+      if (curUnderline !== nextUnderline) {
+        out += nextUnderline ? "\x1b[4m" : "\x1b[24m";
+      }
+      out += colorChange(curFg, nextFg, FOREGROUND);
+      out += colorChange(curBg, nextBg, BACKGROUND);
+    }
+
+    curFg = nextFg;
+    curBg = nextBg;
+    curBold = nextBold;
+    curDim = nextDim;
+    curItalic = nextItalic;
+    curUnderline = nextUnderline;
+    curIsDefault = nextIsDefault;
     out += span.text;
   }
 
-  return tainted || !sameStyle(current, DEFAULT_RESOLVED) ? `${out}${RESET}` : out;
+  return tainted || !curIsDefault ? `${out}${RESET}` : out;
 }
 
 /**
@@ -495,5 +496,21 @@ export function serialize(spans: StyledText, enabled: boolean): string {
  * host's blank-line drop still removes it rather than keeping an invisible row.
  */
 export function protectLeadingWhitespace(line: string): string {
+  if (line.length === 0) {
+    return line;
+  }
+  const first = line.charCodeAt(0);
+  // Most rendered lines start with printable ASCII or ESC (0x1b), neither of which is whitespace.
+  if (
+    first < 0x80 &&
+    first !== 0x20 &&
+    first !== 0x09 &&
+    first !== 0x0a &&
+    first !== 0x0d &&
+    first !== 0x0b &&
+    first !== 0x0c
+  ) {
+    return line;
+  }
   return /^\s/.test(line) && /\S/.test(line) ? `${RESET}${line}` : line;
 }

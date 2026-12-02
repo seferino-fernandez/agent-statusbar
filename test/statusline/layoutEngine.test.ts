@@ -21,7 +21,7 @@ import { COLLECTORS } from "../../src/providers/collectors";
 import type { CollectorContext, CollectorTable } from "../../src/providers/collectors";
 import { ProviderRegistry } from "../../src/providers/registry";
 import { createReadingStore } from "../../src/readings/store";
-import { composeLine, frameFor, planLines } from "../../src/statusline/layout";
+import { composeLine, frameFor, planLines, renderLine } from "../../src/statusline/layout";
 import type { Frame, TextCell, Vocabulary } from "../../src/statusline/layout";
 import { renderAgentPanelRows } from "../../src/statusline/agentPanel";
 import { raw, serialize, text } from "../../src/text/styled";
@@ -784,6 +784,52 @@ describe("the default HUD on a narrow terminal, through the real provider path",
     for (const width of [5, 14]) {
       const line = await firstLine("claude", claudePayload, { COLUMNS: String(width) });
       expectCutAndMarked(line, width, `claude at ${width}`);
+    }
+  });
+});
+
+describe("renderLine parity with planLines for non-deferred vocabularies", () => {
+  const entries = new Map<string, { text: string; priority: number }>([
+    ["a", { text: "alpha", priority: 10 }],
+    ["b", { text: "beta", priority: 5 }],
+    ["c", { text: "gamma", priority: 1 }],
+    ["multi", { text: "line-one\nline-two", priority: 10 }],
+  ]);
+  const vocab: Vocabulary<undefined, never> = {
+    priority: (descriptor) => descriptor.priority ?? entries.get(descriptor.type)?.priority ?? 1,
+    render: (descriptor) => ({
+      text: [text(entries.get(descriptor.type)?.text ?? "")],
+      base: {},
+    }),
+  };
+
+  test("agrees byte-for-byte with planLines across spacers, drops, truncation, and newlines", () => {
+    const config = withoutIcons(defaultConfig());
+    const cases: Array<{ label: string; line: Array<WidgetDescriptor>; widths: Array<number> }> = [
+      {
+        label: "plain cells with flex spacer and degradation",
+        line: [{ type: "a" }, { type: "spacer", flex: true }, { type: "b" }, { type: "c" }],
+        widths: [30, 16, 12, 8, 4],
+      },
+      {
+        label: "non-expanding multiline cell folds newlines to delimiter",
+        line: [{ type: "multi" }, { type: "b" }],
+        widths: [40, 20, 10],
+      },
+      {
+        label: "sole expanding multiline cell splits across rows",
+        line: [{ type: "spacer", flex: true }, { type: "multi" }],
+        widths: [20, 8, 5],
+      },
+    ];
+
+    for (const { label, line, widths } of cases) {
+      for (const width of widths) {
+        const frame = frameFor(config, width);
+        const direct = renderLine(line, undefined, frame, vocab);
+        const planned = planLines([line], undefined, frame, vocab).finish(undefined);
+        expect(direct, `${label} @ ${width}`).toBe(planned);
+      }
     }
   });
 });
