@@ -7,6 +7,6 @@
   ],
   "ignorePatterns": ["plugins/claude/tests/**"],
   "ignoreDependencies": ["@j178/prek", "claude-code"],
-  "ignoreBinaries": ["just", "agy", "claude"],
+  "ignoreBinaries": ["just", "agy", "claude", "vhs"],
   "usedClassMembers": [{ "implements": "CliCommand", "members": ["description", "usage"] }]
 }
