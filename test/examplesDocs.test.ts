@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { EXAMPLE_SPECS, extractTomlBlocks } from "../scripts/generate-examples";
+import {
+  EXAMPLE_SPECS,
+  extractHelperScripts,
+  extractTomlBlocks,
+  HELPER_SCRIPTS,
+} from "../scripts/generate-examples";
 import { ConfigEngine } from "../src/config/engine";
 import { getDefaultPlatformRuntime, withRuntime } from "../src/platform/platformRuntime";
 
@@ -82,6 +87,18 @@ describe("docs/examples.md gallery", () => {
           `Generator config for '${spec.id}' drifted from docs/examples.md`,
         ).toBe(true);
       }
+    }
+  });
+
+  test("every helper script in docs/examples.md matches scripts/generate-examples.ts", async () => {
+    const markdown = await Bun.file(EXAMPLES_DOC_PATH).text();
+    const documented = extractHelperScripts(markdown);
+
+    expect([...documented.keys()].sort()).toEqual(Object.keys(HELPER_SCRIPTS).sort());
+    for (const [name, expected] of Object.entries(HELPER_SCRIPTS)) {
+      expect(documented.get(name), `Helper script '${name}' drifted from docs/examples.md`).toBe(
+        expected,
+      );
     }
   });
 });

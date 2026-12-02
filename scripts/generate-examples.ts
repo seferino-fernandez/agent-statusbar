@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 /** How an example screenshot is rendered. */
 type ExampleRenderMode =
@@ -71,6 +72,10 @@ interface ExampleSpec {
   readonly mode: ExampleRenderMode;
   /** The primary TOML configuration validated and rendered (empty for multi-entry stacks). */
   readonly config?: string;
+  /** Pre-warm cached `command`/`script` readings before VHS captures the frame. */
+  readonly warmCache?: boolean;
+  /** Optional VHS `Set LineHeight` override (e.g. `1.0` so half-block pixel art stitches cleanly). */
+  readonly lineHeight?: number;
 }
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -183,6 +188,13 @@ const OBSIDIAN_THEME: VhsTheme = {
   name: "ObsidianSignals",
   background: "#11151c",
   foreground: "#dde5ef",
+};
+
+const AVATAR_HUD_THEME: VhsTheme = {
+  ...DARK_NEUTRAL_THEME,
+  name: "AvatarMidnight",
+  background: "#0f111a",
+  foreground: "#c0caf5",
 };
 
 const MINIMAL_PRESET_CONFIG = `[layout]
@@ -561,10 +573,10 @@ lines = [
       "log",
       "-1",
       "--format=%h %s",
-    ], width = 36, interval = 5, timeout_ms = 500, fg = "palette.detail" },
+    ], width = 36, interval = 5, fg = "palette.detail" },
     { type = "spacer", flex = true },
-    { type = "script", script = "printf '\\\\033[38;2;158;206;106m▁▂▃\\\\033[38;2;224;175;104m▅▆\\\\033[38;2;247;118;142m▇\\\\033[38;2;125;207;255m▄▂\\\\033[0m'", raw = true, interval = 10, timeout_ms = 500 },
-    { type = "script", script = "printf '\\\\033[38;2;187;154;247m⚡ bun %s\\\\033[0m' \\"$(bun --version)\\"", raw = true, interval = 60, timeout_ms = 500 },
+    { type = "script", script = "printf '\\\\033[38;2;158;206;106m▁▂▃\\\\033[38;2;224;175;104m▅▆\\\\033[38;2;247;118;142m▇\\\\033[38;2;125;207;255m▄▂\\\\033[0m'", raw = true, interval = 10 },
+    { type = "script", script = "printf '\\\\033[38;2;187;154;247m⚡ bun %s\\\\033[0m' \\"$(bun --version)\\"", raw = true, interval = 60 },
   ],
   [
     { type = "context", style = "bar", width = 12 },
@@ -575,6 +587,140 @@ lines = [
   ],
 ]
 `;
+
+const CREATIVE_CHAFA_AVATAR_CONFIG = `# Chafa Pixel-Art Avatar HUD — 4-row truecolor sprite via \`chafa --format symbols\` (\`raw = true, trim = false\`)
+separator = "  "
+
+[theme]
+name = "tokyo-night"
+icons = "nerdfonts"
+
+[layout]
+lines = [
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = ["1"], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "model", fg = "#05d9e8", bold = true },
+    { type = "cwd", fg = "#b967ff" },
+    { type = "git", stats = "both", fg = "#9ece6a" },
+    { type = "spacer", flex = true },
+    { type = "vim", fg = "#0f111a", bg = "#05d9e8", bold = true },
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = ["2"], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "context", style = "bar", width = 12 },
+    { type = "usage", style = "text", reset = "off" },
+    { type = "spacer", flex = true },
+    { type = "cost", fg = "#f9c80e" },
+    "lines_changed",
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = ["3"], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "tools", limit = 4 },
+    { type = "spacer", flex = true },
+    { type = "cache", format = "hit_rate", scope = "session" },
+    "token_speed",
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = ["4"], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "agents", style = "inline", limit = 1 },
+    { type = "spacer", flex = true },
+    "pr",
+  ],
+]
+`;
+
+const CREATIVE_MACMON_JQ_CONFIG = `# JSON Pipeline & .sh Telemetry HUD — macOS Apple Silicon (\`macmon pipe | jq\` + \`.sh\` ANSI gauge)
+separator = "  "
+
+[theme]
+name = "tokyo-night"
+icons = "nerdfonts"
+
+[layout]
+lines = [
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/macmon-hud.sh", raw = true, interval = 5 },
+  ],
+  [
+    { type = "script", script = '''macmon pipe -s 1 -i 100 2>/dev/null | jq -r '"P-cores " + ((.pcpu_active_ratio * 100 | round) | tostring) + "%  E-cores " + ((.ecpu_active_ratio * 100 | round) | tostring) + "%  GPU " + ((.gpu_active_ratio * 100 | round) | tostring) + "%  Bat " + (.battery_percent | tostring) + "%"' ''', fg = "#7dcfff", interval = 5 },
+    { type = "spacer", flex = true },
+    { type = "time", fg = "#7aa2f7" },
+  ],
+  [
+    { type = "model", fg = "#bb9af7", bold = true },
+    { type = "cwd", fg = "#7aa2f7" },
+    { type = "git", stats = "ahead_behind", fg = "#9ece6a" },
+    { type = "spacer", flex = true },
+    { type = "context", style = "bar", width = 10 },
+    { type = "cost", format = "money", fg = "#e0af68" },
+    "lines_changed",
+  ],
+]
+`;
+
+const CHAFA_ROW_SCRIPT = `#!/usr/bin/env bash
+set -euo pipefail
+ROW="\${1:-1}"
+IMG="\${2:-$HOME/.config/agent-statusbar/avatar.png}"
+CACHE="\${XDG_CACHE_HOME:-$HOME/.cache}/agent-statusbar-avatar.ansi"
+if [[ ! -f "$CACHE" || "$IMG" -nt "$CACHE" ]]; then
+  mkdir -p "$(dirname "$CACHE")"
+  TMP="$CACHE.$$"
+  trap 'rm -f "$TMP"' EXIT
+  chafa --format symbols --colors full --symbols vhalf --dither none --size 16x4 "$IMG" > "$TMP"
+  mv -f "$TMP" "$CACHE"
+fi
+sed -n "\${ROW}p" "$CACHE"
+`;
+
+const MACMON_HUD_SCRIPT = `#!/usr/bin/env bash
+set -euo pipefail
+JSON="$(macmon pipe -s 1 -i 100 --soc-info 2>/dev/null)"
+CHIP="$(printf '%s' "$JSON" | jq -r '.soc.chip_name')"
+CPU_T="$(printf '%s' "$JSON" | jq -r '.temp.cpu_temp_avg | round')"
+GPU_T="$(printf '%s' "$JSON" | jq -r '.temp.gpu_temp_avg | round')"
+PWR="$(printf '%s' "$JSON" | jq -r '(.all_power * 10 | round) / 10')"
+SYS="$(printf '%s' "$JSON" | jq -r '(.sys_power * 10 | round) / 10')"
+RAM_USED="$(printf '%s' "$JSON" | jq -r '(.memory.ram_usage / 1073741824 * 10 | round) / 10')"
+RAM_TOT="$(printf '%s' "$JSON" | jq -r '(.memory.ram_total / 1073741824 | round)')"
+RAM_PCT="$(printf '%s' "$JSON" | jq -r '(.memory.ram_usage / .memory.ram_total * 100 | round)')"
+
+FILLED=$(( (RAM_PCT + 5) / 10 ))
+EMPTY=$(( 10 - FILLED ))
+BAR=""
+for ((i=0; i<FILLED; i++)); do BAR+="█"; done
+for ((i=0; i<EMPTY; i++)); do BAR+="░"; done
+
+if (( CPU_T >= 75 )); then TCOL="38;2;247;118;142"
+elif (( CPU_T >= 55 )); then TCOL="38;2;224;175;104"
+else TCOL="38;2;158;206;106"; fi
+
+printf '\\033[1;38;2;15;17;26;48;2;5;217;232m  %s \\033[0m  \\033[%sm CPU %s°C\\033[0m · \\033[38;2;125;207;255mGPU %s°C\\033[0m  \\033[38;2;249;200;14m⚡ %sW SoC (%sW sys)\\033[0m  \\033[38;2;185;103;255mRAM %s/%sG [%s]\\033[0m' \\
+  "$CHIP" "$TCOL" "$CPU_T" "$GPU_T" "$PWR" "$SYS" "$RAM_USED" "$RAM_TOT" "$BAR"
+`;
+
+/** Helper scripts installed under `~/.config/agent-statusbar/scripts` and documented in `docs/examples.md`. */
+export const HELPER_SCRIPTS = {
+  "chafa-row.sh": CHAFA_ROW_SCRIPT,
+  "macmon-hud.sh": MACMON_HUD_SCRIPT,
+} as const satisfies Readonly<Record<string, string>>;
+
+/** Deterministic Apple Silicon sample used as a fallback when `macmon` is not installed. */
+const MACMON_STUB_JSON = JSON.stringify({
+  soc: { chip_name: "Apple M4 Max" },
+  temp: { cpu_temp_avg: 48.2, gpu_temp_avg: 43.7 },
+  all_power: 8.4,
+  sys_power: 14.2,
+  memory: { ram_usage: 28_776_280_883, ram_total: 68_719_476_736 },
+  pcpu_active_ratio: 0.24,
+  ecpu_active_ratio: 0.36,
+  gpu_active_ratio: 0.18,
+  battery_percent: 92,
+});
 
 const CREATIVE_RESPONSIVE_MORPH_CONFIG = `# Responsive Breakpoint Morph — 1-line survival strip -> 2-line studio -> 4-line command center
 separator = " │ "
@@ -816,6 +962,7 @@ export const EXAMPLE_SPECS: ReadonlyArray<ExampleSpec> = [
     heightPx: 140,
     mode: { kind: "statusline", agent: "claude", width: 120 },
     config: CREATIVE_SHELL_SIGNALS_CONFIG,
+    warmCache: true,
   },
   {
     id: "creative-responsive-morph",
@@ -825,6 +972,27 @@ export const EXAMPLE_SPECS: ReadonlyArray<ExampleSpec> = [
     heightPx: 460,
     mode: { kind: "preview", agent: "claude" },
     config: CREATIVE_RESPONSIVE_MORPH_CONFIG,
+  },
+  {
+    id: "creative-chafa-avatar",
+    imagePath: "docs/examples/creative-chafa-avatar.png",
+    vhsTheme: AVATAR_HUD_THEME,
+    widthPx: 1380,
+    heightPx: 195,
+    mode: { kind: "statusline", agent: "claude", width: 120 },
+    config: CREATIVE_CHAFA_AVATAR_CONFIG,
+    warmCache: true,
+    lineHeight: 1.0,
+  },
+  {
+    id: "creative-macmon-jq",
+    imagePath: "docs/examples/creative-macmon-jq.png",
+    vhsTheme: "TokyoNight",
+    widthPx: 1380,
+    heightPx: 175,
+    mode: { kind: "statusline", agent: "claude", width: 120 },
+    config: CREATIVE_MACMON_JQ_CONFIG,
+    warmCache: true,
   },
 ];
 
@@ -839,6 +1007,21 @@ export function extractTomlBlocks(markdown: string): Array<string> {
     }
   }
   return blocks;
+}
+
+/** Extracts fenced `sh` blocks under `<summary>Helper script: .../<name></summary>` headings. */
+export function extractHelperScripts(markdown: string): Map<string, string> {
+  const scripts = new Map<string, string>();
+  const pattern =
+    /<summary>Helper script:\s*[^<]*\/([^/<\s]+)<\/summary>[\s\S]*?^```sh\n([\s\S]*?)^```$/gmu;
+  for (const match of markdown.matchAll(pattern)) {
+    const name = match[1];
+    const body = match[2];
+    if (name !== undefined && body !== undefined) {
+      scripts.set(name, body);
+    }
+  }
+  return scripts;
 }
 
 /** Runs a child process synchronously and throws on non-zero exit. */
@@ -886,6 +1069,103 @@ interface SyntheticFixture {
   readonly claudePayloadPath: string;
   readonly antigravityPayloadPath: string;
   readonly cacheDir: string;
+  readonly homeDir: string;
+  readonly xdgConfigDir: string;
+  readonly extraPath?: string;
+}
+
+/** Minimal pure-TypeScript RGBA PNG encoder so avatar generation needs no ImageMagick binary. */
+function encodeRgbaPng(width: number, height: number, pixels: Uint8Array): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Uint8Array): number => {
+    let c = 0xff_ff_ff_ff;
+    for (const byte of buf) {
+      c = (crcTable[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+    }
+    return (c ^ 0xff_ff_ff_ff) >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array): Buffer => {
+    const typeBytes = Buffer.from(type, "ascii");
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([typeBytes, data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA color type
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = width * 4;
+  const raw = Buffer.alloc(height * (stride + 1));
+  for (let y = 0; y < height; y += 1) {
+    raw[y * (stride + 1)] = 0; // filter: None
+    raw.set(pixels.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  }
+  const idat = zlib.deflateSync(raw);
+
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", idat),
+    chunk("IEND", new Uint8Array(0)),
+  ]);
+}
+
+/** Writes the 16x8 transparent-background cyber-bot mascot PNG used by Example #10. */
+function writeAvatarSpritePng(destPath: string): void {
+  const palette = {
+    ".": [0, 0, 0, 0], // transparent (proves `trim = false` preserves edge padding!)
+    a: [255, 42, 109, 255], // neon pink antenna / heart
+    c: [5, 217, 232, 255], // electric cyan visor / eyes
+    w: [240, 250, 255, 255], // bright eye sparkle
+    b: [56, 72, 118, 255], // chassis mid
+    d: [33, 43, 74, 255], // chassis dark shadow
+    l: [108, 134, 198, 255], // chassis highlight
+    g: [249, 200, 14, 255], // gold trim / mouth
+    m: [185, 103, 255, 255], // violet ear pods
+  } as const satisfies Readonly<Record<string, readonly [number, number, number, number]>>;
+  const grid = [
+    ".......aa.......",
+    "....llbbbbll....",
+    "..mlddddddddlm..",
+    "..mldcwddcwdlm..",
+    "..mldccddccdlm..",
+    "..mlddggggddlm..",
+    "....bbbbbbbb....",
+    "...dd..aa..dd...",
+  ];
+  const width = 16;
+  const height = grid.length;
+  const pixels = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const row = grid[y] ?? "";
+    for (let x = 0; x < width; x += 1) {
+      const ch = row[x] ?? ".";
+      const [r, g, b, a] = ch in palette ? palette[ch as keyof typeof palette] : palette["."];
+      const offset = (y * width + x) * 4;
+      pixels[offset] = r;
+      pixels[offset + 1] = g;
+      pixels[offset + 2] = b;
+      pixels[offset + 3] = a;
+    }
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, encodeRgbaPng(width, height, pixels));
 }
 
 /** Creates a deterministic temporary Git repository, transcript, and payloads for `statusline` shots. */
@@ -893,9 +1173,35 @@ function createSyntheticFixture(scratchDir: string): SyntheticFixture {
   const repoDir = path.join(scratchDir, "agent-statusbar");
   const remoteDir = path.join(scratchDir, "origin.git");
   const cacheDir = path.join(scratchDir, "cache");
+  const homeDir = path.join(scratchDir, "empty-home");
+  const xdgConfigDir = path.join(scratchDir, "empty-xdg");
   fs.mkdirSync(repoDir, { recursive: true });
   fs.mkdirSync(remoteDir, { recursive: true });
   fs.mkdirSync(cacheDir, { recursive: true });
+  fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(xdgConfigDir, { recursive: true });
+
+  // Install the showcase helper scripts and mascot PNG under the isolated `$HOME`.
+  const configDir = path.join(homeDir, ".config", "agent-statusbar");
+  const scriptsDir = path.join(configDir, "scripts");
+  fs.mkdirSync(scriptsDir, { recursive: true });
+  writeAvatarSpritePng(path.join(configDir, "avatar.png"));
+  for (const [name, content] of Object.entries(HELPER_SCRIPTS)) {
+    fs.writeFileSync(path.join(scriptsDir, name), content, { mode: 0o755 });
+  }
+
+  // Fall back to a deterministic `macmon` JSON stub when running outside macOS Apple Silicon.
+  let extraPath: string | undefined;
+  if (Bun.which("macmon") === null) {
+    const stubBinDir = path.join(scratchDir, "stub-bin");
+    fs.mkdirSync(stubBinDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stubBinDir, "macmon"),
+      `#!/usr/bin/env bash\nprintf '%s\\n' ${JSON.stringify(MACMON_STUB_JSON)}\n`,
+      { mode: 0o755 },
+    );
+    extraPath = stubBinDir;
+  }
 
   const gitEnv = {
     GIT_AUTHOR_NAME: "Gallery",
@@ -1206,7 +1512,15 @@ function createSyntheticFixture(scratchDir: string): SyntheticFixture {
   fs.writeFileSync(claudePayloadPath, JSON.stringify(claudePayload), "utf8");
   fs.writeFileSync(antigravityPayloadPath, JSON.stringify(antigravityPayload), "utf8");
 
-  return { repoDir, claudePayloadPath, antigravityPayloadPath, cacheDir };
+  return {
+    repoDir,
+    claudePayloadPath,
+    antigravityPayloadPath,
+    cacheDir,
+    homeDir,
+    xdgConfigDir,
+    extraPath,
+  };
 }
 
 function formatVhsThemeDirective(theme: VhsTheme): string {
@@ -1216,36 +1530,193 @@ function formatVhsThemeDirective(theme: VhsTheme): string {
   return `Set Theme ${JSON.stringify(theme)}`;
 }
 
+interface RenderEnv {
+  readonly COLORTERM: string;
+  readonly NO_COLOR: string;
+  readonly TZ: string;
+  readonly HOME: string;
+  readonly XDG_CONFIG_HOME: string;
+  readonly XDG_CACHE_HOME: string;
+  readonly AGENT_STATUSBAR_CACHE_DIR: string;
+  readonly AGENT_STATUSBAR_GIT_CACHE_TTL_MS: string;
+}
+
+/** Builds the isolated render environment shared by cache warming and VHS runner scripts. */
+function buildRenderEnv(fixture: SyntheticFixture, specCacheDir: string): RenderEnv {
+  return {
+    COLORTERM: "truecolor",
+    NO_COLOR: "",
+    TZ: "UTC",
+    HOME: fixture.homeDir,
+    XDG_CONFIG_HOME: fixture.xdgConfigDir,
+    XDG_CACHE_HOME: specCacheDir,
+    AGENT_STATUSBAR_CACHE_DIR: specCacheDir,
+    AGENT_STATUSBAR_GIT_CACHE_TTL_MS: "0",
+  };
+}
+
+/** Counts distinct non-blocking `command`/`script` invocations declared in a spec's TOML config. */
+function countExpectedCachedCommands(configText: string): number {
+  const parsed: unknown = Bun.TOML.parse(configText);
+  if (typeof parsed !== "object" || parsed === null) {
+    return 0;
+  }
+  const layout = (parsed as Record<string, unknown>).layout;
+  if (typeof layout !== "object" || layout === null) {
+    return 0;
+  }
+  const lines = (layout as Record<string, unknown>).lines;
+  if (!Array.isArray(lines)) {
+    return 0;
+  }
+  const distinct = new Set<string>();
+  for (const line of lines) {
+    if (!Array.isArray(line)) {
+      continue;
+    }
+    for (const widget of line) {
+      if (typeof widget !== "object" || widget === null) {
+        continue;
+      }
+      const descriptor = widget as Record<string, unknown>;
+      if (descriptor.type !== "command" && descriptor.type !== "script") {
+        continue;
+      }
+      if (typeof descriptor.timeout_ms === "number" && descriptor.timeout_ms > 0) {
+        continue;
+      }
+      distinct.add(
+        JSON.stringify([
+          descriptor.type,
+          descriptor.command ?? null,
+          descriptor.args ?? null,
+          descriptor.script ?? null,
+        ]),
+      );
+    }
+  }
+  return distinct.size;
+}
+
+/** Counts cached `command` reading containers under `specCacheDir` that hold a published result. */
+function countPublishedCommandReadings(specCacheDir: string): number {
+  const commandDir = path.join(specCacheDir, "command");
+  if (!fs.existsSync(commandDir)) {
+    return 0;
+  }
+  let published = 0;
+  for (const entry of fs.readdirSync(commandDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const files = fs.readdirSync(path.join(commandDir, entry.name));
+    if (files.some((file) => file.endsWith(".result.json"))) {
+      published += 1;
+    }
+  }
+  return published;
+}
+
+/** Pre-warms detached `command`/`script` cache readings so non-blocking examples render full rows. */
+async function warmSpecCache(
+  spec: ExampleSpec,
+  fixture: SyntheticFixture,
+  cfgPath: string,
+  specCacheDir: string,
+): Promise<void> {
+  if (spec.mode.kind !== "statusline") {
+    return;
+  }
+  const expectedEntries = countExpectedCachedCommands(spec.config ?? "");
+  if (expectedEntries === 0) {
+    throw new Error(
+      `Spec '${spec.id}' sets warmCache = true but defines no cached command/script widgets.`,
+    );
+  }
+  const payloadPath =
+    spec.mode.agent === "antigravity" ? fixture.antigravityPayloadPath : fixture.claudePayloadPath;
+  const agentArg = spec.mode.agent === "antigravity" ? "antigravity" : "claude";
+  const stdinText = fs.readFileSync(payloadPath, "utf8");
+  const env = {
+    ...buildRenderEnv(fixture, specCacheDir),
+    AGENT_STATUSBAR_CONFIG: cfgPath,
+    AGENT_STATUSBAR_COLUMNS: String(spec.mode.width),
+    PATH: fixture.extraPath
+      ? `${fixture.extraPath}:${process.env.PATH ?? ""}`
+      : (process.env.PATH ?? ""),
+  };
+
+  // First render triggers detached `__refresh` children for every cached command/script widget.
+  let previous = runSync([BINARY_PATH, "statusline", agentArg], {
+    cwd: fixture.repoDir,
+    env,
+    stdinText,
+  });
+
+  // Poll until every expected cached reading has published and rendered output stabilizes.
+  const deadline = Date.now() + 8000;
+  let stableAfterPublished = 0;
+  while (Date.now() < deadline) {
+    await Bun.sleep(150);
+    const published = countPublishedCommandReadings(specCacheDir);
+    if (published < expectedEntries) {
+      stableAfterPublished = 0;
+      continue;
+    }
+    const current = runSync([BINARY_PATH, "statusline", agentArg], {
+      cwd: fixture.repoDir,
+      env,
+      stdinText,
+    });
+    if (current === previous) {
+      stableAfterPublished += 1;
+      if (stableAfterPublished >= 2) {
+        return;
+      }
+    } else {
+      previous = current;
+      stableAfterPublished = 0;
+    }
+  }
+  const published = countPublishedCommandReadings(specCacheDir);
+  throw new Error(
+    `Timed out warming cache for '${spec.id}': ${published}/${expectedEntries} cached command readings published.`,
+  );
+}
+
+interface RenderRunner {
+  readonly runnerPath: string;
+  readonly cfgPath?: string;
+}
+
 /** Builds a small shell script that VHS executes to render the exact ANSI frame. */
 function writeRenderRunner(
   spec: ExampleSpec,
   fixture: SyntheticFixture,
   scratchDir: string,
-): string {
+  specCacheDir: string,
+): RenderRunner {
   const runnerPath = path.join(scratchDir, `run-${spec.id}.sh`);
-  const emptyHome = path.join(scratchDir, "empty-home");
-  const emptyXdg = path.join(scratchDir, "empty-xdg");
+  const baseEnv = buildRenderEnv(fixture, specCacheDir);
   const lines: Array<string> = [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
-    `export COLORTERM="truecolor"`,
-    `export NO_COLOR=""`,
-    `export TZ="UTC"`,
-    `export HOME=${JSON.stringify(emptyHome)}`,
-    `export XDG_CONFIG_HOME=${JSON.stringify(emptyXdg)}`,
-    `export AGENT_STATUSBAR_CACHE_DIR=${JSON.stringify(fixture.cacheDir)}`,
-    `export AGENT_STATUSBAR_GIT_CACHE_TTL_MS="0"`,
+    ...Object.entries(baseEnv).map(([key, value]) => `export ${key}=${JSON.stringify(value)}`),
   ];
+  if (fixture.extraPath) {
+    lines.push(`export PATH=${JSON.stringify(fixture.extraPath)}:"$PATH"`);
+  }
 
+  let cfgPath: string | undefined;
   if (spec.mode.kind === "preview") {
-    const cfgPath = path.join(scratchDir, `${spec.id}.toml`);
+    cfgPath = path.join(scratchDir, `${spec.id}.toml`);
     fs.writeFileSync(cfgPath, spec.config ?? "", "utf8");
     const widthFlag = spec.mode.width !== undefined ? ` --width=${spec.mode.width}` : "";
     lines.push(
       `AGENT_STATUSBAR_CONFIG=${JSON.stringify(cfgPath)} ${JSON.stringify(BINARY_PATH)} preview --agent=${spec.mode.agent}${widthFlag}`,
     );
   } else if (spec.mode.kind === "statusline") {
-    const cfgPath = path.join(scratchDir, `${spec.id}.toml`);
+    cfgPath = path.join(scratchDir, `${spec.id}.toml`);
     fs.writeFileSync(cfgPath, spec.config ?? "", "utf8");
     lines.push(
       `cd ${JSON.stringify(fixture.repoDir)}`,
@@ -1274,14 +1745,14 @@ function writeRenderRunner(
       `export AGENT_STATUSBAR_COLUMNS=${JSON.stringify(String(spec.mode.width))}`,
     );
     for (const [index, entry] of spec.mode.entries.entries()) {
-      const cfgPath = path.join(scratchDir, `${spec.id}-${index}.toml`);
-      fs.writeFileSync(cfgPath, entry.config, "utf8");
+      const entryCfgPath = path.join(scratchDir, `${spec.id}-${index}.toml`);
+      fs.writeFileSync(entryCfgPath, entry.config, "utf8");
       if (index > 0) {
         lines.push(`printf '\\n'`);
       }
       lines.push(
         `printf '\\033[2m%s\\033[0m\\n' ${JSON.stringify(entry.label)}`,
-        `AGENT_STATUSBAR_CONFIG=${JSON.stringify(cfgPath)} ${JSON.stringify(BINARY_PATH)} statusline claude < ${JSON.stringify(fixture.claudePayloadPath)}`,
+        `AGENT_STATUSBAR_CONFIG=${JSON.stringify(entryCfgPath)} ${JSON.stringify(BINARY_PATH)} statusline claude < ${JSON.stringify(fixture.claudePayloadPath)}`,
       );
     }
   }
@@ -1289,7 +1760,7 @@ function writeRenderRunner(
   // Pause briefly so the shell does not print an extra prompt line that scrolls line 1 off-screen.
   lines.push("sleep 3");
   fs.writeFileSync(runnerPath, `${lines.join("\n")}\n`, { mode: 0o755 });
-  return runnerPath;
+  return { runnerPath, cfgPath };
 }
 
 /** Captures one screenshot via VHS asynchronously so several shots can render in parallel. */
@@ -1306,7 +1777,12 @@ async function captureSpec(
     validateConfig(spec.config, spec.id, scratchDir);
   }
 
-  const runnerPath = writeRenderRunner(spec, fixture, scratchDir);
+  const specCacheDir = path.join(fixture.cacheDir, spec.id);
+  fs.mkdirSync(specCacheDir, { recursive: true });
+  const { runnerPath, cfgPath } = writeRenderRunner(spec, fixture, scratchDir, specCacheDir);
+  if (spec.warmCache && cfgPath !== undefined) {
+    await warmSpecCache(spec, fixture, cfgPath, specCacheDir);
+  }
   const tapePath = path.join(scratchDir, `${spec.id}.tape`);
   const dummyGifPath = path.join(scratchDir, `${spec.id}.gif`);
   const outPngPath = path.join(REPO_ROOT, spec.imagePath);
@@ -1316,6 +1792,7 @@ async function captureSpec(
     `Set Shell "bash"`,
     `Set FontFamily "JetBrainsMono Nerd Font"`,
     `Set FontSize 16`,
+    ...(spec.lineHeight !== undefined ? [`Set LineHeight ${spec.lineHeight}`] : []),
     `Set Padding 28`,
     `Set Width ${spec.widthPx}`,
     `Set Height ${spec.heightPx}`,
