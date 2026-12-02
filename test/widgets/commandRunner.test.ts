@@ -992,6 +992,45 @@ describe("command widget output handling", () => {
       { kind: "raw", text: `${ESC}[1m项目` },
     ]);
   });
+
+  describe("trim = false strips only a trailing line ending and preserves padding", () => {
+    test("preserves leading and trailing spaces in plain and raw modes on both paths", async () => {
+      const ESC = String.fromCharCode(27);
+      expect(await render("  ▄██▄  \n", { trim: false })).toEqual([
+        { kind: "text", text: "  ▄██▄  " },
+      ]);
+      expect(await render("  ▄██▄  \r\n", { trim: false })).toEqual([
+        { kind: "text", text: "  ▄██▄  " },
+      ]);
+      expect(await renderInline(`${ESC}[36m  hi  ${ESC}[0m\n`, { raw: true, trim: false })).toEqual(
+        [{ kind: "raw", text: `${ESC}[36m  hi  ${ESC}[0m` }],
+      );
+      expect(await render(`${ESC}[36m  hi  ${ESC}[0m\r\n`, { raw: true, trim: false })).toEqual([
+        { kind: "raw", text: `${ESC}[36m  hi  ${ESC}[0m` },
+      ]);
+    });
+
+    test("flattens internal newlines without turning a trailing newline into an extra space", async () => {
+      expect(await render("  a\nb  \n", { trim: false })).toEqual([
+        { kind: "text", text: "  a b  " },
+      ]);
+    });
+
+    test("keeps intentional space-only padding rows while dropping empty newline-only output", async () => {
+      expect(await render("    \n", { raw: true, trim: false })).toEqual([
+        { kind: "raw", text: "    " },
+      ]);
+      expect(await render("\n", { raw: true, trim: false })).toEqual([]);
+      expect(await render("\r\n", { trim: false })).toEqual([]);
+    });
+
+    test("default (trim omitted or true) still trims surrounding whitespace", async () => {
+      expect(await render("  hi  \n", {})).toEqual([{ kind: "text", text: "hi" }]);
+      expect(await render("  hi  \n", { raw: true, trim: true })).toEqual([
+        { kind: "raw", text: "hi" },
+      ]);
+    });
+  });
 });
 
 describe("config validate reports invocations that cannot run", () => {
@@ -1030,6 +1069,7 @@ describe("config validate reports invocations that cannot run", () => {
       "a spaced script with an empty args",
       { type: "script", script: "echo hello world", args: [] },
     ],
+    ["trim = false on a command", { type: "command", command: "date", raw: true, trim: false }],
   ])("stays quiet on %s", (_name, descriptor) => {
     expect(validateRows([[descriptor]]).diagnostics).toEqual([]);
   });

@@ -196,6 +196,11 @@ export interface WidgetDescriptor {
    * sequences from it. Only for a command whose colour you control.
    */
   raw?: boolean;
+  /**
+   * Trim leading and trailing whitespace from a `command`/`script` widget's output. Defaults to
+   * `true`; set to `false` to strip only a trailing newline and preserve alignment padding.
+   */
+  trim?: boolean;
 }
 
 /**

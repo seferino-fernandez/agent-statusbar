@@ -196,11 +196,17 @@ function capCapturedOutput(output: string): string {
 
 function presentOutput(raw: string, widget: WidgetDescriptor): string {
   const maxLength = typeof widget.width === "number" && widget.width > 0 ? widget.width : undefined;
+  const trim = widget.trim !== false;
+
+  // When `trim = false`, strip at most one trailing line ending first so standard
+  // newline-terminated stdout (such as a row of aligned art) does not gain a trailing space when
+  // internal control whitespace is flattened below.
+  const withoutTrailingNewline = trim ? raw : raw.replace(/\r?\n$/, "");
 
   // Newlines, tabs and a lone CR, VT or FF become spaces in both modes: strip mode would delete
   // them, gluing `3\t5` into `35`, and in raw mode they would move the cursor where the layout
   // never measured (a tab stop, column 0, the next line). CRLF is one newline, so one space.
-  const spaced = raw.replaceAll(/\r\n|[\n\r\t\v\f]/g, " ");
+  const spaced = withoutTrailingNewline.replaceAll(/\r\n|[\n\r\t\v\f]/g, " ");
 
   // `raw` keeps a command's deliberate colour (SGR) and hyperlinks (OSC 8), and nothing else: any
   // other sequence or control or bidi character would move the cursor or reach the terminal where
@@ -209,13 +215,14 @@ function presentOutput(raw: string, widget: WidgetDescriptor): string {
   // the end is closed, whether the cut, an opener never closed, or a closer cut short or removed
   // as unclean left it open, so it cannot link the widgets drawn after it.
   if (widget.raw === true) {
-    const collapsed = sanitizeRawText(spaced).trim();
-    return truncateRawColumns(collapsed, maxLength ?? MAX_OUTPUT_COLUMNS);
+    const cleaned = sanitizeRawText(spaced);
+    const presented = trim ? cleaned.trim() : cleaned;
+    return truncateRawColumns(presented, maxLength ?? MAX_OUTPUT_COLUMNS);
   }
 
   return sanitizeDisplayText(spaced, {
     mode: "strip",
-    trim: true,
+    trim,
     maxLength: maxLength ?? MAX_OUTPUT_COLUMNS,
   });
 }
@@ -316,6 +323,11 @@ export const SHARED_COMMAND_OPTIONS = {
     kind: "boolean",
     default: false,
     doc: "Keep the output's colour (SGR) and hyperlink (OSC 8) escape sequences; other control characters and sequences are removed.",
+  },
+  trim: {
+    kind: "boolean",
+    default: true,
+    doc: "Trim leading and trailing whitespace from the output. Set to `false` to strip only a trailing newline and preserve padding for aligned output or Unicode art.",
   },
 } as const satisfies Readonly<Record<string, WidgetOptionSpec>>;
 
