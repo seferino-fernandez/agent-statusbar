@@ -45,6 +45,7 @@ describe("npm packaging manifests", () => {
     expect(main.files).toEqual(["bin/agent-statusbar.mjs", "README.md", "LICENSE"]);
     expect(main.os).toEqual(["darwin", "linux"]);
     expect(main.cpu).toEqual(["arm64", "x64"]);
+    expect(main.repository).toEqual(ROOT_PKG.repository);
     expect(main.optionalDependencies).toEqual({
       "agent-statusbar-darwin-arm64": version,
       "agent-statusbar-darwin-x64": version,
@@ -60,6 +61,7 @@ describe("npm packaging manifests", () => {
       expect(manifest.version).toBe(version);
       expect(manifest.os).toEqual([target.os]);
       expect(manifest.cpu).toEqual([target.cpu]);
+      expect(manifest.repository).toEqual(ROOT_PKG.repository);
       expect(manifest.files).toEqual(["bin/agent-statusbar", "LICENSE"]);
       if (target.os === "linux") {
         expect(manifest.libc).toEqual(["glibc"]);

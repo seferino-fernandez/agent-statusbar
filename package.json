@@ -21,7 +21,7 @@
   "author": "Seferino Fernandez",
   "repository": {
     "type": "git",
-    "url": "https://github.com/seferino-fernandez/agent-statusbar.git"
+    "url": "git+https://github.com/seferino-fernandez/agent-statusbar.git"
   },
   "bin": {
     "agent-statusbar": "bin/agent-statusbar.mjs"
