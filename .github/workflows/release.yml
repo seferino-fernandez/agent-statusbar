@@ -1,23 +1,17 @@
-# Builds prebuilt binaries for all supported platforms, publishes them to npm
-# (waiting for platform optionalDependencies to propagate before publishing `agent-statusbar`),
-# and uploads binaries/checksums to an existing GitHub Release (from the Draft Release UI) or
-# creates a new GitHub Release when triggered by a bare tag push.
+# Triggered when a GitHub Release is published (e.g. via the "Draft a new release" UI).
+# Verifies the repo, builds prebuilt binaries for all supported platforms, publishes the
+# platform packages and `agent-statusbar` to npm via Trusted Publishing (OIDC), and uploads
+# the compiled binaries and SHA256SUMS.txt to the GitHub Release.
+# Manual `workflow_dispatch` runs perform a full dry run (verify, build, stage) without publishing.
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
-      - "[0-9]*.[0-9]*.[0-9]*"
+  release:
+    types: [published]
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Verify, build, and stage packages without publishing"
-        type: boolean
-        default: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -41,14 +35,16 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Verify tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Verify release tag matches package.json version
+        if: github.event_name == 'release'
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           pkg_version="$(bun -e 'process.stdout.write(require("./package.json").version)')"
-          tag_version="${GITHUB_REF_NAME#v}"
+          tag_version="${RELEASE_TAG#v}"
           if [ "${tag_version}" != "${pkg_version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${pkg_version} (expected v${pkg_version} or ${pkg_version})" >&2
+            echo "Release tag ${RELEASE_TAG} does not match package.json version ${pkg_version} (expected ${pkg_version} or v${pkg_version})" >&2
             exit 1
           fi
 
@@ -178,11 +174,11 @@ jobs:
           bun "$smoke/node_modules/agent-statusbar/bin/agent-statusbar.mjs" --version
 
       - name: Publish packages to npm
-        if: startsWith(github.ref, 'refs/tags/') && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        if: github.event_name == 'release'
         shell: bash
         run: |
-          # Publish platform packages first, then wait until npm's async processing queue
-          # makes all of them resolvable and downloadable before publishing `agent-statusbar`.
+          # Publish platform packages first, then wait until npm finishes indexing each
+          # tarball before publishing `agent-statusbar` so installs never miss an optionalDependency.
           # Auth and Sigstore provenance are handled automatically via npm Trusted Publishing (OIDC).
           pkg_version="$(bun -e 'process.stdout.write(require("./package.json").version)')"
           platform_pkgs=(
@@ -192,45 +188,54 @@ jobs:
             agent-statusbar-linux-arm64
           )
 
+          wait_for_npm() {
+            local pkg="$1"
+            local deadline=$((SECONDS + 600))
+            while true; do
+              tarball="$(npm view --prefer-online "${pkg}@${pkg_version}" dist.tarball 2>/dev/null || true)"
+              if [ -n "$tarball" ] && curl -fsI "$tarball" >/dev/null 2>&1; then
+                echo "${pkg}@${pkg_version} is live on npm."
+                return 0
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "Timed out waiting for ${pkg}@${pkg_version} on npm." >&2
+                return 1
+              fi
+              echo "Waiting for ${pkg}@${pkg_version} on npm..."
+              sleep 10
+            done
+          }
+
           for pkg in "${platform_pkgs[@]}"; do
-            if [ "$(npm view "${pkg}@${pkg_version}" version 2>/dev/null || true)" = "${pkg_version}" ]; then
-              echo "${pkg}@${pkg_version} is already published on npm; skipping publish."
+            if [ "$(npm view --prefer-online "${pkg}@${pkg_version}" version 2>/dev/null || true)" = "${pkg_version}" ]; then
+              echo "${pkg}@${pkg_version} is already published on npm; skipping."
             else
               echo "Publishing ${pkg}@${pkg_version}..."
               (cd "dist/npm/${pkg}" && npm publish --access public)
             fi
           done
 
-          echo "Waiting for platform packages to become live on npm..."
-          bun scripts/wait-for-npm.ts --version="${pkg_version}" "${platform_pkgs[@]}"
+          for pkg in "${platform_pkgs[@]}"; do
+            wait_for_npm "$pkg"
+          done
 
-          if [ "$(npm view "agent-statusbar@${pkg_version}" version 2>/dev/null || true)" = "${pkg_version}" ]; then
-            echo "agent-statusbar@${pkg_version} is already published on npm; skipping publish."
+          if [ "$(npm view --prefer-online "agent-statusbar@${pkg_version}" version 2>/dev/null || true)" = "${pkg_version}" ]; then
+            echo "agent-statusbar@${pkg_version} is already published on npm; skipping."
           else
             echo "Publishing agent-statusbar@${pkg_version}..."
             (cd "dist/npm/agent-statusbar" && npm publish --access public)
           fi
 
-          echo "Waiting for agent-statusbar@${pkg_version} (latest) to become live on npm..."
-          bun scripts/wait-for-npm.ts --version="${pkg_version}" --dist-tag=latest agent-statusbar
+          wait_for_npm agent-statusbar
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+      - name: Upload GitHub Release assets
+        if: github.event_name == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" --json url >/dev/null 2>&1; then
-            echo "GitHub Release ${GITHUB_REF_NAME} already exists; uploading binaries and checksums..."
-            gh release upload "${GITHUB_REF_NAME}" \
-              dist/release/agent-statusbar-* \
-              dist/release/SHA256SUMS.txt \
-              --clobber
-          else
-            echo "Creating GitHub Release ${GITHUB_REF_NAME}..."
-            gh release create "${GITHUB_REF_NAME}" \
-              dist/release/agent-statusbar-* \
-              dist/release/SHA256SUMS.txt \
-              --title "${GITHUB_REF_NAME}" \
-              --generate-notes
-          fi
+          gh release upload "${RELEASE_TAG}" \
+            dist/release/agent-statusbar-* \
+            dist/release/SHA256SUMS.txt \
+            --clobber
