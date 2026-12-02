@@ -1,7 +1,7 @@
 {
   "name": "agent-statusbar",
   "displayName": "agent-statusbar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Draws agent-statusbar's row for each subagent in Claude Code's agent panel. 'agent-statusbar setup claude' stages it; 'agent-statusbar uninstall' removes it.",
   "author": {
     "name": "Seferino Fernandez"
