@@ -1,0 +1,19 @@
+{
+  "name": "agent-statusbar",
+  "displayName": "agent-statusbar",
+  "version": "0.1.0",
+  "description": "Draws agent-statusbar's row for each subagent in Claude Code's agent panel. 'agent-statusbar setup claude' stages it; 'agent-statusbar uninstall' removes it.",
+  "author": {
+    "name": "Seferino Fernandez"
+  },
+  "homepage": "https://github.com/seferino-fernandez/agent-statusbar#readme",
+  "repository": "https://github.com/seferino-fernandez/agent-statusbar",
+  "license": "MIT",
+  "keywords": ["statusline", "hud", "agent-panel", "claude-code", "terminal"],
+  "engines": {
+    "claude-code": ">=2.1.328"
+  },
+  "network": {
+    "hosts": []
+  }
+}

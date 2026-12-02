@@ -1,0 +1,119 @@
+import { isPlainObject } from "../platform/primitives";
+import { sanitizeDisplayText } from "../text/sanitize";
+import type { HudSnapshot } from "./snapshot";
+
+type WireObject = Readonly<Record<string, unknown>>;
+
+export function object(value: unknown): WireObject | undefined {
+  return isPlainObject(value) ? value : undefined;
+}
+
+export function string(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+export function number(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function boolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+export function stringArray(value: unknown): ReadonlyArray<string> | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function normalizeContextWindow(value: unknown): HudSnapshot["contextWindow"] {
+  const wire = object(value);
+  if (!wire) {
+    return undefined;
+  }
+  const usage = object(wire.current_usage);
+  return {
+    totalInputTokens: number(wire.total_input_tokens),
+    contextWindowSize: number(wire.context_window_size),
+    usedPercentage: number(wire.used_percentage),
+    remainingPercentage: number(wire.remaining_percentage),
+    currentUsage: usage
+      ? {
+          inputTokens: number(usage.input_tokens),
+          outputTokens: number(usage.output_tokens),
+          cacheCreationInputTokens: number(usage.cache_creation_input_tokens),
+          cacheReadInputTokens: number(usage.cache_read_input_tokens),
+        }
+      : undefined,
+  };
+}
+
+/**
+ * `context_window.used_percentage` as a whole percentage: clamped to 0-100, then rounded half up.
+ *
+ * Claude Code is observed to send a whole number (the docs' "Full JSON schema" example sends `8`);
+ * Antigravity's value, which its docs' example sends as `14.24`, is held to the same rule. Token
+ * counts alone give no percentage: without a finite `used_percentage` the field is absent, and `0`
+ * is a value.
+ */
+function wholeUsedPercentage(usedPercentage: number | undefined): number | undefined {
+  if (usedPercentage === undefined) {
+    return undefined;
+  }
+  return Math.round(Math.min(100, Math.max(0, usedPercentage)));
+}
+
+/** Normalizes only fields shared by both built-in provider wire formats. */
+export function normalizeSharedSnapshot(payload: WireObject): HudSnapshot {
+  const model = object(payload.model);
+  const workspace = object(payload.workspace);
+  const repo = object(workspace?.repo);
+  const sandbox = object(payload.sandbox);
+  const agent = object(payload.agent);
+  const vim = object(payload.vim);
+  const contextWindow = normalizeContextWindow(payload.context_window);
+
+  return {
+    // Both CLIs report Vim state as `{ mode }`, so the badge is shared rather than Claude-only.
+    vim: vim ? { mode: string(vim.mode) } : undefined,
+    cwd: string(payload.cwd),
+    transcriptPath: string(payload.transcript_path),
+    sessionName: string(payload.session_name),
+    version: string(payload.version),
+    model: model ? { id: string(model.id), displayName: string(model.display_name) } : undefined,
+    contextWindow,
+    contextPercent: wholeUsedPercentage(contextWindow?.usedPercentage),
+    workspace: workspace
+      ? {
+          currentDir: string(workspace.current_dir),
+          projectDir: string(workspace.project_dir),
+          gitWorktree: string(workspace.git_worktree),
+          addedDirs: stringArray(workspace.added_dirs),
+          repo: repo
+            ? { host: string(repo.host), owner: string(repo.owner), name: string(repo.name) }
+            : undefined,
+        }
+      : undefined,
+    agent: agent ? { name: string(agent.name) } : undefined,
+    sandbox: sandbox ? { enabled: boolean(sandbox.enabled) } : undefined,
+  };
+}
+
+/**
+ * The model badge's label: the display name, else the id, else the provider's product name.
+ *
+ * Each candidate is sanitized before it is judged, so a name that is blank or only control
+ * characters (`"  "`, `"\u001b[0m"`) counts as absent and the next one is consulted. Judging the raw
+ * string instead would let such a name win and then sanitize to `""`, leaving the badge an icon
+ * with no name.
+ */
+export function modelLabel(model: HudSnapshot["model"], fallback: string): string {
+  for (const candidate of [model?.displayName, model?.id]) {
+    const label = candidate === undefined ? "" : sanitizeDisplayText(candidate, { mode: "strip" });
+    if (label !== "") {
+      return label;
+    }
+  }
+  return fallback;
+}

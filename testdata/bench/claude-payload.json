@@ -1,0 +1,68 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "{{TRANSCRIPT}}",
+  "cwd": "{{REPO}}",
+  "workspace": {
+    "current_dir": "{{REPO}}",
+    "project_dir": "{{REPO}}"
+  },
+  "model": {
+    "id": "claude-opus-4-6",
+    "display_name": "Claude Opus 4.6"
+  },
+  "session_name": "Refresh performance fixtures",
+  "version": "2.1.225",
+  "output_style": {
+    "name": "default"
+  },
+  "cost": {
+    "total_cost_usd": 1.8472,
+    "total_duration_ms": 732000,
+    "total_api_duration_ms": 189400,
+    "total_lines_added": 286,
+    "total_lines_removed": 74
+  },
+  "context_window": {
+    "total_input_tokens": 417820,
+    "total_output_tokens": 18246,
+    "context_window_size": 1000000,
+    "used_percentage": 42,
+    "current_usage": {
+      "input_tokens": 82310,
+      "output_tokens": 2154,
+      "cache_creation_input_tokens": 4096,
+      "cache_read_input_tokens": 331410
+    }
+  },
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 38.4,
+      "resets_at": 1786215600
+    },
+    "seven_day": {
+      "used_percentage": 17.2,
+      "resets_at": 1786548600
+    }
+  },
+  "prompt_cache": {
+    "warm": true,
+    "caching_observed": true,
+    "ttl": "5m",
+    "expires_at": 1786215600,
+    "requests": 46,
+    "misses": 3,
+    "expected_rebuilds": 1,
+    "hit_ratio": 0.93,
+    "cache_write_tokens": 4096,
+    "miss_recache_tokens": 12288,
+    "last_miss_at": 1786215120,
+    "recache_tokens_if_cold": 331410
+  },
+  "effort": {
+    "level": "high"
+  },
+  "fast_mode": false,
+  "thinking": {
+    "enabled": true
+  }
+}

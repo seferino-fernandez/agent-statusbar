@@ -1,0 +1,8 @@
+{"type":"user","timestamp":"2026-09-01T20:32:52.009Z","message":{"content":[{"type":"text","text":"Begin before compaction"}]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-09-01T20:33:22.009Z","compactMetadata":{"postTokens":18000}}
+{"type":"assistant","timestamp":"2026-09-01T20:33:23.009Z","message":{"id":"after-first-compact","model":"claude-sonnet-4-6","usage":{"input_tokens":120,"output_tokens":40,"cache_creation_input_tokens":10,"cache_read_input_tokens":30},"content":[]}}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-09-01T20:33:52.009Z","compactMetadata":{"postTokens":16000}}
+{"type":"user","timestamp":"2026-09-01T20:33:53.009Z","message":{"content":[{"type":"text","text":"Continue after compaction"}]}}
+{"type":"assistant","timestamp":"2026-09-01T20:33:54.009Z","message":{"id":"msg-post-bash","model":"claude-sonnet-4-6","usage":{"input_tokens":120,"output_tokens":40,"cache_creation_input_tokens":10,"cache_read_input_tokens":30},"content":[{"type":"tool_use","id":"post-bash","name":"Bash","input":{"command":"bun test test/providers/registry.test.ts"}}]}}
+{"type":"user","timestamp":"2026-09-01T20:33:55.009Z","message":{"content":[{"type":"tool_result","tool_use_id":"post-bash","is_error":false}]}}
+{"type":"assistant","timestamp":"2026-09-01T20:33:56.009Z","message":{"id":"after-second-compact","model":"claude-sonnet-4-6","usage":{"input_tokens":120,"output_tokens":40,"cache_creation_input_tokens":10,"cache_read_input_tokens":30},"content":[]}}

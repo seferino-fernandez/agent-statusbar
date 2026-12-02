@@ -1,0 +1,188 @@
+# Builds prebuilt binaries for all supported platforms, publishes them to npm
+# (platform optionalDependencies first, then `agent-statusbar`), and creates a GitHub Release.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify, build, and stage packages without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          pkg_version="$(bun -e 'process.stdout.write(require("./package.json").version)')"
+          expected_tag="v${pkg_version}"
+          if [ "${GITHUB_REF_NAME}" != "${expected_tag}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${pkg_version} (expected ${expected_tag})" >&2
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set up Claude Code
+        shell: bash
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.331
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify
+        run: bun run verify
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            targets: darwin-arm64,darwin-x64
+            native_target: darwin-arm64
+          - os: ubuntu-latest
+            targets: linux-x64,linux-arm64
+            native_target: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build release binaries
+        run: bun scripts/package-npm.ts --build --target=${{ matrix.targets }} --out=dist/release
+
+      - name: Smoke-test native binary
+        shell: bash
+        run: |
+          bin="dist/release/agent-statusbar-${{ matrix.native_target }}"
+          "$bin" --version
+          out="$(printf '' | "$bin" statusline)"
+          [ "$out" = "agent-statusbar" ]
+
+      - name: Upload built binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.os }}
+          path: dist/release/agent-statusbar-*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Download built binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: dist/release
+
+      - name: Restore executable bits and generate checksums
+        shell: bash
+        run: |
+          chmod +x dist/release/agent-statusbar-*
+          (cd dist/release && sha256sum agent-statusbar-* > SHA256SUMS.txt)
+          cat dist/release/SHA256SUMS.txt
+
+      - name: Stage npm packages
+        run: bun scripts/package-npm.ts --binaries-dir=dist/release --out=dist/npm
+
+      - name: Verify staged packages and launcher shim
+        shell: bash
+        run: |
+          for pkg in \
+            agent-statusbar-darwin-arm64 \
+            agent-statusbar-darwin-x64 \
+            agent-statusbar-linux-x64 \
+            agent-statusbar-linux-arm64 \
+            agent-statusbar; do
+            echo "=== npm pack --dry-run ($pkg) ==="
+            (cd "dist/npm/$pkg" && npm pack --dry-run)
+          done
+          smoke="$(mktemp -d)"
+          trap 'rm -rf "$smoke"' EXIT
+          mkdir -p "$smoke/node_modules"
+          cp -R dist/npm/agent-statusbar-linux-x64 "$smoke/node_modules/agent-statusbar-linux-x64"
+          cp -R dist/npm/agent-statusbar "$smoke/node_modules/agent-statusbar"
+          node "$smoke/node_modules/agent-statusbar/bin/agent-statusbar.mjs" --version
+          bun "$smoke/node_modules/agent-statusbar/bin/agent-statusbar.mjs" --version
+
+      - name: Publish packages to npm
+        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # Publish platform packages first so `agent-statusbar`'s optionalDependencies resolve immediately.
+          for pkg in \
+            agent-statusbar-darwin-arm64 \
+            agent-statusbar-darwin-x64 \
+            agent-statusbar-linux-x64 \
+            agent-statusbar-linux-arm64 \
+            agent-statusbar; do
+            echo "Publishing $pkg..."
+            (cd "dist/npm/$pkg" && npm publish --access public --provenance)
+          done
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || !inputs.dry_run)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/release/agent-statusbar-* \
+            dist/release/SHA256SUMS.txt \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

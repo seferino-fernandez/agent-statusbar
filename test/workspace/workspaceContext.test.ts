@@ -1,0 +1,363 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { WORKSPACE_SCAN, WorkspaceContextEngine } from "../../src/workspace/workspaceContext";
+import { withoutIcons } from "../helpers/widgetContext";
+import { defaultConfig } from "../../src/config/cascade";
+import { BunRuntimeAdapter, withRuntime } from "../../src/platform/platformRuntime";
+import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
+import { renderHud } from "../helpers/providerRegistry";
+import type { RepositoryIdentity } from "../../src/workspace/repository";
+import type { AgentType } from "../../src/providers/types";
+
+const MEMORY_FILE_CASES: Array<{
+  provider: AgentType;
+  files: Array<string>;
+  expected: string | null;
+}> = [
+  { provider: "claude", files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md"], expected: "CLAUDE.md" },
+  { provider: "claude", files: ["GEMINI.md", "AGENTS.md"], expected: null },
+  { provider: "claude", files: ["AGENTS.md", "MEMORY.md"], expected: "MEMORY.md" },
+  { provider: "claude", files: ["CLAUDE.md", "MEMORY.md"], expected: "CLAUDE.md" },
+  {
+    provider: "antigravity",
+    files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md", "MEMORY.md"],
+    expected: "GEMINI.md",
+  },
+  {
+    provider: "antigravity",
+    files: ["AGENTS.md", "CLAUDE.md", "MEMORY.md"],
+    expected: "AGENTS.md",
+  },
+  { provider: "antigravity", files: ["CLAUDE.md", "MEMORY.md"], expected: "MEMORY.md" },
+  { provider: "antigravity", files: ["CLAUDE.md"], expected: null },
+];
+
+for (const [index, { provider, files, expected }] of MEMORY_FILE_CASES.entries()) {
+  test(`${provider} with ${files.join(", ")} shows ${expected ?? "no memory file"}`, () => {
+    // Provider-specific names appear only in their provider's list; `MEMORY.md` is last in both.
+    const runtime = new MockPlatformRuntime();
+    const cwd = `/workspace-${index}`;
+    runtime.mkdirSync(cwd, { recursive: true });
+    for (const name of files) {
+      runtime.writeFileSync(`${cwd}/${name}`, `# ${name}`);
+    }
+
+    expect(new WorkspaceContextEngine(runtime).inspect(cwd, provider).memoryFile).toBe(expected);
+  });
+}
+
+test("one engine, each provider's own memory file", () => {
+  // The registry shares one engine across both providers, and `preview` renders both through it.
+  const runtime = new MockPlatformRuntime();
+  runtime.mkdirSync("/workspace", { recursive: true });
+  runtime.writeFileSync("/workspace/AGENTS.md", "# Agents");
+  runtime.writeFileSync("/workspace/CLAUDE.md", "# Claude");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/workspace", "claude").memoryFile).toBe("CLAUDE.md");
+  expect(engine.inspect("/workspace", "antigravity").memoryFile).toBe("AGENTS.md");
+});
+
+test("a directory named like a memory file is not the memory file", () => {
+  const runtime = new MockPlatformRuntime();
+  runtime.mkdirSync("/claude/CLAUDE.md", { recursive: true });
+  runtime.writeFileSync("/claude/MEMORY.md", "# Memory");
+  runtime.mkdirSync("/antigravity/GEMINI.md", { recursive: true });
+  runtime.writeFileSync("/antigravity/AGENTS.md", "# Agents");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/claude", "claude").memoryFile).toBe("MEMORY.md");
+  expect(engine.inspect("/antigravity", "antigravity").memoryFile).toBe("AGENTS.md");
+});
+
+test("WorkspaceContextEngine scans on every call: a rules file added between two calls is counted", () => {
+  // The engine keeps no reading between calls, so a second call on the same engine, cwd and
+  // provider sees the workspace as it is now.
+  const runtime = new MockPlatformRuntime();
+  runtime.mkdirSync("/workspace/.gemini/rules", { recursive: true });
+  runtime.writeFileSync("/workspace/.gemini/rules/r1.md", "# R1");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/workspace", "antigravity").rulesCount).toBe(1);
+  runtime.writeFileSync("/workspace/.gemini/rules/r2.md", "# R2");
+  expect(engine.inspect("/workspace", "antigravity").rulesCount).toBe(2);
+});
+
+test("WorkspaceContextEngine resolves a relative cwd against the runtime's cwd", () => {
+  const runtime = new MockPlatformRuntime({ cwd: "/projects" });
+  runtime.mkdirSync("/projects/workspace/.gemini/rules", { recursive: true });
+  runtime.writeFileSync("/projects/workspace/.gemini/rules/r1.md", "# R1");
+  runtime.writeFileSync("/projects/workspace/AGENTS.md", "# Agents");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  const relative = engine.inspect("workspace", "antigravity");
+  expect(relative.rulesCount).toBe(1);
+  expect(relative.memoryFile).toBe("AGENTS.md");
+
+  // The absolute spelling names the same directory the relative one resolved to.
+  runtime.writeFileSync("/projects/workspace/.gemini/rules/r2.md", "# R2");
+  expect(engine.inspect("/projects/workspace", "antigravity").rulesCount).toBe(2);
+});
+
+test("WorkspaceContextEngine lists rules and hooks directories without a stat probe first", () => {
+  // The listing answers for itself; an absent directory lists as empty.
+  const runtime = new MockPlatformRuntime({ cwd: "/repo" });
+  runtime.mkdirSync("/repo/.claude/rules", { recursive: true });
+  runtime.writeFileSync("/repo/.claude/rules/r1.md", "# R1");
+  runtime.mkdirSync("/repo/.git", { recursive: true });
+  runtime.mkdirSync("/repo/.git/hooks", { recursive: true });
+  runtime.writeFileSync("/repo/.git/hooks/pre-commit", "#!/bin/sh\nexit 0");
+  const statted: Array<string> = [];
+  const statSync = runtime.statSync.bind(runtime);
+  runtime.statSync = (filePath) => {
+    statted.push(filePath);
+    return statSync(filePath);
+  };
+  const present = new WorkspaceContextEngine(runtime).inspect("/repo", "antigravity");
+  expect(present.rulesCount).toBe(1);
+  expect(present.hooksCount).toBe(1);
+  expect(statted).not.toContain("/repo/.claude/rules");
+  expect(statted).not.toContain("/repo/.git/hooks");
+});
+
+test("WorkspaceContextEngine counts zero for absent rules and hooks directories", () => {
+  const runtime = new MockPlatformRuntime({ cwd: "/repo" });
+  // `.gemini` exists without its `rules` directory, `.git` without `hooks`, and the second
+  // checkout is a linked worktree of the first, whose common Git directory `/repo/.git` has no
+  // `hooks` either.
+  runtime.mkdirSync("/repo/.gemini", { recursive: true });
+  runtime.mkdirSync("/repo/.git", { recursive: true });
+  runtime.mkdirSync("/repo/.git/worktrees/linked", { recursive: true });
+  runtime.writeFileSync("/repo/.git/worktrees/linked/commondir", "../..\n");
+  runtime.mkdirSync("/linked", { recursive: true });
+  runtime.writeFileSync("/linked/.git", "gitdir: /repo/.git/worktrees/linked\n");
+  runtime.writeFileSync("/linked/.github", "not a directory");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  const absent = engine.inspect("/repo", "antigravity");
+  expect(absent.rulesCount).toBe(0);
+  expect(absent.hooksCount).toBe(0);
+  const linked = engine.inspect("/linked", "antigravity");
+  expect(linked.rulesCount).toBe(0);
+  expect(linked.hooksCount).toBe(0);
+});
+
+test("hooks count from the main checkout, a subdirectory and a linked worktree alike", () => {
+  // Git runs hooks from the common Git directory, which a linked worktree reaches through
+  // its `.git` file and `commondir`, and a subdirectory reaches by walking up.
+  const runtime = new MockPlatformRuntime({ cwd: "/" });
+  runtime.mkdirSync("/repo/.git", { recursive: true });
+  runtime.mkdirSync("/repo/.git/hooks", { recursive: true });
+  runtime.writeFileSync("/repo/.git/hooks/pre-commit", "#!/bin/sh\nexit 0");
+  runtime.writeFileSync("/repo/.git/hooks/pre-push.sample", "# sample");
+  runtime.mkdirSync("/repo/src/deep", { recursive: true });
+  // Laid out as `git worktree add` does: the worktree's `.git` file names its own gitdir under
+  // the main repository, and that gitdir's `commondir` points back at the main `.git`.
+  runtime.mkdirSync("/repo/.git/worktrees/linked", { recursive: true });
+  runtime.writeFileSync("/repo/.git/worktrees/linked/commondir", "../..\n");
+  runtime.writeFileSync("/repo/.git/worktrees/linked/gitdir", "/linked/.git\n");
+  runtime.mkdirSync("/linked", { recursive: true });
+  runtime.writeFileSync("/linked/.git", "gitdir: /repo/.git/worktrees/linked\n");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/repo", "claude").hooksCount).toBe(1);
+  expect(engine.inspect("/repo/src/deep", "claude").hooksCount).toBe(1);
+  expect(engine.inspect("/linked", "claude").hooksCount).toBe(1);
+});
+
+test("a Jujutsu workspace with no colocated Git, and no repository at all, count zero hooks", () => {
+  const runtime = new MockPlatformRuntime({ cwd: "/" });
+  runtime.mkdirSync("/jj/.jj", { recursive: true });
+  runtime.mkdirSync("/jj/hooks", { recursive: true });
+  runtime.writeFileSync("/jj/hooks/pre-commit", "#!/bin/sh\nexit 0");
+  runtime.mkdirSync("/plain", { recursive: true });
+  const listed: Array<string> = [];
+  const readdirSync = runtime.readdirSync.bind(runtime);
+  runtime.readdirSync = (directory) => {
+    listed.push(directory);
+    return readdirSync(directory);
+  };
+  const engine = new WorkspaceContextEngine(runtime);
+
+  // A Jujutsu identity has an empty `commonDir`, so without the `kind` check the counter would
+  // list a relative `hooks` path. No hooks directory of any spelling is listed at all.
+  expect(engine.inspect("/jj", "claude").hooksCount).toBe(0);
+  expect(listed.filter((directory) => path.basename(directory) === "hooks")).toEqual([]);
+  expect(engine.inspect("/plain", "claude").hooksCount).toBe(0);
+});
+
+test("a repository passed to inspect is the one that names the hooks directory", () => {
+  // The collector passes the render's chosen repository; the count follows it, not a walk from
+  // the working directory of its own.
+  const runtime = new MockPlatformRuntime({ cwd: "/" });
+  runtime.mkdirSync("/elsewhere", { recursive: true });
+  runtime.mkdirSync("/shared/.git/hooks", { recursive: true });
+  runtime.writeFileSync("/shared/.git/hooks/pre-commit", "#!/bin/sh\nexit 0");
+  runtime.writeFileSync("/shared/.git/hooks/pre-push", "#!/bin/sh\nexit 0");
+  runtime.mkdirSync("/real/.git", { recursive: true });
+  runtime.mkdirSync("/real/.git/hooks", { recursive: true });
+  runtime.writeFileSync("/real/.git/hooks/pre-commit", "#!/bin/sh\nexit 0");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  const chosen: RepositoryIdentity = {
+    kind: "git",
+    worktreeRoot: "/elsewhere",
+    gitDir: "/shared/.git/worktrees/elsewhere",
+    commonDir: "/shared/.git",
+    entry: "/elsewhere/.git",
+  };
+  expect(engine.inspect("/elsewhere", "claude", chosen).hooksCount).toBe(2);
+  // The render's repository need not own the working directory: it may be the project's.
+  expect(engine.inspect("/real", "claude", chosen).hooksCount).toBe(2);
+  // A render with no repository counts zero even where a walk would have found hooks, and with
+  // no working directory at all the repository's hooks still count.
+  expect(engine.inspect("/real", "claude", null).hooksCount).toBe(0);
+  expect(engine.inspect("", "claude", chosen).hooksCount).toBe(2);
+  // A standalone caller passes nothing, and the repository owning `cwd` is discovered.
+  expect(engine.inspect("/real", "claude").hooksCount).toBe(1);
+});
+
+test("WorkspaceContextEngine counts markdown files in the rules directories", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-ws-test-"));
+  try {
+    const rulesDir = path.join(tmpDir, ".gemini", "rules");
+    fs.mkdirSync(rulesDir, { recursive: true });
+    fs.writeFileSync(path.join(rulesDir, "rule1.md"), "# Rule 1");
+    fs.writeFileSync(path.join(rulesDir, "rule2.md"), "# Rule 2");
+    fs.writeFileSync(path.join(rulesDir, "not-rule.txt"), "Txt");
+
+    const githubRulesDir = path.join(tmpDir, ".github", "rules");
+    fs.mkdirSync(githubRulesDir, { recursive: true });
+    fs.writeFileSync(path.join(githubRulesDir, "rule3.md"), "# Rule 3");
+
+    expect(new WorkspaceContextEngine().inspect(tmpDir, "claude").rulesCount).toBe(3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("WorkspaceContextEngine counts active hooks, excluding samples and disabled ones", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-ws-test-"));
+  try {
+    const hooksDir = path.join(tmpDir, ".git", "hooks");
+    fs.mkdirSync(hooksDir, { recursive: true });
+    fs.writeFileSync(path.join(hooksDir, "pre-commit"), "#!/bin/sh\nexit 0");
+    fs.writeFileSync(path.join(hooksDir, "pre-push"), "#!/bin/sh\nexit 0");
+    fs.writeFileSync(path.join(hooksDir, "commit-msg.sample"), "# sample");
+    fs.writeFileSync(path.join(hooksDir, "post-checkout.disabled"), "# disabled");
+
+    expect(new WorkspaceContextEngine().inspect(tmpDir, "claude").hooksCount).toBe(2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("the MCP count with no cwd is Antigravity's settings file, read through the engine", () => {
+  const runtime = new MockPlatformRuntime();
+  runtime.writeFileSync(
+    "/mock/home/.gemini/antigravity-cli/settings.json",
+    JSON.stringify({ mcpServers: { a: {}, b: {} } }),
+  );
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("", "antigravity").mcpCount).toBe(2);
+  expect(engine.inspect("", "claude").mcpCount).toBe(0);
+});
+
+test("the MCP settings read is this module's own, with no shared memo in between", () => {
+  const runtime = new MockPlatformRuntime();
+  const settingsPath = "/mock/home/.gemini/antigravity-cli/settings.json";
+  runtime.writeFileSync(settingsPath, JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }));
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("", "antigravity").mcpCount).toBe(3);
+
+  // The same file, changed, reports its new count: no process-global memo sits between the engine
+  // and the settings file to serve the stale one.
+  runtime.writeFileSync(settingsPath, JSON.stringify({ mcpServers: { a: {} } }));
+  expect(engine.inspect("", "antigravity").mcpCount).toBe(1);
+});
+
+test("one engine reports each provider's own MCP count for the same cwd", () => {
+  // The registry shares one engine across both providers, and `preview` renders both through it.
+  const runtime = new MockPlatformRuntime();
+  runtime.mkdirSync("/workspace", { recursive: true });
+  runtime.writeFileSync(
+    "/mock/home/.gemini/antigravity-cli/settings.json",
+    JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }),
+  );
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/workspace", "antigravity").mcpCount).toBe(3);
+  expect(engine.inspect("/workspace", "claude").mcpCount).toBe(0);
+});
+
+test("every workspace-scan listing is bounded, including the per-hook stats", () => {
+  const runtime = new MockPlatformRuntime();
+  const cap = WORKSPACE_SCAN.MAX_ENTRIES_PER_LISTING;
+  const overflow = cap + 50;
+  runtime.mkdirSync("/huge/.gemini/rules", { recursive: true });
+  runtime.mkdirSync("/huge/.git", { recursive: true });
+  runtime.mkdirSync("/huge/.git/hooks", { recursive: true });
+  for (let index = 0; index < overflow; index++) {
+    runtime.writeFileSync(`/huge/filler-${index}.txt`, "");
+    runtime.writeFileSync(`/huge/.gemini/rules/rule-${index}.md`, "");
+    runtime.writeFileSync(`/huge/.git/hooks/hook-${index}`, "");
+  }
+
+  let stats = 0;
+  const statSync = runtime.statSync.bind(runtime);
+  runtime.statSync = (filePath) => {
+    stats++;
+    return statSync(filePath);
+  };
+
+  const info = new WorkspaceContextEngine(runtime).inspect("/huge", "antigravity");
+
+  // A pathological directory costs the bound, not its size. `readdirSync` is unordered, so the
+  // truncated listing is an arbitrary subset; the point is that it is a subset at all.
+  expect(info.rulesCount).toBe(cap);
+  expect(info.hooksCount).toBeLessThanOrEqual(cap);
+  expect(stats).toBeLessThanOrEqual(cap + 4);
+});
+
+test("registry render includes workspace context line when non-zero items exist", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-ws-test-"));
+  try {
+    fs.writeFileSync(path.join(tmpDir, "GEMINI.md"), "# Gemini");
+    const rulesDir = path.join(tmpDir, ".gemini", "rules");
+    fs.mkdirSync(rulesDir, { recursive: true });
+    fs.writeFileSync(path.join(rulesDir, "test.md"), "# Test");
+    // Antigravity's own settings file is the MCP source; the home directory is the temp dir, so the
+    // real one is never read.
+    fs.mkdirSync(path.join(tmpDir, ".gemini", "antigravity-cli"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, ".gemini", "antigravity-cli", "settings.json"),
+      JSON.stringify({ mcpServers: { search: {} } }),
+    );
+    const runtime = withRuntime(new BunRuntimeAdapter(), { homedir: () => tmpDir });
+
+    const payload = {
+      cwd: tmpDir,
+      workspace: { current_dir: tmpDir },
+      model: { id: "gemini-3.5-flash" },
+      context_window: { total_input_tokens: 1000, context_window_size: 100_000 },
+    };
+
+    const cfgWithIcons = { ...defaultConfig(), lines: [[{ type: "counters" }]] };
+    const outputWithIcons = await renderHud(JSON.stringify(payload), cfgWithIcons, { runtime });
+    expect(outputWithIcons).toContain("GEMINI.md");
+    expect(outputWithIcons).toContain(`${cfgWithIcons.theme.icons.rules}1`);
+    expect(outputWithIcons).toContain(`${cfgWithIcons.theme.icons.mcps}1`);
+
+    const cfgNoIcons = withoutIcons({ ...defaultConfig(), lines: [[{ type: "counters" }]] });
+    const outputNoIcons = await renderHud(JSON.stringify(payload), cfgNoIcons, { runtime });
+    expect(outputNoIcons).toContain("GEMINI.md");
+    expect(outputNoIcons).toContain("1 rules");
+    expect(outputNoIcons).toContain("1 MCPs");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

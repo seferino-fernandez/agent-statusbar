@@ -1,0 +1,38 @@
+# Dependencies
+/node_modules/
+
+# Test and build scratch
+/build/
+/dist/
+coverage.*
+/coverage/
+*.bun-build
+.*.bun-build
+
+# Local runtime and agent scratch
+.codex/
+.claude/
+.gemini/
+.agents/
+.fallow/
+.worktrees/
+skills-lock.json
+
+# Logs
+*.log
+
+# Local config, caches, and secrets
+*.cache
+*.secret
+*.secrets
+.env
+.env.*
+secrets/
+
+# OS/editor noise
+.DS_Store
+.idea/
+.vscode/
+
+# Local perf output
+/.perf/

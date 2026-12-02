@@ -1,0 +1,80 @@
+{
+  "name": "agent-statusbar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Status-line HUD for Claude Code and Antigravity CLI",
+  "keywords": [
+    "ai-agents",
+    "antigravity",
+    "bun",
+    "claude-code",
+    "cli",
+    "hud",
+    "statusline",
+    "terminal"
+  ],
+  "homepage": "https://github.com/seferino-fernandez/agent-statusbar#readme",
+  "bugs": {
+    "url": "https://github.com/seferino-fernandez/agent-statusbar/issues"
+  },
+  "license": "MIT",
+  "author": "Seferino Fernandez",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seferino-fernandez/agent-statusbar.git"
+  },
+  "bin": {
+    "agent-statusbar": "bin/agent-statusbar.mjs"
+  },
+  "files": [
+    "bin/agent-statusbar.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/main.ts --compile --minify --bytecode --compile-jit-policy=16 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=dist/agent-statusbar && if [ \"$(uname -s)\" = \"Darwin\" ]; then codesign --force --sign - dist/agent-statusbar; else echo \"Skipping codesign: codesign is only available on macOS (platform: $(uname -s)).\"; fi",
+    "clean": "rm -rf -- dist coverage && rm -f -- ./*.bun-build ./.*.bun-build",
+    "docs": "bun scripts/generate-config-docs.ts",
+    "docs:check": "bun scripts/generate-config-docs.ts --check",
+    "hooks": "bunx prek run --all-files --skip oxfmt --skip oxlint --skip typecheck",
+    "setup:hooks": "bunx prek install",
+    "lint": "BUN_OPTIONS=\"${BUN_OPTIONS:+$BUN_OPTIONS }--preload=./scripts/blocking-stdio.ts\" bun --bun oxlint --type-aware --type-check --ignore-pattern 'plugins/claude/**' && BUN_OPTIONS=\"${BUN_OPTIONS:+$BUN_OPTIONS }--preload=./scripts/blocking-stdio.ts\" bun --bun oxlint plugins/claude/hooks plugins/claude/tests",
+    "lint:fix": "BUN_OPTIONS=\"${BUN_OPTIONS:+$BUN_OPTIONS }--preload=./scripts/blocking-stdio.ts\" bun --bun oxlint --type-aware --type-check --ignore-pattern 'plugins/claude/**' --fix && BUN_OPTIONS=\"${BUN_OPTIONS:+$BUN_OPTIONS }--preload=./scripts/blocking-stdio.ts\" bun --bun oxlint --fix plugins/claude/hooks plugins/claude/tests",
+    "format": "oxfmt --write",
+    "format:check": "oxfmt --check",
+    "test": "bun run typecheck && bun run build && bun test --timeout 30000 ./test --path-ignore-patterns='test/tooling/**'",
+    "test:coverage": "bun run typecheck && bun run build && bun test --timeout 30000 ./test --path-ignore-patterns='test/tooling/**' --coverage --coverage-reporter=text --coverage-reporter=lcov",
+    "test:tooling": "bun test --timeout 30000 test/tooling",
+    "mod": "bun scripts/check-claude-mod.ts",
+    "agy-plugin": "bun scripts/check-agy-plugin.ts",
+    "verify": "bun run hooks && bun run format:check && bun run lint && bun run test && bun run test:tooling && bun run mod && bun scripts/check-agy-plugin.ts --advisory",
+    "package:npm": "bun scripts/package-npm.ts",
+    "fallow": "sh -c 'bunx fallow || { status=$?; [ \"$status\" -eq 1 ] || exit \"$status\"; }'",
+    "fallow:coverage": "bun run test:coverage && bun scripts/lcov-to-istanbul.ts && sh -c 'bunx fallow health --coverage coverage/coverage-final.json || { status=$?; [ \"$status\" -eq 1 ] || exit \"$status\"; }'"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.2.0",
+    "@j178/prek": "^0.6.0",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.11",
+    "fallow": "^3.52.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "bun": ">=1.4.5",
+    "node": ">=18"
+  },
+  "packageManager": "bun@1.4.5"
+}

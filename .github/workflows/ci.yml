@@ -1,0 +1,47 @@
+# Runs the `bun run verify` gate on pushes to `main` and on pull requests.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    # Tag pushes deliberately do not trigger this workflow: the branches filter excludes them.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      # Reads the exact Bun version from package.json so local installs and CI use the
+      # same repository-controlled packageManager pin.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # `bun run mod` checks the mod with Claude Code's own `claude plugin validate` and
+      # `claude plugin test`, and in CI it fails when `claude` is missing. The official installer
+      # first runs the latest release, which then installs this pinned one into ~/.local/bin.
+      - name: Set up Claude Code
+        shell: bash
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.331
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify
+        run: bun run verify

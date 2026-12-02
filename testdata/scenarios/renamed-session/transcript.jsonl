@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-09-01T20:14:52.009Z","message":{"content":[{"type":"text","text":"Rename this session"}]}}
+{"type":"summary","slug":"generated-session-name","timestamp":"2026-09-01T20:14:53.009Z"}
+{"type":"custom-title","customTitle":"session: render-renamed","timestamp":"2026-09-01T20:14:54.009Z"}
+{"type":"assistant","timestamp":"2026-09-01T20:14:55.009Z","message":{"id":"renamed-assistant","model":"claude-sonnet-4-6","usage":{"input_tokens":120,"output_tokens":40,"cache_creation_input_tokens":10,"cache_read_input_tokens":30},"content":[]}}

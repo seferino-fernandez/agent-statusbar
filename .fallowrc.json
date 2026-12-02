@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": [
+    "scripts/blocking-stdio.ts",
+    "plugins/claude/hooks/register.ts",
+    "plugins/claude/hooks/staged-binary.ts"
+  ],
+  "ignorePatterns": ["plugins/claude/tests/**"],
+  "ignoreDependencies": ["@j178/prek", "claude-code"],
+  "ignoreBinaries": ["just", "agy", "claude"],
+  "usedClassMembers": [{ "implements": "CliCommand", "members": ["description", "usage"] }]
+}

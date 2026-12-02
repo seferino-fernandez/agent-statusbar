@@ -1,0 +1,25 @@
+{
+  "model": {
+    "id": "claude-haiku-4-5",
+    "display_name": "Claude Haiku 4.5"
+  },
+  "context_window": {
+    "total_input_tokens": 10820,
+    "total_output_tokens": 934,
+    "context_window_size": 200000,
+    "used_percentage": 5,
+    "current_usage": {
+      "input_tokens": 7120,
+      "output_tokens": 934,
+      "cache_creation_input_tokens": 1024,
+      "cache_read_input_tokens": 1742
+    }
+  },
+  "cost": {
+    "total_cost_usd": 0.0418,
+    "total_duration_ms": 41800,
+    "total_api_duration_ms": 12600,
+    "total_lines_added": 18,
+    "total_lines_removed": 6
+  }
+}

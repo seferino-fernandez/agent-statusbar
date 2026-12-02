@@ -1,0 +1,32 @@
+# Configuration file for `prek`, a git hook framework written in Rust.
+# See https://prek.j178.dev for more information.
+#:schema https://www.schemastore.org/prek.json
+
+exclude = '^dist/'
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  # The two autofixers skip `testdata/`. `testdata/preview/default-render.txt` is the golden
+  # `test/commands/preview.test.ts` reads into `PREVIEW_RENDER_FROM_MAIN` and compares a render
+  # against byte for byte, and the preview's last block ends on a newline, so the file ends with a
+  # blank line that `end-of-file-fixer` would remove. The rest of the tree is recorded or hand-written input, and
+  # neither autofixer rewrites it either. The non-mutating hooks below, and `oxfmt` on its JSON,
+  # still cover the directory.
+  { id = "trailing-whitespace", exclude = '^testdata/' },
+  { id = "end-of-file-fixer", exclude = '^testdata/' },
+  { id = "check-yaml" },
+  # tsconfig.json carries comments: it is JSONC by convention.
+  { id = "check-json", exclude = 'tsconfig\.json$' },
+  { id = "check-added-large-files" },
+  { id = "check-merge-conflict" },
+  { id = "check-shebang-scripts-are-executable" },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+  { id = "oxfmt", name = "oxfmt", entry = "bunx oxfmt --write", language = "system", files = '\.(ts|tsx|js|jsx|json|md|toml|yml|yaml)$' },
+  { id = "oxlint", name = "oxlint", entry = "bun run lint:fix", language = "system", files = '\.(ts|tsx|js|jsx)$', pass_filenames = false },
+  { id = "typecheck", name = "typecheck", entry = "bun run typecheck", language = "system", files = '\.(ts|tsx)$', pass_filenames = false },
+]

@@ -1,0 +1,43 @@
+{
+  "transcript_path": "{{FIXTURE_DIR}}/transcript.jsonl",
+  "cwd": "{{CWD}}",
+  "workspace": {
+    "current_dir": "{{CWD}}",
+    "project_dir": "{{CWD}}"
+  },
+  "model": {
+    "id": "claude-sonnet-4-6",
+    "display_name": "Claude Sonnet 4.6"
+  },
+  "effort": {
+    "level": "high"
+  },
+  "cost": {
+    "total_cost_usd": 0.42,
+    "total_duration_ms": 720000,
+    "total_api_duration_ms": 240000,
+    "total_lines_added": 12,
+    "total_lines_removed": 3
+  },
+  "context_window": {
+    "context_window_size": 200000,
+    "total_input_tokens": 34000,
+    "total_output_tokens": 2400,
+    "used_percentage": 34,
+    "remaining_percentage": 66,
+    "current_usage": {
+      "input_tokens": 20400,
+      "output_tokens": 800,
+      "cache_creation_input_tokens": 2000,
+      "cache_read_input_tokens": 11260
+    }
+  },
+  "rate_limits": {
+    "five_hour": {
+      "used_percentage": 23
+    },
+    "seven_day": {
+      "used_percentage": 84
+    }
+  }
+}

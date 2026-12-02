@@ -1,0 +1,46 @@
+{
+  "product": "antigravity",
+  "conversation_id": "00000000-0000-4000-8000-000000000001",
+  "conversation_title": "Explain the factorial function",
+  "transcript_path": "{{FIXTURE_DIR}}/transcript.jsonl",
+  "cwd": "{{CWD}}",
+  "workspace": {
+    "current_dir": "{{CWD}}",
+    "project_dir": "{{CWD}}"
+  },
+  "model": {
+    "id": "Gemini 4 Argon (Medium)",
+    "display_name": "Gemini 4 Argon (Medium)"
+  },
+  "context_window": {
+    "total_input_tokens": 88244,
+    "total_output_tokens": 61074,
+    "context_window_size": 1048576,
+    "used_percentage": 14.24,
+    "remaining_percentage": 85.76,
+    "current_usage": {
+      "input_tokens": 63382,
+      "output_tokens": 346,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 20857
+    }
+  },
+  "quota": {
+    "gemini-weekly": {
+      "remaining_fraction": 0.9378
+    },
+    "gemini-5h": {
+      "remaining_fraction": 0.61
+    }
+  },
+  "subagents": [
+    {
+      "name": "research",
+      "role": "Check callers",
+      "status": "running"
+    }
+  ],
+  "cost": {
+    "total_usd": 0.4213
+  }
+}

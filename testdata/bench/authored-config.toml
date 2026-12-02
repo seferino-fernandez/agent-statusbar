@@ -1,0 +1,8 @@
+# perf-compare's authored-path document (protocol v7). `--config=authored` points both
+# sides' AGENT_STATUSBAR_CONFIG here, so the authored configuration path is what gets timed. It is
+# deliberately small and valid: it measures the cost of having a config file, not of a large one,
+# and it must never fall back.
+[widgets.context]
+style = "compact"
+[widgets.cwd]
+depth = 2
