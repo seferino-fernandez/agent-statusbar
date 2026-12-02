@@ -7,15 +7,10 @@
  * `WidgetReadings`.
  */
 
-import { authInfoFromAccount, getAuthInfo } from "./auth";
-import { branchOf } from "../workspace/gitInfo";
-import { readGitStatus } from "../workspace/gitStatus";
 import type { PlatformRuntime } from "../platform/platformRuntime";
 import type { ReadingStore } from "../readings/registry";
 import type { ChosenRepository } from "../workspace/repository";
 import { sanitizeDisplayText } from "../text/sanitize";
-import { scanAntigravityTranscript } from "../session/antigravityTranscript";
-import { scanClaudeTranscript } from "../session/claudeTranscript";
 import type { ClaudeTranscriptScan } from "../session/claudeTranscript";
 import { emptyActivity, emptySessionInfo } from "../session/types";
 import type { Activity } from "../session/types";
@@ -44,7 +39,11 @@ export interface CollectorContext {
    * than a store so that a collector which takes no persistent reading never builds one.
    */
   readonly readingStore: () => ReadingStore;
-  readonly workspaceEngine: WorkspaceContextEngine;
+  /**
+   * The registry's `WorkspaceContextEngine`, loaded and built on first call so renders whose
+   * layout never asks for `workspace` never import or instantiate it.
+   */
+  readonly workspaceEngine: () => Promise<WorkspaceContextEngine>;
 }
 
 interface Collector<K extends WidgetDataNeed> {
@@ -64,12 +63,12 @@ interface Collector<K extends WidgetDataNeed> {
    * collectors it has never heard of.
    */
   readonly available: (context: CollectorContext) => boolean;
-  readonly collect: (context: CollectorContext) => WidgetReadings[K];
+  readonly collect: (context: CollectorContext) => WidgetReadings[K] | Promise<WidgetReadings[K]>;
   /** What the reading becomes when `collect` throws. Fail-soft is the rule. */
   readonly onFailure: WidgetReadings[K];
 }
 
-const claudeTranscriptScans = new WeakMap<CollectorContext, ClaudeTranscriptScan>();
+const claudeTranscriptScans = new WeakMap<CollectorContext, Promise<ClaudeTranscriptScan>>();
 
 /**
  * Share one transcript scan between the two Claude collectors in a collection pass.
@@ -82,19 +81,21 @@ const claudeTranscriptScans = new WeakMap<CollectorContext, ClaudeTranscriptScan
  * cursor reads one budget from byte zero per render, and its head-of-file readings would show the
  * session as it was hours ago; empty is the same fail-soft outcome as a missing transcript.
  */
-function claudeTranscriptScan(context: CollectorContext): ClaudeTranscriptScan {
+function claudeTranscriptScan(context: CollectorContext): Promise<ClaudeTranscriptScan> {
   const cached = claudeTranscriptScans.get(context);
   if (cached) {
     return cached;
   }
-  const scan = scanClaudeTranscript(context.snapshot.transcriptPath, {
-    runtime: context.runtime,
-    now: context.now,
-    readingStore: context.readingStore,
-    apiDurationMs: context.snapshot.cost?.totalApiDurationMs,
-  });
-  claudeTranscriptScans.set(context, scan);
-  return scan;
+  const pending = import("../session/claudeTranscript").then(({ scanClaudeTranscript }) =>
+    scanClaudeTranscript(context.snapshot.transcriptPath, {
+      runtime: context.runtime,
+      now: context.now,
+      readingStore: context.readingStore,
+      apiDurationMs: context.snapshot.cost?.totalApiDurationMs,
+    }),
+  );
+  claudeTranscriptScans.set(context, pending);
+  return pending;
 }
 
 /**
@@ -107,7 +108,7 @@ function claudeTranscriptScan(context: CollectorContext): ClaudeTranscriptScan {
  * Claude's readings do. Antigravity has no todo list: its `manage_task` tool only manages
  * background commands.
  */
-function antigravityActivity(context: CollectorContext): Activity {
+async function antigravityActivity(context: CollectorContext): Promise<Activity> {
   const agents: Activity["agents"] = [];
   for (const [index, subagent] of (context.snapshot.subagents ?? []).entries()) {
     if (subagent.status !== "running" && subagent.status !== "completed") {
@@ -125,12 +126,19 @@ function antigravityActivity(context: CollectorContext): Activity {
       status: subagent.status,
     });
   }
-  const scan = scanAntigravityTranscript(context.snapshot, {
-    runtime: context.runtime,
-    now: context.now,
-    readingStore: context.readingStore,
-  });
-  return { tools: scan.caughtUp ? scan.tools : [], agents, todos: [] };
+  let tools: Activity["tools"] = [];
+  if (context.snapshot.transcriptPath || context.snapshot.conversationId) {
+    const { scanAntigravityTranscript } = await import("../session/antigravityTranscript");
+    const scan = scanAntigravityTranscript(context.snapshot, {
+      runtime: context.runtime,
+      now: context.now,
+      readingStore: context.readingStore,
+    });
+    if (scan.caughtUp) {
+      tools = scan.tools;
+    }
+  }
+  return { tools, agents, todos: [] };
 }
 
 const activity: Collector<"activity"> = {
@@ -140,11 +148,11 @@ const activity: Collector<"activity"> = {
     context.provider === "antigravity" ||
     (context.provider === "claude" && Boolean(context.snapshot.transcriptPath)),
   onFailure: undefined,
-  collect(context) {
+  async collect(context) {
     if (context.provider === "antigravity") {
       return antigravityActivity(context);
     }
-    const scan = claudeTranscriptScan(context);
+    const scan = await claudeTranscriptScan(context);
     return scan.caughtUp ? scan.activity : emptyActivity();
   },
 };
@@ -155,8 +163,8 @@ const session: Collector<"session"> = {
   // The transcript is Claude Code's, and there is nothing to scan without a path to one.
   available: (context) => context.provider === "claude" && Boolean(context.snapshot.transcriptPath),
   onFailure: undefined,
-  collect(context) {
-    const scan = claudeTranscriptScan(context);
+  async collect(context) {
+    const scan = await claudeTranscriptScan(context);
     return scan.caughtUp ? scan.session : emptySessionInfo();
   },
 };
@@ -166,8 +174,9 @@ const workspace: Collector<"workspace"> = {
   deferred: false,
   available: () => true,
   onFailure: undefined,
-  collect(context) {
-    return context.workspaceEngine.inspect(context.cwd, context.provider, context.repository());
+  async collect(context) {
+    const engine = await context.workspaceEngine();
+    return engine.inspect(context.cwd, context.provider, context.repository());
   },
 };
 
@@ -176,7 +185,8 @@ const gitBranch: Collector<"gitBranch"> = {
   deferred: false,
   available: () => true,
   onFailure: "",
-  collect(context) {
+  async collect(context) {
+    const { branchOf } = await import("../workspace/gitInfo");
     return branchOf(context.repository(), context.runtime);
   },
 };
@@ -186,7 +196,8 @@ const gitStatus: Collector<"gitStatus"> = {
   deferred: true,
   available: () => true,
   onFailure: null,
-  collect(context) {
+  async collect(context) {
+    const { readGitStatus } = await import("../workspace/gitStatus");
     return readGitStatus(context.repository(), context.runtime, context.readingStore);
   },
 };
@@ -206,7 +217,8 @@ const account: Collector<"account"> = {
   deferred: false,
   available: () => true,
   onFailure: null,
-  collect(context) {
+  async collect(context) {
+    const { authInfoFromAccount, getAuthInfo } = await import("./auth");
     if (context.provider === "antigravity") {
       return authInfoFromAccount(context.snapshot.account);
     }

@@ -58,6 +58,7 @@ function renderClock(runtime: PlatformRuntime) {
 
 /** One render's collector pass: a fresh context, so the two collectors share exactly one scan. */
 async function collectClaude(transcriptPath: string, runtime: PlatformRuntime) {
+  const workspaceEngine = new WorkspaceContextEngine(runtime);
   const context: CollectorContext = {
     provider: "claude",
     snapshot: { transcriptPath },
@@ -65,10 +66,10 @@ async function collectClaude(transcriptPath: string, runtime: PlatformRuntime) {
     runtime,
     repository: memoizeChosenRepository({ cwd: tempRoot }, runtime),
     ...renderClock(runtime),
-    workspaceEngine: new WorkspaceContextEngine(runtime),
+    workspaceEngine: async () => workspaceEngine,
   };
-  const activity = COLLECTORS.activity.collect(context);
-  const session = COLLECTORS.session.collect(context);
+  const activity = await COLLECTORS.activity.collect(context);
+  const session = await COLLECTORS.session.collect(context);
   return { activity, session };
 }
 
