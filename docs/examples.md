@@ -14,7 +14,7 @@ agent-statusbar preview --width=120
 - [Built-in Presets](#built-in-presets) — `default`, `minimal`, `powerline`, `dense`, `cyberpunk`
 - [Built-in Themes](#built-in-themes) — `tokyo-night`, `catppuccin-mocha`, `gruvbox`, `nord`, `dracula`, `minimal-mono`
 - [Powerline Caps & Icon Packs](#powerline-caps--icon-packs) — `slant`, `round`, `rect`, `invert_bg`, and all five icon packs
-- [Creative Custom Status Bars](#creative-custom-status-bars) — nine custom HUD builds pushing the declarative grammar to its limits
+- [Creative Custom Status Bars](#creative-custom-status-bars) — eleven custom HUD builds pushing the declarative grammar to its limits
 
 ---
 
@@ -567,7 +567,7 @@ lines = [
 
 ### 8. Live Shell Signals (`command` & ANSI `script`)
 
-Extends the HUD beyond built-in widgets using `command` (showing the latest commit hash and subject, truncated cleanly with `width = 36`) and two `script` widgets with `raw = true` to preserve custom truecolor SGR escape codes — painting a multi-color micro-sparkline and live Bun runtime badge. Setting `interval` refreshes commands in the background; `timeout_ms` is shown here so cold starts block briefly for a fresh reading (omit `timeout_ms` for strictly non-blocking renders).
+Extends the HUD beyond built-in widgets using `command` (showing the latest commit hash and subject, truncated cleanly with `width = 36`) and two `script` widgets with `raw = true` to preserve custom truecolor SGR escape codes — painting a multi-color micro-sparkline and live Bun runtime badge. Each widget sets `interval` so refreshes run in the background without blocking the status line (a cold start renders empty until the first refresh lands). If you prefer blocking inline execution on every render instead of the cache, replace `interval` with `timeout_ms` — `config validate` warns if both are set on the same widget.
 
 ![Live Shell Signals custom HUD with git commit summary, truecolor ANSI sparkline, and Bun version badge](examples/creative-shell-signals.png)
 
@@ -591,10 +591,10 @@ lines = [
       "log",
       "-1",
       "--format=%h %s",
-    ], width = 36, interval = 5, timeout_ms = 500, fg = "palette.detail" },
+    ], width = 36, interval = 5, fg = "palette.detail" },
     { type = "spacer", flex = true },
-    { type = "script", script = "printf '\\033[38;2;158;206;106m▁▂▃\\033[38;2;224;175;104m▅▆\\033[38;2;247;118;142m▇\\033[38;2;125;207;255m▄▂\\033[0m'", raw = true, interval = 10, timeout_ms = 500 },
-    { type = "script", script = "printf '\\033[38;2;187;154;247m⚡ bun %s\\033[0m' \"$(bun --version)\"", raw = true, interval = 60, timeout_ms = 500 },
+    { type = "script", script = "printf '\\033[38;2;158;206;106m▁▂▃\\033[38;2;224;175;104m▅▆\\033[38;2;247;118;142m▇\\033[38;2;125;207;255m▄▂\\033[0m'", raw = true, interval = 10 },
+    { type = "script", script = "printf '\\033[38;2;187;154;247m⚡ bun %s\\033[0m' \"$(bun --version)\"", raw = true, interval = 60 },
   ],
   [
     { type = "context", style = "bar", width = 12 },
@@ -672,6 +672,173 @@ lines = [
   [{ type = "tools", limit = 4 }],
   [{ type = "agents", style = "inline", limit = 1 }, { type = "spacer", flex = true }, "todos"],
 ]
+```
+
+</details>
+
+### 10. Chafa Pixel-Art Avatar HUD (`chafa --format symbols`, `raw = true`, `trim = false`)
+
+Pins a 4-row truecolor pixel-art mascot rendered by [`chafa`](https://hpjansson.org/chafa/) on the left of a four-row Claude Code HUD. Because each `command`/`script` widget collapses its output onto one row, a tiny cached `.sh` helper slices the `16×4` `chafa` output into rows `1`–`4`. Setting `raw = true` preserves truecolor SGR escapes, and `trim = false` keeps transparent leading and trailing spaces intact so every row stays locked to 16 columns.
+
+> **Why `--format symbols`?** `agent-statusbar` measures every cell in terminal columns and intentionally strips graphics-protocol control strings — Kitty (`ESC _`), Sixel (`ESC P`), and iTerm2 (`ESC ] 1337`) — so they cannot corrupt row widths. `--format symbols --colors full --symbols vhalf` renders using standard Unicode half-blocks (`▀`/`▄`) and 24-bit SGR escapes, which work cleanly in every truecolor terminal.
+
+![Chafa Pixel-Art Avatar HUD showing a 4-row truecolor half-block robot mascot beside native Claude Code widgets](examples/creative-chafa-avatar.png)
+
+<details>
+<summary>config.toml</summary>
+
+```toml
+# Chafa Pixel-Art Avatar HUD — 4-row truecolor sprite via `chafa --format symbols` (`raw = true, trim = false`)
+separator = "  "
+
+[theme]
+name = "tokyo-night"
+icons = "nerdfonts"
+
+[layout]
+lines = [
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = [
+      "1",
+    ], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "model", fg = "#05d9e8", bold = true },
+    { type = "cwd", fg = "#b967ff" },
+    { type = "git", stats = "both", fg = "#9ece6a" },
+    { type = "spacer", flex = true },
+    { type = "vim", fg = "#0f111a", bg = "#05d9e8", bold = true },
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = [
+      "2",
+    ], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "context", style = "bar", width = 12 },
+    { type = "usage", style = "text", reset = "off" },
+    { type = "spacer", flex = true },
+    { type = "cost", fg = "#f9c80e" },
+    "lines_changed",
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = [
+      "3",
+    ], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "tools", limit = 4 },
+    { type = "spacer", flex = true },
+    { type = "cache", format = "hit_rate", scope = "session" },
+    "token_speed",
+  ],
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/chafa-row.sh", args = [
+      "4",
+    ], raw = true, trim = false, interval = 3600, priority = 100 },
+    { type = "separator", text = "│", fg = "#3b4261", priority = 100 },
+    { type = "agents", style = "inline", limit = 1 },
+    { type = "spacer", flex = true },
+    "pr",
+  ],
+]
+```
+
+</details>
+
+<details>
+<summary>Helper script: ~/.config/agent-statusbar/scripts/chafa-row.sh</summary>
+
+Save this executable script (`chmod +x`) and drop any PNG/WebP/JPEG at `~/.config/agent-statusbar/avatar.png` (requires `chafa`):
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+ROW="${1:-1}"
+IMG="${2:-$HOME/.config/agent-statusbar/avatar.png}"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/agent-statusbar-avatar.ansi"
+if [[ ! -f "$CACHE" || "$IMG" -nt "$CACHE" ]]; then
+  mkdir -p "$(dirname "$CACHE")"
+  TMP="$CACHE.$$"
+  trap 'rm -f "$TMP"' EXIT
+  chafa --format symbols --colors full --symbols vhalf --dither none --size 16x4 "$IMG" > "$TMP"
+  mv -f "$TMP" "$CACHE"
+fi
+sed -n "${ROW}p" "$CACHE"
+```
+
+</details>
+
+### 11. JSON Pipeline & `.sh` Telemetry HUD (`macmon pipe | jq` + ANSI `.sh` Gauge)
+
+Combines two shell-integration patterns in one non-blocking HUD: Row 1 invokes an executable `.sh` script (`raw = true`) that parses live JSON with `jq`, picks dynamic thermal colors, and renders a 10-cell RAM gauge bar; Row 2 pipes one-shot JSON directly into `jq` inside an inline `script` widget.
+
+> **Platform note (macOS / Apple Silicon):** This example uses [`macmon`](https://github.com/vladkens/macmon) (`brew install macmon jq`) in one-shot `pipe -s 1` mode — full-screen interactive TUIs cannot run inside a status line because `command`/`script` captures stdout once and strips cursor-control escapes. The exact same `script` (`<cli> | jq -r '...'`) and `.sh` helper pattern works on any OS with any JSON CLI (`gh pr view --json ... | jq`, `kubectl get ... -o json | jq`, `sensors -j | jq`, or `curl -s ... | jq`).
+
+![JSON Pipeline and shell telemetry HUD displaying Apple Silicon temperatures, wattage, RAM gauge, core utilization, and Claude Code widgets](examples/creative-macmon-jq.png)
+
+<details>
+<summary>config.toml</summary>
+
+```toml
+# JSON Pipeline & .sh Telemetry HUD — macOS Apple Silicon (`macmon pipe | jq` + `.sh` ANSI gauge)
+separator = "  "
+
+[theme]
+name = "tokyo-night"
+icons = "nerdfonts"
+
+[layout]
+lines = [
+  [
+    { type = "script", script = "~/.config/agent-statusbar/scripts/macmon-hud.sh", raw = true, interval = 5 },
+  ],
+  [
+    { type = "script", script = '''macmon pipe -s 1 -i 100 2>/dev/null | jq -r '"P-cores " + ((.pcpu_active_ratio * 100 | round) | tostring) + "%  E-cores " + ((.ecpu_active_ratio * 100 | round) | tostring) + "%  GPU " + ((.gpu_active_ratio * 100 | round) | tostring) + "%  Bat " + (.battery_percent | tostring) + "%"' ''', fg = "#7dcfff", interval = 5 },
+    { type = "spacer", flex = true },
+    { type = "time", fg = "#7aa2f7" },
+  ],
+  [
+    { type = "model", fg = "#bb9af7", bold = true },
+    { type = "cwd", fg = "#7aa2f7" },
+    { type = "git", stats = "ahead_behind", fg = "#9ece6a" },
+    { type = "spacer", flex = true },
+    { type = "context", style = "bar", width = 10 },
+    { type = "cost", format = "money", fg = "#e0af68" },
+    "lines_changed",
+  ],
+]
+```
+
+</details>
+
+<details>
+<summary>Helper script: ~/.config/agent-statusbar/scripts/macmon-hud.sh</summary>
+
+Save this executable script (`chmod +x`; requires `macmon` and `jq` on macOS Apple Silicon):
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+JSON="$(macmon pipe -s 1 -i 100 --soc-info 2>/dev/null)"
+CHIP="$(printf '%s' "$JSON" | jq -r '.soc.chip_name')"
+CPU_T="$(printf '%s' "$JSON" | jq -r '.temp.cpu_temp_avg | round')"
+GPU_T="$(printf '%s' "$JSON" | jq -r '.temp.gpu_temp_avg | round')"
+PWR="$(printf '%s' "$JSON" | jq -r '(.all_power * 10 | round) / 10')"
+SYS="$(printf '%s' "$JSON" | jq -r '(.sys_power * 10 | round) / 10')"
+RAM_USED="$(printf '%s' "$JSON" | jq -r '(.memory.ram_usage / 1073741824 * 10 | round) / 10')"
+RAM_TOT="$(printf '%s' "$JSON" | jq -r '(.memory.ram_total / 1073741824 | round)')"
+RAM_PCT="$(printf '%s' "$JSON" | jq -r '(.memory.ram_usage / .memory.ram_total * 100 | round)')"
+
+FILLED=$(( (RAM_PCT + 5) / 10 ))
+EMPTY=$(( 10 - FILLED ))
+BAR=""
+for ((i=0; i<FILLED; i++)); do BAR+="█"; done
+for ((i=0; i<EMPTY; i++)); do BAR+="░"; done
+
+if (( CPU_T >= 75 )); then TCOL="38;2;247;118;142"
+elif (( CPU_T >= 55 )); then TCOL="38;2;224;175;104"
+else TCOL="38;2;158;206;106"; fi
+
+printf '\033[1;38;2;15;17;26;48;2;5;217;232m  %s \033[0m  \033[%sm CPU %s°C\033[0m · \033[38;2;125;207;255mGPU %s°C\033[0m  \033[38;2;249;200;14m⚡ %sW SoC (%sW sys)\033[0m  \033[38;2;185;103;255mRAM %s/%sG [%s]\033[0m' \
+  "$CHIP" "$TCOL" "$CPU_T" "$GPU_T" "$PWR" "$SYS" "$RAM_USED" "$RAM_TOT" "$BAR"
 ```
 
 </details>
