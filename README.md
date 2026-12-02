@@ -25,7 +25,7 @@ Context ████░░░░░░ 42% (418k/1M) │ 5h ████░░�
 ☑ ▸ Serve it through the overlay (2/4)
 ```
 
-Elapsed time sits on the identity row when the agent supplies it. From 80 columns up, tools, agents, and todos each keep their own row at every width, so content never decides when the layout changes.
+Elapsed time sits on the identity row when the agent supplies it. From 80 columns up, tools, agents, and todos each keep their own row at every width, so content never decides when the layout changes. See [Examples & Showcase](docs/examples.md) for screenshots and copy-pasteable `config.toml` files covering the other built-in presets, themes, icon packs, Powerline cap styles, and custom HUD layouts.
 
 ## Quick start
 
@@ -112,6 +112,7 @@ agent-statusbar setup antigravity
 
 ## Documentation
 
+- [Examples & Showcase](docs/examples.md) — screenshots and `config.toml` recipes for built-in presets, themes, Powerline styles, icon packs, and creative custom layouts.
 - [Configuration & Widgets](docs/configuration.md) — full widget matrix, TOML layout/preset/theme grammar, custom commands, transcript scanning, Git caching, and environment variables (see also [`config.example.toml`](config.example.toml) and [`schema.json`](schema.json)).
 - [CLI Commands](docs/commands.md) — complete reference for `statusline`, `agent-panel`, `setup`, `uninstall`, `config`, `doctor`, `legend`, `preview`, `version`, and `help`.
 - [Architecture & Domain Model](docs/architecture.md) — module boundaries, canonical domain terms, and invariants.

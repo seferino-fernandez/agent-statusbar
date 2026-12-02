@@ -298,6 +298,8 @@ A completed `command` or `script` renders its complete stdout on either path, re
 
 ### Presets and Powerline
 
+See [Examples & Showcase](examples.md) for visual previews and complete `config.toml` snippets for every preset, theme, Powerline cap style, and icon pack, plus custom layout recipes.
+
 Built-in presets are selected by setting `layout.preset = "<name>"` in your `config.toml`. Unknown names are validation errors and never substitute another preset:
 
 - `default` — the built-in defaults for both agents: identity, meters, and activity rows; five rows at 80 columns and wider.
