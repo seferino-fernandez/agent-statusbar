@@ -6,8 +6,6 @@ const CONTROL_AND_BIDI_TEST = new RegExp(CONTROL_AND_BIDI_PATTERN.source);
 const SPACE_CONTROL_TEST = /[\x00-\x1f\x7f-\x9f]/;
 const SPACE_CONTROL_GLOBAL = /[\x00-\x1f\x7f-\x9f]/g;
 const NON_PRINTABLE_ASCII_TEST = /[^\x20-\x7e]/;
-const STRIP_CSI_REGEX = /\x1b\[[0-?]*[ -/]*[@-~]/g;
-const STRIP_OSC_REGEX = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const STRIP_TWO_BYTE_ESC_REGEX = /\x1b[@-Z\\-_]/g;
 
 interface SanitizeDisplayTextOptions {
@@ -26,8 +24,9 @@ interface SanitizeDisplayTextOptions {
  * without parsing ANSI sequences, trimming, or capping, so transcript text preserves its width and
  * offsets.
  *
- * In `strip` mode, an `ESC [` or `ESC ]` that never completes is dropped with everything after it.
- * Incompleteness is decided on the original input with `rawRuns`, as `sanitizeRawText` decides it.
+ * In `strip` mode, an `ESC [`, `ESC ]`, or control-string introducer (`ESC P`, `ESC X`, `ESC ^`,
+ * `ESC _`) that never completes is dropped with everything after it. Incompleteness is decided on
+ * the original input with `rawRuns`, as `sanitizeRawText` decides it.
  */
 export function sanitizeDisplayText(
   text: string,
@@ -42,17 +41,19 @@ export function sanitizeDisplayText(
 
   // Fast path: text containing no ESC (0x1b), C0/DEL/C1 control, or bidi control needs no ANSI
   // parsing or stripping.
-  let output: string;
+  let output = "";
   if (!CONTROL_AND_BIDI_TEST.test(text)) {
     output = text;
+  } else if (!text.includes("\x1b")) {
+    output = text.replaceAll(CONTROL_AND_BIDI_PATTERN, "");
   } else {
-    const { runs, complete } = rawRuns(text);
-    const kept = complete ? text : runs.map((run) => run.text).join("");
-    output = kept
-      .replaceAll(STRIP_CSI_REGEX, "")
-      .replaceAll(STRIP_OSC_REGEX, "")
-      .replaceAll(STRIP_TWO_BYTE_ESC_REGEX, "")
-      .replaceAll(CONTROL_AND_BIDI_PATTERN, "");
+    for (const run of rawRuns(text).runs) {
+      if (!run.sequence) {
+        output += run.text
+          .replaceAll(STRIP_TWO_BYTE_ESC_REGEX, "")
+          .replaceAll(CONTROL_AND_BIDI_PATTERN, "");
+      }
+    }
   }
   const sanitized = trim ? output.trim() : output;
   if (maxLength === undefined) {
@@ -83,11 +84,12 @@ function isCleanHyperlink(sequence: string): boolean {
  *
  * Splits `text` with `rawRuns` (`src/text/ansi.ts`) and keeps only two kinds of sequence: SGR
  * (`ESC [`, parameters from `0-9 ; :`, then `m`) and an OSC 8 hyperlink whose payload holds no
- * control or bidi character. Every other complete CSI or OSC command is removed whole, and so is an
- * OSC 8 with an unclean payload. Between sequences, every control and bidi character is removed,
- * the set `strip` mode removes. That includes an ESC that introduces neither CSI nor OSC, so the
- * character after it stays as text. An `ESC [` or `ESC ]` that never completes is dropped
- * with everything after it, as `rawRuns` stops there. Nothing is trimmed or capped.
+ * control or bidi character. Every other complete CSI, OSC, or control-string (DCS, SOS, PM, APC)
+ * command is removed whole, and so is an OSC 8 with an unclean payload. Between sequences, every
+ * control and bidi character is removed, the set `strip` mode removes. That includes an ESC that
+ * introduces none of those sequences, so the character after it stays as text. A CSI, OSC, or
+ * control-string introducer that never completes is dropped with everything after it, as `rawRuns`
+ * stops there. Nothing is trimmed or capped.
  */
 export function sanitizeRawText(text: string): string {
   let output = "";

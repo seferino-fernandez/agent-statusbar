@@ -1,5 +1,6 @@
-/** CSI styling plus terminated OSC commands such as OSC-8 hyperlinks. */
-const TERMINAL_SEQUENCE_REGEX = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
+/** CSI styling, terminated OSC commands (such as OSC-8 hyperlinks), and ST-terminated control strings (DCS, SOS, PM, APC). */
+const TERMINAL_SEQUENCE_REGEX =
+  /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\)/g;
 
 /** Anything but printable ASCII, whose width is its length. */
 const NON_PRINTABLE_ASCII_REGEX = /[^\x20-\x7e]/;
@@ -200,23 +201,33 @@ export function truncateColumns(input: string, maxColumns: number, ellipsis = ""
 const CSI_AT = /\x1b\[[0-?]*[ -/]*[@-~]/y;
 /** A complete OSC command starting at `lastIndex`, terminated by BEL or ST as `strip` requires. */
 const OSC_AT = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/y;
+/** A complete ECMA-48 control string (DCS, SOS, PM, or APC) starting at `lastIndex`, terminated by ST. */
+const CONTROL_STRING_AT = /\x1b[PX^_][^\x1b]*\x1b\\/y;
 /** The URI of a complete OSC 8 command; an empty one closes the open hyperlink. */
 const OSC8_URI = /^\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]*)/;
 const OSC8_CLOSE = "\x1b]8;;\x1b\\";
 
-/** The complete CSI or OSC command at `index`, or null when the one introduced there never ends. */
+/** The complete CSI, OSC, or control string at `index`, or null when the one introduced there never ends. */
 function sequenceAt(input: string, index: number): string | null {
-  const pattern = input[index + 1] === "[" ? CSI_AT : OSC_AT;
+  const next = input[index + 1];
+  const pattern = next === "[" ? CSI_AT : next === "]" ? OSC_AT : CONTROL_STRING_AT;
   pattern.lastIndex = index;
   return pattern.exec(input)?.[0] ?? null;
 }
 
-/** Where the next CSI (`ESC [`) or OSC (`ESC ]`) introducer at or after `from` starts. */
+/** Where the next CSI (`ESC [`), OSC (`ESC ]`), or control string (`ESC P/X/^/_`) introducer at or after `from` starts. */
 function nextSequenceStart(input: string, from: number): number {
   let index = input.indexOf("\x1b", from);
   while (index !== -1) {
     const next = input[index + 1];
-    if (next === "[" || next === "]") {
+    if (
+      next === "[" ||
+      next === "]" ||
+      next === "P" ||
+      next === "X" ||
+      next === "^" ||
+      next === "_"
+    ) {
       return index;
     }
     index = input.indexOf("\x1b", index + 1);
@@ -224,21 +235,22 @@ function nextSequenceStart(input: string, from: number): number {
   return input.length;
 }
 
-/** One run of raw input: visible text, or a complete CSI or OSC command. */
+/** One run of raw input: visible text, or a complete CSI, OSC, or control-string command. */
 interface RawRun {
   text: string;
   sequence: boolean;
 }
 
-/** The runs of raw input, and whether every CSI or OSC command in it completed. */
+/** The runs of raw input, and whether every CSI, OSC, or control-string command in it completed. */
 interface RawRuns {
   runs: Array<RawRun>;
   complete: boolean;
 }
 
 /**
- * Splits `input` into text runs and complete CSI or OSC commands, stopping at the first `ESC [` or
- * `ESC ]` that never completes. Any other ESC is ordinary text, as `strip` treats it.
+ * Splits `input` into text runs and complete CSI, OSC, or ST-terminated control-string commands
+ * (DCS, SOS, PM, APC), stopping at the first introducer (`ESC [`, `ESC ]`, `ESC P`, `ESC X`,
+ * `ESC ^`, `ESC _`) that never completes. Any other ESC is ordinary text, as `strip` treats it.
  */
 export function rawRuns(input: string): RawRuns {
   const runs: Array<RawRun> = [];
@@ -278,9 +290,9 @@ function leavesLinkOpen(runs: ReadonlyArray<RawRun>): boolean {
  *
  * The cut is decided on the visible text joined across the sequences, so a combining mark, VS16
  * or ZWJ that a sequence separates from its base still counts as part of one grapheme cluster,
- * kept or dropped whole. Complete CSI and OSC commands are zero width and copied whole; an
- * `ESC [` or `ESC ]` that never completes is dropped with everything after it, so the cut never
- * falls inside a CSI or OSC sequence. Any other ESC is copied as text. Nothing follows the cut
+ * kept or dropped whole. Complete CSI, OSC, and control-string commands are zero width and copied
+ * whole; an introducer (`ESC [`, `ESC ]`, `ESC P`, `ESC X`, `ESC ^`, `ESC _`) that never completes
+ * is dropped with everything after it, so the cut never falls inside a sequence. Any other ESC is copied as text. Nothing follows the cut
  * except the OSC 8 closer, when the copied text left a hyperlink open. An open hyperlink is closed
  * the same way when the input fits, so a link opened and never closed cannot reach the text drawn
  * after it; a closer with no link open is kept as it is. Input that fits, holds no incomplete
