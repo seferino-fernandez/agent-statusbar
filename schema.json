@@ -277,6 +277,9 @@
           "type": "number",
           "minimum": 0
         },
+        "trim": {
+          "type": "boolean"
+        },
         "width": {
           "type": "integer",
           "minimum": 0
@@ -391,6 +394,9 @@
           "timeout_ms": {
             "type": "number",
             "minimum": 0
+          },
+          "trim": {
+            "type": "boolean"
           },
           "width": {
             "type": "integer",
