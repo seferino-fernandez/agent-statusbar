@@ -174,8 +174,8 @@ A widget renders if and only if it is in the grid: there is no second switch tha
 - `text`:
   - `separator`: The glyph run to draw. Defaults to the layout's separator.
 - `timeout_ms`:
-  - `command`: Budget for a blocking run, cut at the render's shared 4 s inline budget. Must be at least 0.
-  - `script`: Budget for a blocking run, cut at the render's shared 4 s inline budget. Must be at least 0.
+  - `command`: Budget for a blocking inline run (bypasses the cache; ignores `interval`), cut at the render's shared 4 s inline budget. Must be at least 0.
+  - `script`: Budget for a blocking inline run (bypasses the cache; ignores `interval`), cut at the render's shared 4 s inline budget. Must be at least 0.
 - `trim`:
   - `command`: Trim leading and trailing whitespace from the output. Set to `false` to strip only a trailing newline and preserve padding for aligned output or Unicode art. Default `true`.
   - `script`: Trim leading and trailing whitespace from the output. Set to `false` to strip only a trailing newline and preserve padding for aligned output or Unicode art. Default `true`.
@@ -293,7 +293,7 @@ lines = [
 
 `args` on a `script` are appended to the end of its source, each single-quoted, so in a pipeline they reach the last command: `{ type = "script", script = "gh pr list | head", args = ["-n", "3"] }` runs `gh pr list | head '-n' '3'`. A trailing `;`, `&`, or `# comment` in the source changes what they attach to.
 
-**By default, neither one blocks the status line.** The render prints the cached value and, once it is older than `interval`, starts a refresh in the background that lands on the next render — so a slow command costs you a slightly stale reading rather than a slow HUD. The first render after a cold start shows nothing. Set `timeout_ms` to a non-zero value if you would rather block for a guaranteed-fresh value. Antigravity documents a 300 ms cadence and a 5 s kill, and Claude Code enforces a ~5 s timeout; blocking runs in one render therefore share a 4 s budget, with each run cut at whatever remains and any widget reached after the budget is spent rendering empty without running. A short Claude `refreshInterval` can cut a render off earlier than that.
+**By default, neither one blocks the status line.** The render prints the cached value and, once it is older than `interval`, starts a refresh in the background that lands on the next render — so a slow command costs you a slightly stale reading rather than a slow HUD. The first render after a cold start shows nothing. Set `timeout_ms` to a non-zero value if you would rather block for a guaranteed-fresh value; a positive `timeout_ms` runs inline on every render and bypasses the cache, so `interval` is ignored (`config validate` warns if both are set). Antigravity documents a 300 ms cadence and a 5 s kill, and Claude Code enforces a ~5 s timeout; blocking runs in one render therefore share a 4 s budget, with each run cut at whatever remains and any widget reached after the budget is spent rendering empty without running. A short Claude `refreshInterval` can cut a render off earlier than that.
 
 Output is stripped of escape sequences (including CSI, OSC, and ST-terminated DCS/SOS/PM/APC control strings), and of everything after one that never completes, collapsed to one line, and trimmed. Add `raw = true` for a command whose colour or hyperlinks you control: it keeps their SGR and OSC 8 sequences and removes every other one. Set `trim = false` to strip only a trailing newline and preserve leading or trailing spaces (useful for fixed-width columns or aligned Unicode art). Run `agent-statusbar config validate` to catch a widget whose command cannot be built — it renders as an empty segment, which otherwise looks exactly like a command that printed nothing.
 

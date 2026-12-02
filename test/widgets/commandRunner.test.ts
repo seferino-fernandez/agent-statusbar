@@ -1061,6 +1061,27 @@ describe("config validate reports invocations that cannot run", () => {
   });
 
   test.each<[string, WidgetDescriptor]>([
+    [
+      "a command widget with both interval and positive timeout_ms",
+      { type: "command", command: "date", interval: 30, timeout_ms: 500 },
+    ],
+    [
+      "a script widget with both interval and positive timeout_ms",
+      { type: "script", script: "date +%H:%M", interval: 10, timeout_ms: 250 },
+    ],
+  ])("warns when %s sets both interval and positive timeout_ms", (_name, descriptor) => {
+    const result = validateRows([[descriptor]]);
+
+    const warnings = result.diagnostics.filter((entry) => entry.severity === "warning");
+    expect(result.value).not.toBeNull();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.code).toBe("presentation.command.invalid");
+    expect(warnings[0]?.path).toBe("$.layout.lines[0][0].interval");
+    expect(warnings[0]?.message).toContain("'interval'");
+    expect(warnings[0]?.message).toContain("'timeout_ms'");
+  });
+
+  test.each<[string, WidgetDescriptor]>([
     ["an unspaced name with an empty args", { type: "command", command: "echo", args: [] }],
     ["a name spaced only outside it", { type: "command", command: "  echo  ", args: [] }],
     ["a spaced name with no args", { type: "command", command: "echo hello world" }],
@@ -1069,6 +1090,12 @@ describe("config validate reports invocations that cannot run", () => {
       "a spaced script with an empty args",
       { type: "script", script: "echo hello world", args: [] },
     ],
+    [
+      "interval paired with timeout_ms = 0 (cached path)",
+      { type: "command", command: "date", interval: 30, timeout_ms: 0 },
+    ],
+    ["interval alone", { type: "script", script: "date", interval: 30 }],
+    ["timeout_ms alone", { type: "script", script: "date", timeout_ms: 500 }],
     ["trim = false on a command", { type: "command", command: "date", raw: true, trim: false }],
   ])("stays quiet on %s", (_name, descriptor) => {
     expect(validateRows([[descriptor]]).diagnostics).toEqual([]);
