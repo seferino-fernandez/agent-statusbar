@@ -9,13 +9,7 @@
   "homepage": "https://github.com/seferino-fernandez/agent-statusbar#readme",
   "repository": "https://github.com/seferino-fernandez/agent-statusbar",
   "license": "MIT",
-  "keywords": [
-    "statusline",
-    "hud",
-    "agent-panel",
-    "claude-code",
-    "terminal"
-  ],
+  "keywords": ["statusline", "hud", "agent-panel", "claude-code", "terminal"],
   "engines": {
     "claude-code": ">=2.1.328"
   },

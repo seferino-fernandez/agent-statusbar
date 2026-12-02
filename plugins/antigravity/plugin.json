@@ -10,13 +10,7 @@
   "homepage": "https://github.com/seferino-fernandez/agent-statusbar#readme",
   "repository": "https://github.com/seferino-fernandez/agent-statusbar",
   "license": "MIT",
-  "keywords": [
-    "statusline",
-    "hud",
-    "terminal",
-    "antigravity",
-    "claude-code"
-  ],
+  "keywords": ["statusline", "hud", "terminal", "antigravity", "claude-code"],
   "suggestedPrompts": [
     "Diagnose my agent-statusbar setup and config",
     "Switch my status bar to the tokyo-night theme with Nerd Fonts",
