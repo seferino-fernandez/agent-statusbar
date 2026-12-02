@@ -1,4 +1,4 @@
-import { ICON_PACK_NAMES, ICON_SLOT_NAMES } from "./slots";
+import { ICON_SLOT_NAMES } from "./slots";
 import type { IconPackName, IconSlot, ThemeIcons } from "./slots";
 
 /**
@@ -92,14 +92,13 @@ export const DEFAULT_ICON_PACK: IconPackName = "unicode";
  * {@link DEFAULT_ICON_PACK}, is built eagerly because it is {@link defaultIcons}; every other pack
  * is built on first read.
  */
-export const ICON_PACKS: Record<IconPackName, ThemeIcons> = lazyRegistry<IconPackName, ThemeIcons>(
-  Object.fromEntries(
-    ICON_PACK_NAMES.map((name) => [
-      name,
-      name === DEFAULT_ICON_PACK ? pack(name) : () => pack(name),
-    ]),
-  ) as Record<IconPackName, ThemeIcons | (() => ThemeIcons)>,
-);
+export const ICON_PACKS: Record<IconPackName, ThemeIcons> = lazyRegistry<IconPackName, ThemeIcons>({
+  nerdfonts: () => pack("nerdfonts"),
+  unicode: pack("unicode"),
+  emoji: () => pack("emoji"),
+  ascii: () => pack("ascii"),
+  none: () => pack("none"),
+});
 
 /**
  * Default glyph set, the `unicode` pack: it needs no patched font, and its `cwd` and
@@ -153,6 +152,8 @@ export function resolveIconSet(
   return { ...base };
 }
 
+const ICONS_ENABLED_CACHE = new WeakMap<ThemeIcons, boolean>();
+
 /**
  * Whether the active pack renders glyphs at all.
  *
@@ -162,5 +163,23 @@ export function resolveIconSet(
  * font guess, the config-fallback marker, and a widget cell's glyph helper (`src/widgets/context.ts`).
  */
 export function iconsEnabled(theme: { readonly icons?: ThemeIcons }): boolean {
-  return Object.values(theme.icons ?? {}).some((glyph) => glyph !== "");
+  const icons = theme.icons;
+  if (!icons) {
+    return false;
+  }
+  const cached = ICONS_ENABLED_CACHE.get(icons);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let enabled = false;
+  for (const key in icons) {
+    if (Object.hasOwn(icons, key) && icons[key as IconSlot] !== "") {
+      enabled = true;
+      break;
+    }
+  }
+  if (Object.isFrozen(icons)) {
+    ICONS_ENABLED_CACHE.set(icons, enabled);
+  }
+  return enabled;
 }

@@ -123,14 +123,19 @@ export class RecordPruner {
   /** Skeleton length just after the last complete value or opening bracket. */
   #boundary = 0;
 
-  constructor(maxBytes: number) {
+  constructor(maxBytes: number, preallocate = true) {
     this.#maxBytes = maxBytes;
-    this.#out = Buffer.alloc(maxBytes + 1);
+    this.#out = preallocate ? Buffer.allocUnsafe(maxBytes + 1) : Buffer.alloc(0);
   }
 
   /** The pruned output so far: the final closed record once {@link skip} is `"rest"`. */
   get skeleton(): Uint8Array {
     return this.#out.subarray(0, this.#length);
+  }
+
+  /** Base64 encoding of the pruned output so far, without copying the underlying buffer. */
+  skeletonBase64(): string {
+    return this.#length === 0 ? "" : this.#out.toString("base64", 0, this.#length);
   }
 
   get skip(): PrunerSkip {
@@ -144,14 +149,52 @@ export class RecordPruner {
   feed(bytes: Uint8Array, from = 0): PrunerFeed {
     const newline = bytes.indexOf(NEWLINE, from);
     const line = newline < 0 ? bytes : bytes.subarray(0, newline);
+    const lineLen = line.length;
     let at = from;
-    for (let byte = line[at]; byte !== undefined; byte = line[at]) {
+    while (at < lineLen) {
       if (this.#skip === "rest") {
         break;
       }
       if (this.#skip === "string" || this.#skip === "escape") {
         at = this.#skipCutString(line, at);
         continue;
+      }
+      // Fast bulk path for ordinary printable ASCII bytes inside a string (no escapes, no UTF-8
+      // multibyte sequences, no closing quote).
+      if (this.#inString && !this.#escape && this.#hexLeft === 0) {
+        const roomForString = PRUNED_STRING_BYTES - this.#kept;
+        const roomForRecord = this.#maxBytes - this.#need();
+        const maxCopy = Math.min(roomForString, roomForRecord, lineLen - at);
+        if (maxCopy > 0) {
+          let end = at;
+          const limit = at + maxCopy;
+          while (end < limit) {
+            const b = line[end];
+            if (b === undefined || b < 0x20 || b >= 0x80 || b === QUOTE || b === BACKSLASH) {
+              break;
+            }
+            end++;
+          }
+          const count = end - at;
+          if (count > 0) {
+            if (this.#length + count > this.#out.length) {
+              const grown = Buffer.allocUnsafe(
+                Math.max(this.#out.length * 2, this.#length + count),
+              );
+              grown.set(this.#out.subarray(0, this.#length));
+              this.#out = grown;
+            }
+            this.#out.set(line.subarray(at, end), this.#length);
+            this.#length += count;
+            this.#kept += count;
+            at = end;
+            continue;
+          }
+        }
+      }
+      const byte = line[at];
+      if (byte === undefined) {
+        break;
       }
       const result = this.#copy(byte);
       if (result === REJECT) {
@@ -181,15 +224,39 @@ export class RecordPruner {
 
   /** Re-lex a persisted skeleton into this fresh pruner; false where the lexer rejects a byte. */
   lex(skeleton: Uint8Array, skip: PrunerSkip): boolean {
-    this.#out = Buffer.alloc(Math.max(this.#maxBytes, skeleton.length) + 1);
+    const needed = Math.max(this.#maxBytes, skeleton.length) + 1;
+    if (this.#out.length < needed) {
+      this.#out = Buffer.allocUnsafe(needed);
+    }
     this.#out.set(skeleton);
     this.#lexing = true;
     let accepted = true;
-    for (const byte of skeleton) {
-      if (this.#copy(byte) === REJECT) {
+    const len = skeleton.length;
+    let at = 0;
+    while (at < len) {
+      if (this.#inString && !this.#escape && this.#hexLeft === 0) {
+        let end = at;
+        while (end < len) {
+          const b = skeleton[end];
+          if (b === undefined || b < 0x20 || b === QUOTE || b === BACKSLASH) {
+            break;
+          }
+          end++;
+        }
+        const count = end - at;
+        if (count > 0) {
+          this.#length += count;
+          this.#kept += count;
+          at = end;
+          continue;
+        }
+      }
+      const byte = skeleton[at];
+      if (byte === undefined || this.#copy(byte) === REJECT) {
         accepted = false;
         break;
       }
+      at++;
     }
     this.#lexing = false;
     this.#length = skeleton.length;
@@ -236,7 +303,7 @@ export class RecordPruner {
 
   #write(byte: number): void {
     if (this.#length === this.#out.length) {
-      const grown = Buffer.alloc(this.#out.length * 2);
+      const grown = Buffer.allocUnsafe(this.#out.length * 2);
       grown.set(this.#out);
       this.#out = grown;
     }
@@ -458,7 +525,7 @@ export function resumeRecordPruner(
   skip: PrunerSkip,
   maxBytes: number,
 ): ResumedRecordPruner {
-  const pruner = new RecordPruner(maxBytes);
+  const pruner = new RecordPruner(maxBytes, false);
   const lexed = pruner.lex(skeleton, skip);
   const resumable =
     lexed &&

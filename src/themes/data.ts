@@ -1,4 +1,5 @@
-import { ansi16, ansi256, NO_COLOR, parseColor } from "../text/color";
+import { deepFreeze, markDeepFrozen } from "../platform/primitives";
+import { ansi16, ansi256, NO_COLOR, rgbColor } from "../text/color";
 import { lazyRegistry } from "./icons";
 import { synthesizeTheme } from "./synthesis";
 import type { SemanticPalette, Theme } from "./types";
@@ -8,7 +9,7 @@ import type { SemanticPalette, Theme } from "./types";
  * Fallback resolution selects it on that same condition, so a truecolor terminal falls back to
  * `agentStatusbarPalette` instead. Partial custom palettes inherit their missing roles from it.
  */
-export const defaultPalette: SemanticPalette = {
+export const defaultPalette: SemanticPalette = markDeepFrozen({
   name: "Classic",
   accent: ansi16(4), // Blue
   muted: ansi16(8), // Muted Gray
@@ -19,117 +20,117 @@ export const defaultPalette: SemanticPalette = {
   info: ansi16(6), // Cyan
   surface: NO_COLOR,
   text: NO_COLOR,
-};
+});
 
 /**
  * Truecolor semantic palette ThemeEngine's automatic selection chooses for terminals that
  * advertise it.
  * Its foreground roles are designed to remain readable on both dark and light backgrounds.
  */
-export const agentStatusbarPalette: SemanticPalette = {
+export const agentStatusbarPalette: SemanticPalette = markDeepFrozen({
   name: "agent-statusbar",
-  accent: parseColor("#788cc8"),
-  muted: parseColor("#7a869b"),
-  detail: parseColor("#7d8fac"),
-  success: parseColor("#48986d"),
-  warning: parseColor("#b68540"),
-  danger: parseColor("#c5707e"),
-  info: parseColor("#4694a3"),
+  accent: rgbColor(0x78, 0x8c, 0xc8),
+  muted: rgbColor(0x7a, 0x86, 0x9b),
+  detail: rgbColor(0x7d, 0x8f, 0xac),
+  success: rgbColor(0x48, 0x98, 0x6d),
+  warning: rgbColor(0xb6, 0x85, 0x40),
+  danger: rgbColor(0xc5, 0x70, 0x7e),
+  info: rgbColor(0x46, 0x94, 0xa3),
   // The selected terminal may be dark or light; retaining its background keeps either readable.
   surface: NO_COLOR,
   // One fixed foreground cannot promise contrast on both dark and light terminal backgrounds.
   text: NO_COLOR,
-};
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `catppuccin-mocha` built-in theme. */
-export const catppuccinMochaPalette: SemanticPalette = {
+export const catppuccinMochaPalette: SemanticPalette = markDeepFrozen({
   name: "Catppuccin Mocha",
-  accent: parseColor("#cba6f7"), // Mauve
-  muted: parseColor("#6c7086"), // Overlay0
-  detail: parseColor("#a6adc8"), // Subtext0
-  success: parseColor("#a6e3a1"), // Green
-  warning: parseColor("#fab387"), // Peach
-  danger: parseColor("#f38ba8"), // Red
-  info: parseColor("#89dceb"), // Sky
-  surface: parseColor("#313244"), // Surface0
-  text: parseColor("#cdd6f4"), // Text
-};
+  accent: rgbColor(0xcb, 0xa6, 0xf7), // Mauve
+  muted: rgbColor(0x6c, 0x70, 0x86), // Overlay0
+  detail: rgbColor(0xa6, 0xad, 0xc8), // Subtext0
+  success: rgbColor(0xa6, 0xe3, 0xa1), // Green
+  warning: rgbColor(0xfa, 0xb3, 0x87), // Peach
+  danger: rgbColor(0xf3, 0x8b, 0xa8), // Red
+  info: rgbColor(0x89, 0xdc, 0xeb), // Sky
+  surface: rgbColor(0x31, 0x32, 0x44), // Surface0
+  text: rgbColor(0xcd, 0xd6, 0xf4), // Text
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `tokyo-night` built-in theme. */
-export const tokyoNightPalette: SemanticPalette = {
+export const tokyoNightPalette: SemanticPalette = markDeepFrozen({
   name: "Tokyo Night",
-  accent: parseColor("#7aa2f7"), // Blue
-  muted: parseColor("#565f89"), // Comment
-  detail: parseColor("#a9b1d6"), // Foreground dark
-  success: parseColor("#9ece6a"), // Green
-  warning: parseColor("#e0af68"), // Orange
-  danger: parseColor("#f7768e"), // Red
-  info: parseColor("#7dcfff"), // Cyan
-  surface: parseColor("#24283b"), // Background light
-  text: parseColor("#c0caf5"), // Foreground
-};
+  accent: rgbColor(0x7a, 0xa2, 0xf7), // Blue
+  muted: rgbColor(0x56, 0x5f, 0x89), // Comment
+  detail: rgbColor(0xa9, 0xb1, 0xd6), // Foreground dark
+  success: rgbColor(0x9e, 0xce, 0x6a), // Green
+  warning: rgbColor(0xe0, 0xaf, 0x68), // Orange
+  danger: rgbColor(0xf7, 0x76, 0x8e), // Red
+  info: rgbColor(0x7d, 0xcf, 0xff), // Cyan
+  surface: rgbColor(0x24, 0x28, 0x3b), // Background light
+  text: rgbColor(0xc0, 0xca, 0xf5), // Foreground
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `dracula` built-in theme. */
-export const draculaPalette: SemanticPalette = {
+export const draculaPalette: SemanticPalette = markDeepFrozen({
   name: "Dracula",
-  accent: parseColor("#bd93f9"), // Purple
-  muted: parseColor("#6272a4"), // Comment
-  detail: parseColor("#8f9abb"), // Foreground blended 70% toward Comment
-  success: parseColor("#50fa7b"), // Green
-  warning: parseColor("#ffb86c"), // Orange
-  danger: parseColor("#ff5555"), // Red
-  info: parseColor("#8be9fd"), // Cyan
-  surface: parseColor("#44475a"), // Current line
-  text: parseColor("#f8f8f2"), // Foreground
-};
+  accent: rgbColor(0xbd, 0x93, 0xf9), // Purple
+  muted: rgbColor(0x62, 0x72, 0xa4), // Comment
+  detail: rgbColor(0x8f, 0x9a, 0xbb), // Foreground blended 70% toward Comment
+  success: rgbColor(0x50, 0xfa, 0x7b), // Green
+  warning: rgbColor(0xff, 0xb8, 0x6c), // Orange
+  danger: rgbColor(0xff, 0x55, 0x55), // Red
+  info: rgbColor(0x8b, 0xe9, 0xfd), // Cyan
+  surface: rgbColor(0x44, 0x47, 0x5a), // Current line
+  text: rgbColor(0xf8, 0xf8, 0xf2), // Foreground
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `nord` built-in theme. */
-export const nordPalette: SemanticPalette = {
+export const nordPalette: SemanticPalette = markDeepFrozen({
   name: "Nord",
-  accent: parseColor("#88c0d0"), // Frost
-  muted: parseColor("#4c566a"), // Polar Night 3
-  detail: parseColor("#d8dee9"), // Snow Storm nord4
-  success: parseColor("#a3be8c"), // Aurora Green
-  warning: parseColor("#ebcb8b"), // Aurora Yellow
-  danger: parseColor("#bf616a"), // Aurora Red
-  info: parseColor("#81a1c1"), // Frost Blue
-  surface: parseColor("#3b4252"), // Polar Night 1
-  text: parseColor("#eceff4"), // Snow Storm
-};
+  accent: rgbColor(0x88, 0xc0, 0xd0), // Frost
+  muted: rgbColor(0x4c, 0x56, 0x6a), // Polar Night 3
+  detail: rgbColor(0xd8, 0xde, 0xe9), // Snow Storm nord4
+  success: rgbColor(0xa3, 0xbe, 0x8c), // Aurora Green
+  warning: rgbColor(0xeb, 0xcb, 0x8b), // Aurora Yellow
+  danger: rgbColor(0xbf, 0x61, 0x6a), // Aurora Red
+  info: rgbColor(0x81, 0xa1, 0xc1), // Frost Blue
+  surface: rgbColor(0x3b, 0x42, 0x52), // Polar Night 1
+  text: rgbColor(0xec, 0xef, 0xf4), // Snow Storm
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `gruvbox` built-in theme. */
-export const gruvboxPalette: SemanticPalette = {
+export const gruvboxPalette: SemanticPalette = markDeepFrozen({
   name: "Gruvbox Dark",
-  accent: parseColor("#d3869b"), // Purple
-  muted: parseColor("#928374"), // Gray
-  detail: parseColor("#a89984"), // Fg4
-  success: parseColor("#b8bb26"), // Green
-  warning: parseColor("#fabd2f"), // Yellow
-  danger: parseColor("#fb4934"), // Red
-  info: parseColor("#8ec07c"), // Aqua
-  surface: parseColor("#3c3836"), // Bg1
-  text: parseColor("#ebdbb2"), // Fg
-};
+  accent: rgbColor(0xd3, 0x86, 0x9b), // Purple
+  muted: rgbColor(0x92, 0x83, 0x74), // Gray
+  detail: rgbColor(0xa8, 0x99, 0x84), // Fg4
+  success: rgbColor(0xb8, 0xbb, 0x26), // Green
+  warning: rgbColor(0xfa, 0xbd, 0x2f), // Yellow
+  danger: rgbColor(0xfb, 0x49, 0x34), // Red
+  info: rgbColor(0x8e, 0xc0, 0x7c), // Aqua
+  surface: rgbColor(0x3c, 0x38, 0x36), // Bg1
+  text: rgbColor(0xeb, 0xdb, 0xb2), // Fg
+});
 
 /** Semantic palette ThemeEngine returns for the opt-in `cyberpunk` built-in theme and preset. */
-export const cyberpunkPalette: SemanticPalette = {
+export const cyberpunkPalette: SemanticPalette = markDeepFrozen({
   name: "Cyberpunk",
-  accent: parseColor("#ff007f"), // Neon Pink
-  muted: parseColor("#555577"), // Dark Gray
-  detail: parseColor("#8888a0"), // White blended 70% toward Dark Gray
-  success: parseColor("#00ff9f"), // Neon Green
-  warning: parseColor("#ffe600"), // Neon Yellow
-  danger: parseColor("#ff0055"), // Red
-  info: parseColor("#00f0ff"), // Neon Cyan
-  surface: parseColor("#1a102f"), // Deep Violet
-  text: parseColor("#ffffff"), // White
-};
+  accent: rgbColor(0xff, 0x00, 0x7f), // Neon Pink
+  muted: rgbColor(0x55, 0x55, 0x77), // Dark Gray
+  detail: rgbColor(0x88, 0x88, 0xa0), // White blended 70% toward Dark Gray
+  success: rgbColor(0x00, 0xff, 0x9f), // Neon Green
+  warning: rgbColor(0xff, 0xe6, 0x00), // Neon Yellow
+  danger: rgbColor(0xff, 0x00, 0x55), // Red
+  info: rgbColor(0x00, 0xf0, 0xff), // Neon Cyan
+  surface: rgbColor(0x1a, 0x10, 0x2f), // Deep Violet
+  text: rgbColor(0xff, 0xff, 0xff), // White
+});
 
 /**
  * ANSI-16 semantic palette ThemeEngine returns for the opt-in `minimal-mono` built-in theme.
  * It avoids truecolor assumptions while preserving semantic status colors.
  */
-export const minimalMonoPalette: SemanticPalette = {
+export const minimalMonoPalette: SemanticPalette = markDeepFrozen({
   name: "Minimal Monochrome",
   accent: ansi16(15), // Bright white
   muted: ansi16(8), // Gray
@@ -140,85 +141,103 @@ export const minimalMonoPalette: SemanticPalette = {
   info: ansi16(6), // Cyan
   surface: NO_COLOR,
   text: ansi16(7), // White
-};
+});
 
 /**
  * Complete Classic theme chosen by automatic and fallback resolution when truecolor is not
  * advertised; a truecolor terminal resolves to the `agent-statusbar` theme instead.
  */
-export const defaultTheme: Theme = synthesizeTheme(defaultPalette, {
-  git_branch: ansi16(5), // Magenta
-  progress_medium_high: ansi256(208), // Orange
-  counter_artifacts: ansi256(208), // Orange
-  counter_hooks: ansi16(5), // Magenta
-});
+export const defaultTheme: Theme = deepFreeze(
+  synthesizeTheme(defaultPalette, {
+    git_branch: ansi16(5), // Magenta
+    progress_medium_high: ansi256(208), // Orange
+    counter_artifacts: ansi256(208), // Orange
+    counter_hooks: ansi16(5), // Magenta
+  }),
+);
 
 const agentStatusbarTheme = (): Theme =>
-  synthesizeTheme(agentStatusbarPalette, {
-    // Synthesis maps both middle tiers to warning; a warmer upper tier keeps the ladder legible.
-    progress_medium_high: parseColor("#bd765f"),
-  });
+  deepFreeze(
+    synthesizeTheme(agentStatusbarPalette, {
+      // Synthesis maps both middle tiers to warning; a warmer upper tier keeps the ladder legible.
+      progress_medium_high: rgbColor(0xbd, 0x76, 0x5f),
+    }),
+  );
 
 const catppuccinMochaTheme = (): Theme =>
-  synthesizeTheme(catppuccinMochaPalette, {
-    model_badge: parseColor("#89b4fa"),
-    cwd: parseColor("#f9e2af"),
-    progress_medium: parseColor("#f9e2af"),
-    counter_tasks: parseColor("#89b4fa"),
-    counter_mcps: parseColor("#89b4fa"),
-  });
+  deepFreeze(
+    synthesizeTheme(catppuccinMochaPalette, {
+      model_badge: rgbColor(0x89, 0xb4, 0xfa),
+      cwd: rgbColor(0xf9, 0xe2, 0xaf),
+      progress_medium: rgbColor(0xf9, 0xe2, 0xaf),
+      counter_tasks: rgbColor(0x89, 0xb4, 0xfa),
+      counter_mcps: rgbColor(0x89, 0xb4, 0xfa),
+    }),
+  );
 
 const tokyoNightTheme = (): Theme =>
-  synthesizeTheme(tokyoNightPalette, {
-    git_branch: parseColor("#bb9af7"),
-    state_busy: parseColor("#ff9e64"),
-    progress_medium_high: parseColor("#ff9e64"),
-    counter_artifacts: parseColor("#ff9e64"),
-    counter_hooks: parseColor("#bb9af7"),
-  });
+  deepFreeze(
+    synthesizeTheme(tokyoNightPalette, {
+      git_branch: rgbColor(0xbb, 0x9a, 0xf7),
+      state_busy: rgbColor(0xff, 0x9e, 0x64),
+      progress_medium_high: rgbColor(0xff, 0x9e, 0x64),
+      counter_artifacts: rgbColor(0xff, 0x9e, 0x64),
+      counter_hooks: rgbColor(0xbb, 0x9a, 0xf7),
+    }),
+  );
 
 const draculaTheme = (): Theme =>
-  synthesizeTheme(draculaPalette, {
-    cwd: parseColor("#f1fa8c"),
-    git_branch: parseColor("#ff79c6"),
-    progress_medium: parseColor("#f1fa8c"),
-    counter_hooks: parseColor("#ff79c6"),
-  });
+  deepFreeze(
+    synthesizeTheme(draculaPalette, {
+      cwd: rgbColor(0xf1, 0xfa, 0x8c),
+      git_branch: rgbColor(0xff, 0x79, 0xc6),
+      progress_medium: rgbColor(0xf1, 0xfa, 0x8c),
+      counter_hooks: rgbColor(0xff, 0x79, 0xc6),
+    }),
+  );
 
 const nordTheme = (): Theme =>
-  synthesizeTheme(nordPalette, {
-    git_branch: parseColor("#b48ead"),
-    state_busy: parseColor("#d08770"),
-    progress_medium_high: parseColor("#d08770"),
-    counter_artifacts: parseColor("#d08770"),
-    counter_hooks: parseColor("#b48ead"),
-  });
+  deepFreeze(
+    synthesizeTheme(nordPalette, {
+      git_branch: rgbColor(0xb4, 0x8e, 0xad),
+      state_busy: rgbColor(0xd0, 0x87, 0x70),
+      progress_medium_high: rgbColor(0xd0, 0x87, 0x70),
+      counter_artifacts: rgbColor(0xd0, 0x87, 0x70),
+      counter_hooks: rgbColor(0xb4, 0x8e, 0xad),
+    }),
+  );
 
 const gruvboxTheme = (): Theme =>
-  synthesizeTheme(gruvboxPalette, {
-    git_branch: parseColor("#b16286"),
-    state_busy: parseColor("#fe8019"),
-    progress_medium_high: parseColor("#fe8019"),
-    counter_artifacts: parseColor("#fe8019"),
-    counter_hooks: parseColor("#b16286"),
-  });
+  deepFreeze(
+    synthesizeTheme(gruvboxPalette, {
+      git_branch: rgbColor(0xb1, 0x62, 0x86),
+      state_busy: rgbColor(0xfe, 0x80, 0x19),
+      progress_medium_high: rgbColor(0xfe, 0x80, 0x19),
+      counter_artifacts: rgbColor(0xfe, 0x80, 0x19),
+      counter_hooks: rgbColor(0xb1, 0x62, 0x86),
+    }),
+  );
 
 const cyberpunkTheme = (): Theme =>
-  synthesizeTheme(cyberpunkPalette, {
-    state_busy: parseColor("#ff9900"),
-    progress_medium_high: parseColor("#ff9900"),
-    counter_artifacts: parseColor("#ff9900"),
-  });
+  deepFreeze(
+    synthesizeTheme(cyberpunkPalette, {
+      state_busy: rgbColor(0xff, 0x99, 0x00),
+      progress_medium_high: rgbColor(0xff, 0x99, 0x00),
+      counter_artifacts: rgbColor(0xff, 0x99, 0x00),
+    }),
+  );
 
 const minimalMonoTheme = (): Theme =>
-  synthesizeTheme(minimalMonoPalette, {
-    cwd: ansi16(7), // White
-    git_branch: ansi16(7), // White
-    progress_medium_high: ansi16(5), // Magenta: distinct from warning and danger on any background
-    counter_tasks: ansi16(7), // White
-    counter_mcps: ansi16(7), // White
-    counter_hooks: ansi16(7), // White
-  });
+  deepFreeze(
+    synthesizeTheme(minimalMonoPalette, {
+      cwd: ansi16(7), // White
+      git_branch: ansi16(7), // White
+      progress_medium_high: ansi16(5), // Magenta: distinct from warning and danger on any background
+      counter_tasks: ansi16(7), // White
+      counter_mcps: ansi16(7), // White
+      counter_hooks: ansi16(7), // White
+    }),
+  );
 
 /** Palettes by built-in theme name. */
 interface PaletteRegistry {

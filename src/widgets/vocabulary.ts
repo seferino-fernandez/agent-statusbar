@@ -9,6 +9,7 @@
  * because they are what differs.
  */
 
+import { descriptorColor } from "../config/colorTokens";
 import type { Config, WidgetDescriptor } from "../config/types";
 import type { RenderedCell, Vocabulary } from "../statusline/layout";
 import type { StyledText } from "../text/styled";
@@ -43,8 +44,14 @@ export function lookupWidget<Entry>(
   table: Readonly<Record<string, Entry>>,
   type: string | undefined,
 ): Entry | undefined {
-  const name = foldWidgetType(type ?? "");
-  return Object.hasOwn(table, name) ? table[name] : undefined;
+  if (type === undefined || type === "") {
+    return undefined;
+  }
+  if (Object.hasOwn(table, type)) {
+    return table[type];
+  }
+  const name = foldWidgetType(type);
+  return name !== type && Object.hasOwn(table, name) ? table[name] : undefined;
 }
 
 /**
@@ -68,12 +75,14 @@ export function renderCell<Ctx extends { readonly config: Config }>(
   ctx: Ctx,
 ): RenderedCell {
   const entry = lookupWidget(table, descriptor.type);
+  const resolvedFg = descriptorColor(descriptor.fg, ctx.config) ?? null;
   return {
-    text: entry?.render(descriptor, forCell(ctx, descriptor)) ?? [],
+    text: entry?.render(descriptor, forCell(ctx, descriptor, resolvedFg)) ?? [],
     base: widgetBaseStyle(
       descriptor,
       entry?.color ? ctx.config.theme[entry.color] : undefined,
       ctx.config,
+      resolvedFg,
     ),
   };
 }

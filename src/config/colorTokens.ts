@@ -45,30 +45,52 @@ export type ColorClass =
   | { readonly kind: "palette"; readonly token: PaletteToken }
   | { readonly kind: "theme"; readonly slot: ThemeSlot };
 
-const UNKNOWN: ColorClass = { kind: "unknown" };
+const UNKNOWN = { kind: "unknown" } as const;
+
+type TokenReference =
+  | { readonly kind: "palette"; readonly token: PaletteToken }
+  | { readonly kind: "theme"; readonly slot: ThemeSlot }
+  | { readonly kind: "unknown" };
+
+/**
+ * Recognises `palette.<token>` and `theme.<slot>` prefixes before running literal colour regexes.
+ * Returns `undefined` when `trimmed` does not carry either prefix.
+ */
+function classifyTokenReference(trimmed: string): TokenReference | undefined {
+  const first = trimmed.charCodeAt(0);
+  if (first === 0x70 || first === 0x50) {
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith(PALETTE_PREFIX)) {
+      const token = lower.slice(PALETTE_PREFIX.length);
+      return PALETTE_TOKENS.has(token)
+        ? { kind: "palette", token: token as PaletteToken }
+        : UNKNOWN;
+    }
+  } else if (first === 0x74 || first === 0x54) {
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith(THEME_PREFIX)) {
+      const slot = lower.slice(THEME_PREFIX.length);
+      return THEME_SLOT_SET.has(slot) ? { kind: "theme", slot: slot as ThemeSlot } : UNKNOWN;
+    }
+  }
+  return undefined;
+}
 
 /**
  * Classifies an authored colour string. Validation and token resolution both ask this, so what
  * warns and what renders cannot disagree.
  */
 export function classifyColor(raw: string): ColorClass {
-  const literal = classifyLiteralColor(raw);
-  if (literal.kind !== "unknown") {
-    return literal;
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return UNKNOWN;
   }
-
-  const lower = raw.trim().toLowerCase();
-  if (lower.startsWith(PALETTE_PREFIX)) {
-    const token = lower.slice(PALETTE_PREFIX.length);
-    return PALETTE_TOKENS.has(token) ? { kind: "palette", token: token as PaletteToken } : UNKNOWN;
+  const ref = classifyTokenReference(trimmed);
+  if (ref !== undefined) {
+    return ref;
   }
-
-  if (lower.startsWith(THEME_PREFIX)) {
-    const slot = lower.slice(THEME_PREFIX.length);
-    return THEME_SLOT_SET.has(slot) ? { kind: "theme", slot: slot as ThemeSlot } : UNKNOWN;
-  }
-
-  return UNKNOWN;
+  const literal = classifyLiteralColor(trimmed);
+  return literal.kind !== "unknown" ? literal : UNKNOWN;
 }
 
 /** Whether a classified colour resolves to something: known, and in range if it is a literal. */
@@ -106,8 +128,10 @@ function resolveClassifiedColor(raw: string, color: ColorClass, source: ColorTok
   return parseColor(raw);
 }
 
+const UNSET_COLOR = Symbol("unset");
+
 /** Resolutions already made against one palette and theme, by authored value. */
-type ResolvedColors = Map<string, Color | undefined>;
+type ResolvedColors = Map<string, Color | typeof UNSET_COLOR>;
 
 /**
  * Every descriptor colour resolved against a palette and theme pair, kept as long as the pair is
@@ -153,19 +177,27 @@ export function descriptorColor(raw: unknown, source: ColorTokenSource): Color |
     return undefined;
   }
   const resolved = resolvedColors(source);
-  if (resolved.has(raw)) {
-    return resolved.get(raw);
+  const hit = resolved.get(raw);
+  if (hit !== undefined) {
+    return hit === UNSET_COLOR ? undefined : hit;
   }
   const color = authoredColor(raw, source);
-  resolved.set(raw, color);
+  resolved.set(raw, color ?? UNSET_COLOR);
   return color;
 }
 
 function authoredColor(raw: string, source: ColorTokenSource): Color | undefined {
-  const classified = classifyColor(raw);
-  if (classified.kind !== "palette" && classified.kind !== "theme") {
-    return parseColor(raw);
+  const trimmed = raw.trim();
+  const ref = classifyTokenReference(trimmed);
+  if (ref !== undefined) {
+    if (ref.kind === "unknown") {
+      return NO_COLOR;
+    }
+    const color =
+      ref.kind === "palette"
+        ? (source.palette?.[ref.token] ?? NO_COLOR)
+        : (source.theme?.[ref.slot] ?? NO_COLOR);
+    return color.kind === "none" ? undefined : color;
   }
-  const color = resolveClassifiedColor(raw, classified, source);
-  return color.kind === "none" ? undefined : color;
+  return parseColor(trimmed);
 }

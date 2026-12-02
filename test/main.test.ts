@@ -127,6 +127,72 @@ test("the staged Claude plugin.json carries the version `agent-statusbar version
   expect(printed).toBe(`${JSON.parse(pluginJson!.text).version}\n`);
 });
 
+/** Whether any reading under `readingDirectory` has a published result. */
+function hasPublishedResult(readingDirectory: string): boolean {
+  if (!fs.existsSync(readingDirectory)) {
+    return false;
+  }
+  return fs
+    .readdirSync(readingDirectory, { recursive: true, encoding: "utf8" })
+    .some((name) => name.endsWith(".result.json"));
+}
+
+// The entrypoint gate on `spawnSelfBackground` declines every process that is not this program,
+// and a gate that also declined this program would fail silently: a render would keep answering
+// with stale or missing readings and nothing would say why. So both shapes this program is launched
+// in are run for real here, against an empty cache, and each has to leave behind a published git
+// status reading. Only the detached `__refresh` child writes one.
+describe("a statusline render hands its git status refresh to a detached copy of this program", () => {
+  const launches = [
+    ["bun src/main.ts", [process.execPath, path.resolve(import.meta.dir, "..", "src", "main.ts")]],
+    ["dist/agent-statusbar", [BINARY_PATH]],
+  ] as const;
+
+  for (const [shape, [executable, ...entrypoint]] of launches) {
+    test(
+      shape,
+      async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-self-relaunch-"));
+        try {
+          const repo = path.join(root, "repo");
+          const cache = path.join(root, "cache");
+          fs.mkdirSync(repo);
+          execFileSync("git", ["init", "-q"], { cwd: repo });
+          const payload = {
+            cwd: repo,
+            workspace: { current_dir: repo, project_dir: repo },
+            model: { id: "claude-haiku-4-5", display_name: "Claude Haiku 4.5" },
+          };
+
+          const render = spawnSync(executable, [...entrypoint, "statusline", "claude"], {
+            cwd: repo,
+            input: JSON.stringify(payload),
+            encoding: "utf8",
+            env: {
+              PATH: process.env.PATH,
+              HOME: root,
+              COLUMNS: "120",
+              AGENT_STATUSBAR_CONFIG: "/dev/null",
+              AGENT_STATUSBAR_CACHE_DIR: cache,
+            },
+          });
+          expect(render.status).toBe(0);
+
+          const readings = path.join(cache, "git-status");
+          for (let attempt = 0; attempt < 500 && !hasPublishedResult(readings); attempt++) {
+            await Bun.sleep(20);
+          }
+          expect(hasPublishedResult(readings)).toBe(true);
+        } finally {
+          // The detached child may still be finishing its sweep of the cache it just published to.
+          fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        }
+      },
+      20_000,
+    );
+  }
+});
+
 describe("compiled dist/agent-statusbar binary smoke tests", () => {
   const antigravityPayload = {
     cwd: "/Users/dev/project",

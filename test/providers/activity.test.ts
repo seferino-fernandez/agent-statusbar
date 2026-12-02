@@ -26,6 +26,7 @@ function collectorContext(
   snapshot: HudSnapshot,
   runtime: MockPlatformRuntime,
 ): CollectorContext {
+  const workspaceEngine = new WorkspaceContextEngine(runtime);
   return {
     provider,
     snapshot,
@@ -34,7 +35,7 @@ function collectorContext(
     runtime,
     repository: memoizeChosenRepository(snapshot, runtime),
     readingStore: memoizeReadingStore(runtime, runtime.now()),
-    workspaceEngine: new WorkspaceContextEngine(runtime),
+    workspaceEngine: async () => workspaceEngine,
   };
 }
 
@@ -44,7 +45,9 @@ async function antigravityActivity(record: Record<string, unknown>) {
   if (!snapshot) {
     throw new Error("payload did not normalize to an Antigravity snapshot");
   }
-  const activity = COLLECTORS.activity.collect(collectorContext("antigravity", snapshot, runtime));
+  const activity = await COLLECTORS.activity.collect(
+    collectorContext("antigravity", snapshot, runtime),
+  );
   if (!activity) {
     throw new Error("Antigravity activity collector returned no reading");
   }
@@ -138,7 +141,9 @@ async function collect(runtime: MockPlatformRuntime, payload: Record<string, unk
   if (!snapshot) {
     throw new Error("payload did not normalize to an Antigravity snapshot");
   }
-  const activity = COLLECTORS.activity.collect(collectorContext("antigravity", snapshot, runtime));
+  const activity = await COLLECTORS.activity.collect(
+    collectorContext("antigravity", snapshot, runtime),
+  );
   if (!activity) {
     throw new Error("Antigravity activity collector returned no reading");
   }

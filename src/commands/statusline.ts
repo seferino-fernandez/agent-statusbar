@@ -1,4 +1,4 @@
-import { readBoundedStdinSafe } from "../platform/boundedStdin";
+import { parsedStdinDocument, readBoundedStdinSafe } from "../platform/boundedStdin";
 import { ProviderRegistry } from "../providers/registry";
 import type { AgentType } from "../providers/types";
 import { rendered, report, writers } from "./report";
@@ -27,6 +27,7 @@ export class StatuslineCommand implements CliCommand {
     }
     const output = await new ProviderRegistry({ runtime: ctx.runtime }).render({
       input: bounded.input,
+      parsedInput: parsedStdinDocument(bounded),
       agent,
     });
 

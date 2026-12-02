@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
-import { readBoundedWebStream } from "../../src/platform/boundedStdin";
+import {
+  parsedStdinDocument,
+  readBoundedStream,
+  readBoundedWebStream,
+} from "../../src/platform/boundedStdin";
 import type { BoundedStdinResult } from "../../src/platform/boundedStdin";
 import { BunRuntimeAdapter } from "../../src/platform/platformRuntime";
 
@@ -356,6 +360,15 @@ for (const [name, open] of openSources) {
     }
   });
 }
+
+test("bounded stdin retains the parsed JSON object off-band without altering result shape", async () => {
+  const source = new PassThrough();
+  const read = readBoundedStream(source, 65_536, 2000);
+  source.write('{"model":{"id":"opus"}}');
+  const result = await read;
+  expect(result).toEqual({ ok: true, input: '{"model":{"id":"opus"}}' });
+  expect(parsedStdinDocument(result)).toEqual({ model: { id: "opus" } });
+});
 
 test("bounded stdin reports an unavailable source", async () => {
   expect(await new BunRuntimeAdapter().readBoundedStdin(null as any, 65_536, 250)).toEqual({

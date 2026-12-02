@@ -8,7 +8,6 @@ import type { PlatformRuntime } from "../platform/platformRuntime";
 import type { ReadingStore } from "../readings/registry";
 import { memoizeReadingStore } from "../readings/store";
 import { memoizeChosenRepository } from "../workspace/repository";
-import type { ChosenRepository } from "../workspace/repository";
 import type { HudSnapshot } from "./snapshot";
 import { frameFor, planLines, selectLayout } from "../statusline/layout";
 import { iconsEnabled } from "../themes/icons";
@@ -22,9 +21,14 @@ import {
 import type { StyledText } from "../text/styled";
 import { resolveTerminalWidth } from "../platform/terminalWidth";
 import { createWidgetRenderContext } from "../widgets/context";
-import { WIDGETS, hudWidgets, layoutDataNeeds } from "../widgets/catalog";
+import {
+  CORE_WIDGETS,
+  allWidgetsInCatalog,
+  buildHudVocabulary,
+  layoutDataNeedsFor,
+} from "../widgets/catalog/core";
 import type { WidgetCatalog, WidgetDataNeed, WidgetReadings } from "../widgets/define";
-import { WorkspaceContextEngine } from "../workspace/workspaceContext";
+import type { WorkspaceContextEngine } from "../workspace/workspaceContext";
 import type { ProviderAdapter } from "./adapter";
 import { antigravityProvider } from "./antigravity";
 import { claudeProvider } from "./claude";
@@ -45,8 +49,9 @@ const providersById: Readonly<Record<AgentType, ProviderAdapter>> = Object.freez
  *
  * @remarks
  * Construction is cheap and touches nothing outside the process: it stores its dependencies and
- * builds the workspace engine it will reuse. That engine is held per instance, so reusing one
- * registry across renders keeps whatever it has cached; a fresh instance starts cold.
+ * loads non-default widgets and individual collector modules lazily on demand. The workspace engine
+ * is held per instance once loaded, so reusing one registry across renders keeps whatever it has
+ * cached; a fresh instance starts cold.
  *
  * Rendering is fail-soft by design. An unparseable payload, or one no provider claims, returns the
  * plain fallback string rather than raising, because the caller is a status line that must print
@@ -54,22 +59,34 @@ const providersById: Readonly<Record<AgentType, ProviderAdapter>> = Object.freez
  */
 export class ProviderRegistry {
   private readonly runtime: PlatformRuntime;
-  private readonly workspaceEngine: WorkspaceContextEngine;
-  private readonly catalog: WidgetCatalog;
+  private workspaceEngineInstance: WorkspaceContextEngine | undefined;
+  private readonly injectedCatalog: WidgetCatalog | undefined;
   private readonly collectors: CollectorTable;
   private readonly deferred: ReadonlySet<WidgetDataNeed>;
 
   constructor(dependencies: ProviderRegistryDependencies = {}) {
     this.runtime = dependencies.runtime ?? getDefaultPlatformRuntime();
-    this.workspaceEngine = new WorkspaceContextEngine(this.runtime);
-    this.catalog = dependencies.catalog ?? WIDGETS;
+    this.injectedCatalog = dependencies.catalog;
     this.collectors = dependencies.collectors ?? COLLECTORS;
     this.deferred = deferredNeeds(this.collectors);
   }
 
+  private async ensureWorkspaceEngine(): Promise<WorkspaceContextEngine> {
+    if (this.workspaceEngineInstance === undefined) {
+      const { WorkspaceContextEngine } = await import("../workspace/workspaceContext");
+      this.workspaceEngineInstance = new WorkspaceContextEngine(this.runtime);
+    }
+    return this.workspaceEngineInstance;
+  }
+
   async render(request: ProviderRenderRequest): Promise<string> {
     try {
-      const payload = parseWireObject(request.input);
+      const payload =
+        request.parsedInput !== undefined
+          ? isPlainObject(request.parsedInput)
+            ? request.parsedInput
+            : null
+          : parseWireObject(request.input);
       if (!payload) {
         return FALLBACK;
       }
@@ -98,7 +115,12 @@ export class ProviderRegistry {
         width,
         (breakpoint) => breakpoint.lines,
       );
-      const initialNeeds = layoutDataNeeds(lines, snapshot, this.catalog);
+      const catalog =
+        this.injectedCatalog ??
+        (allWidgetsInCatalog(lines, CORE_WIDGETS)
+          ? CORE_WIDGETS
+          : (await import("../widgets/catalog")).WIDGETS);
+      const initialNeeds = layoutDataNeedsFor(lines, snapshot, catalog);
       for (const need of this.deferred) {
         initialNeeds.delete(need);
       }
@@ -108,103 +130,90 @@ export class ProviderRegistry {
       // One store per render, on the render clock, built only if some reading asks for it. The
       // same accessor goes into both collector contexts and the widget context.
       const readingStore = memoizeReadingStore(this.runtime, now);
-      const readings = this.collect(
-        this.collectorContext(provider, snapshot, now, repository, readingStore),
-        initialNeeds,
-      );
-      return this.composeStatusline(
-        provider,
+      const collectorContext = this.createCollectorContext(
+        provider.metadata.id,
         snapshot,
-        config,
-        lines,
-        width,
         now,
-        readings,
-        resolution.usedFallback,
         repository,
         readingStore,
+      );
+      const readings = await this.collect(collectorContext, initialNeeds);
+      return await this.composeStatusline(
+        collectorContext,
+        config,
+        catalog,
+        lines,
+        width,
+        readings,
+        resolution.usedFallback,
       );
     } catch {
       return FALLBACK;
     }
   }
 
-  private collectorContext(
-    provider: ProviderAdapter,
+  private createCollectorContext(
+    provider: AgentType,
     snapshot: HudSnapshot,
     now: Date,
-    repository: () => ChosenRepository | null,
+    repository: CollectorContext["repository"],
     readingStore: () => ReadingStore,
   ): CollectorContext {
     return {
-      provider: provider.metadata.id,
+      provider,
       snapshot,
       cwd: workingDirectory(snapshot),
       now,
       runtime: this.runtime,
       repository,
       readingStore,
-      workspaceEngine: this.workspaceEngine,
+      workspaceEngine: () => this.ensureWorkspaceEngine(),
     };
   }
 
   /**
-   * Takes each requested reading exactly once.
+   * Takes each requested reading exactly once through {@link COLLECTORS} (or the injected table).
    *
-   * The registry does not know what any of them are. It asks the table whether a collector can
-   * run here, runs it fail-soft, and writes the answer under the need's own name, so a reading
-   * added to `COLLECTORS` needs no edit in this file, and no reading can be taken twice because
-   * the set it iterates has each name once.
-   * Within one `collect` call, execution follows the order in which needs first appear across layout
-   * rows; `render` takes the deferred needs out before the first `collect` call, and any retained by
-   * planning run in the second call after every eager collector, regardless of where their widgets
-   * sit in the layout. The order in `COLLECTORS` and `WIDGET_DATA_NEEDS` carries no execution
-   * guarantee, so each collector must be independent of every other collector and must never read a
-   * reading another produced.
+   * Each default collector dynamically imports only the module backing its own reading, so unused
+   * transcript scanners, workspace inspection, and auth readers stay off the render chunk while
+   * keeping `COLLECTORS` the single exhaustive table over `WidgetDataNeed`.
    */
-  private collect(
+  private async collect(
     context: CollectorContext,
     needs: ReadonlySet<WidgetDataNeed>,
     into: WidgetReadings = {},
-  ): WidgetReadings {
+  ): Promise<WidgetReadings> {
     for (const need of needs) {
       const collector = this.collectors[need];
       if (!collector.available(context)) {
         continue;
       }
-      // Fail-soft: a reading that throws becomes the collector's stated fallback, and
-      // the line still prints.
       try {
-        Object.assign(into, { [need]: collector.collect(context) });
+        (into as Record<string, unknown>)[need] = await collector.collect(context);
       } catch {
-        Object.assign(into, { [need]: collector.onFailure });
+        (into as Record<string, unknown>)[need] = collector.onFailure;
       }
     }
     return into;
   }
 
-  private composeStatusline(
-    provider: ProviderAdapter,
-    snapshot: HudSnapshot,
+  private async composeStatusline(
+    collectorContext: CollectorContext,
     config: Config,
+    catalog: WidgetCatalog,
     lines: Config["lines"],
     width: number,
-    now: Date,
     readings: WidgetReadings,
-    usedFallback = false,
-    repository: () => ChosenRepository | null,
-    readingStore: () => ReadingStore,
-  ): string {
-    const cwd = workingDirectory(snapshot);
-
+    usedFallback: boolean,
+  ): Promise<string> {
     let context = createWidgetRenderContext({
-      snapshot,
+      snapshot: collectorContext.snapshot,
       config,
       readings,
-      now,
+      now: collectorContext.now,
       runtime: this.runtime,
-      cwd,
-      readingStore,
+      cwd: collectorContext.cwd,
+      readingStore: collectorContext.readingStore,
     });
 
     const separator = config.separator ?? DEFAULT_SEPARATOR;
@@ -233,7 +242,7 @@ export class ProviderRegistry {
       };
     }
 
-    const vocabulary = hudWidgets(this.catalog, this.deferred);
+    const vocabulary = buildHudVocabulary(catalog, this.deferred);
     const planAt = (planned: Config["lines"], frameWidth: number) =>
       planLines(planned, context, frameFor(context.config, frameWidth, { separator }), vocabulary);
     const plans = usedFallback
@@ -243,11 +252,7 @@ export class ProviderRegistry {
     if (needs.size > 0) {
       // The deferred readings are taken only now, once conservative planning has said
       // which of them a surviving widget will actually read.
-      this.collect(
-        this.collectorContext(provider, snapshot, now, repository, readingStore),
-        needs,
-        readings,
-      );
+      await this.collect(collectorContext, needs, readings);
       context = { ...context, readings: { ...readings } };
     }
     const [first = "", ...rest] = plans.map((plan) => plan.finish(context));

@@ -161,6 +161,8 @@ describe("resuming from a persisted skeleton", () => {
     ["a cut string after an escaping backslash", '{"a":"xx', "escape", true],
     ["a frozen record", '{"a":[1]}', "rest", true],
     ["bytes the lexer rejects", "xyz", "none", false],
+    ["a raw control byte inside a string", '{"a":"bad\x01"', "none", false],
+    ["a raw newline inside a cut string", '{"a":"bad\n', "string", false],
     ["a cut string's skip outside a string", '{"a":1', "string", false],
     ["a frozen skip on an open record", '{"a":"xx', "rest", false],
   ])("%s is resumable: %p", (_, skeleton, skip, resumable) => {

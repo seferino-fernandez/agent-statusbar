@@ -3,27 +3,37 @@ const TERMINAL_SEQUENCE_REGEX = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x0
 
 /** Anything but printable ASCII, whose width is its length. */
 const NON_PRINTABLE_ASCII_REGEX = /[^\x20-\x7e]/;
+/** Fast presence check for C0 controls, DEL, and C1 controls before counting matches. */
+const CONTROL_TEST_REGEX = /[\x00-\x1f\x7f-\x9f]/;
 /** C0 controls, DEL and C1 controls: the code points `Bun.stringWidth` counts as zero columns. */
 const CONTROL_REGEX = /[\x00-\x1f\x7f-\x9f]/g;
+const MAX_WIDTH_CACHE_ENTRIES = 256;
+const MAX_CACHED_WIDTH_LENGTH = 24;
+const SMALL_WIDTH_CACHE = new Map<string, number>();
 /** VS15, VS16 and the combining enclosing keycap: `Bun.stringWidth` reads each as restyling a glyph. */
 const GLYPH_RESTYLING_REGEX = /[\u20e3\ufe0e\ufe0f]/;
 /**
  * A superset of the code points that always end a grapheme cluster (Unicode's Control class):
  * controls, format characters, line and paragraph separators and unassigned code points. ZWJ and
  * ZWNJ are format characters that join a cluster instead, so emoji ZWJ sequences stay off the
- * per-cluster path. The lookahead, not a `/v` set difference, keeps the first match cheap: a `/v`
- * class costs milliseconds to compile, once per process.
+ * per-cluster path. Built lazily on first use because `/u` property classes cost measurable CPU at
+ * module load even when no text holds a ZWJ or variation selector.
  */
-const CLUSTER_BREAK_REGEX = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cn}]/u;
+let clusterBreakRegex: RegExp | undefined;
+function getClusterBreakRegex(): RegExp {
+  return (clusterBreakRegex ??= /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cn}]/u);
+}
 const ZWJ = "\u200D";
 /**
  * A ZWJ that `Intl.Segmenter` does not treat as joining: one before anything but a pictograph, or
- * one not after a pictograph and its combining marks. `Bun.stringWidth` joins across both. Like
- * every `/u` property class it costs a fraction of a millisecond to compile, so `columns` only
- * reaches it for text that holds a ZWJ.
+ * one not after a pictograph and its combining marks. `Bun.stringWidth` joins across both. Built
+ * lazily so renders without a ZWJ never compile the `/u` property class.
  */
-const LOOSE_JOINER_REGEX =
-  /(?<!\p{Extended_Pictographic}[\p{Mn}\p{Me}\p{Emoji_Modifier}]*)\u200D|\u200D(?!\p{Extended_Pictographic})/u;
+let looseJoinerRegex: RegExp | undefined;
+function getLooseJoinerRegex(): RegExp {
+  return (looseJoinerRegex ??=
+    /(?<!\p{Extended_Pictographic}[\p{Mn}\p{Me}\p{Emoji_Modifier}]*)\u200D|\u200D(?!\p{Extended_Pictographic})/u);
+}
 
 /**
  * East Asian Ambiguous characters (box drawing, `·`, `…`, `→`) stay one column, as in a Western
@@ -84,24 +94,38 @@ export function columns(input: string): number {
   if (!NON_PRINTABLE_ASCII_REGEX.test(input)) {
     return input.length;
   }
+  const cacheable = input.length <= MAX_CACHED_WIDTH_LENGTH;
+  if (cacheable) {
+    const cached = SMALL_WIDTH_CACHE.get(input);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
   const drawn = asDrawn(input);
   const whole = drawnColumns(drawn);
   const joinedByBun =
-    (drawn.includes(ZWJ) && LOOSE_JOINER_REGEX.test(drawn)) ||
-    (GLYPH_RESTYLING_REGEX.test(drawn) && CLUSTER_BREAK_REGEX.test(drawn));
-  if (!joinedByBun) {
-    return whole;
+    (drawn.includes(ZWJ) && getLooseJoinerRegex().test(drawn)) ||
+    (GLYPH_RESTYLING_REGEX.test(drawn) && getClusterBreakRegex().test(drawn));
+  let result = whole;
+  if (joinedByBun) {
+    let clusters = 0;
+    for (const { segment } of graphemes(drawn)) {
+      clusters += drawnColumns(segment);
+    }
+    result = Math.max(whole, clusters);
   }
-  let clusters = 0;
-  for (const { segment } of graphemes(drawn)) {
-    clusters += drawnColumns(segment);
+  if (cacheable) {
+    if (SMALL_WIDTH_CACHE.size >= MAX_WIDTH_CACHE_ENTRIES) {
+      SMALL_WIDTH_CACHE.clear();
+    }
+    SMALL_WIDTH_CACHE.set(input, result);
   }
-  return Math.max(whole, clusters);
+  return result;
 }
 
 /** `Bun.stringWidth` of drawn text, plus the one column each control character keeps. */
 function drawnColumns(drawn: string): number {
-  const controls = drawn.match(CONTROL_REGEX)?.length ?? 0;
+  const controls = CONTROL_TEST_REGEX.test(drawn) ? (drawn.match(CONTROL_REGEX)?.length ?? 0) : 0;
   return Bun.stringWidth(drawn, WIDTH_OPTIONS) + controls;
 }
 

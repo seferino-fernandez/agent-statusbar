@@ -246,13 +246,19 @@ export type WidgetCatalog = Readonly<Record<string, WidgetDefinition>>;
  * descriptor grammar (`src/config/types.ts WidgetDescriptor`), so no descriptor can ask for one
  * and the base style never sets either.
  */
+const NO_TONE: Tone = () => undefined;
+const DIRECT_TONE: Tone = (color) => ({ fg: color });
+
 export function widgetBaseStyle(
   widget: WidgetDescriptor,
   declared: Color | undefined,
   colors: ColorTokenSource,
+  resolvedFg?: Color | null,
 ): TextStyle {
   const base: TextStyle = {};
-  const fg = descriptorColor(widget.fg, colors) ?? (paints(declared) ? declared : undefined);
+  const authoredFg =
+    resolvedFg === undefined ? descriptorColor(widget.fg, colors) : (resolvedFg ?? undefined);
+  const fg = authoredFg ?? (paints(declared) ? declared : undefined);
   if (fg !== undefined) {
     base.fg = fg;
   }
@@ -279,9 +285,12 @@ export function widgetBaseStyle(
  * disagree about whether a descriptor said a colour. No renderer reads the descriptor's `fg`; this
  * is the one that does.
  */
-export function widgetTone(widget: WidgetDescriptor, colors: ColorTokenSource): Tone {
-  if (descriptorColor(widget.fg, colors) !== undefined) {
-    return () => undefined;
-  }
-  return (color) => ({ fg: color });
+export function widgetTone(
+  widget: WidgetDescriptor,
+  colors: ColorTokenSource,
+  resolvedFg?: Color | null,
+): Tone {
+  const fg =
+    resolvedFg === undefined ? descriptorColor(widget.fg, colors) : (resolvedFg ?? undefined);
+  return fg !== undefined ? NO_TONE : DIRECT_TONE;
 }

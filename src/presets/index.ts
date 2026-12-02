@@ -47,6 +47,8 @@ const builtinResolutions = new Map<BuiltinPresetName, PresetResolution>();
  * Memoized because the tables cannot change at runtime, and `findPreset` is called once per
  * scope per resolve.
  */
+const EMPTY_PRESET_DIAGNOSTICS = deepFreeze<ReadonlyArray<never>>([]);
+
 function resolveBuiltinPreset(name: BuiltinPresetName): PresetResolution {
   const cached = builtinResolutions.get(name);
   if (cached) {
@@ -55,8 +57,8 @@ function resolveBuiltinPreset(name: BuiltinPresetName): PresetResolution {
   const resolution: PresetResolution = deepFreeze({
     status: "resolved",
     source: `<builtin:${name}>`,
-    diagnostics: [],
-    fragment: structuredClone(BUILTIN_PRESETS[name]),
+    diagnostics: EMPTY_PRESET_DIAGNOSTICS,
+    fragment: BUILTIN_PRESETS[name],
   });
   builtinResolutions.set(name, resolution);
   return resolution;

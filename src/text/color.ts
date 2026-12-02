@@ -33,7 +33,8 @@ export function ansi256(index: number): Color {
   return Object.freeze({ kind: "ansi256", index });
 }
 
-function rgbColor(r: number, g: number, b: number): Color {
+/** A 24-bit RGB colour value. */
+export function rgbColor(r: number, g: number, b: number): Color {
   return Object.freeze({ kind: "rgb", r, g, b });
 }
 
@@ -137,17 +138,16 @@ export function classifyLiteralColor(raw: string): LiteralColorClass {
   }
 
   if (HEX_PATTERN.test(value)) {
-    let hex = value.slice(1);
-    if (hex.length === 3) {
-      hex = hex
-        .split("")
-        .map((c) => c + c)
-        .join("");
+    if (value.length === 4) {
+      const r = Number.parseInt(value.charAt(1), 16);
+      const g = Number.parseInt(value.charAt(2), 16);
+      const b = Number.parseInt(value.charAt(3), 16);
+      return rgbLiteral(r * 17, g * 17, b * 17);
     }
     return rgbLiteral(
-      Number.parseInt(hex.slice(0, 2), 16),
-      Number.parseInt(hex.slice(2, 4), 16),
-      Number.parseInt(hex.slice(4, 6), 16),
+      Number.parseInt(value.slice(1, 3), 16),
+      Number.parseInt(value.slice(3, 5), 16),
+      Number.parseInt(value.slice(5, 7), 16),
     );
   }
 

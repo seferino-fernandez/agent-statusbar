@@ -18,7 +18,8 @@
 import { isPlainObject } from "../platform/primitives";
 import type { Config } from "../config/types";
 import { sanitizeDisplayText } from "../text/sanitize";
-import { frameFor, planLines, selectLayout } from "./layout";
+import { frameFor, renderLine, selectLayout } from "./layout";
+import type { Frame, LineWidgets } from "./layout";
 import { safeText, TASK_VOCABULARY } from "../widgets/taskWidgets";
 import type { SubagentTask } from "../widgets/taskWidgets";
 
@@ -92,9 +93,9 @@ function normalizeTask(value: unknown): SubagentTask | null {
   };
 }
 
-function parsePayload(input: string): SubagentPayload | null {
+function parsePayload(input: string, parsedInput?: unknown): SubagentPayload | null {
   try {
-    const raw = object(JSON.parse(input));
+    const raw = object(parsedInput !== undefined ? parsedInput : JSON.parse(input));
     if (!raw || !Array.isArray(raw.tasks)) {
       return null;
     }
@@ -103,12 +104,15 @@ function parsePayload(input: string): SubagentPayload | null {
       return null;
     }
     const tasks: Array<SizedTask> = [];
-    for (const value of raw.tasks.slice(0, MAX_TASKS)) {
+    const limit = Math.min(raw.tasks.length, MAX_TASKS);
+    for (let index = 0; index < limit; index++) {
+      const value: unknown = raw.tasks[index];
       const task = normalizeTask(value);
       // A task's own width that is not a positive integer is ignored, not fatal: the batch's
       // width still holds for it, as it does for a task that reports none.
       if (task) {
-        tasks.push({ task, columns: reportedColumns(object(value)?.columns) ?? columns });
+        const taskColumns = reportedColumns((value as Record<string, unknown>).columns) ?? columns;
+        tasks.push({ task, columns: taskColumns });
       }
     }
     return { tasks };
@@ -117,44 +121,55 @@ function parsePayload(input: string): SubagentPayload | null {
   }
 }
 
-/**
- * One task's row, through the one compositor.
- *
- * The width is the payload's, exactly: `layout.ts` applies no width policy of its own, so the
- * standard-terminal fallback the HUD path uses cannot reach a task row.
- */
-function renderTaskLine(task: SubagentTask, config: Config, now: Date, width: number): string {
+interface WidthPlan {
+  readonly row: LineWidgets;
+  readonly frame: Frame;
+}
+
+/** Renders Claude's per-task override protocol. An empty string preserves every native row. */
+export function renderAgentPanelRows(
+  input: string,
+  config: Config,
+  now: Date,
+  parsedInput?: unknown,
+): string {
   const layout = config.agentPanel;
   if (!layout) {
     return "";
   }
-  const row = selectLayout(layout.line, layout.breakpoints, width, (breakpoint) => breakpoint.line);
-  const context = { task, config, now };
-  // `powerline: false`: the task vocabulary draws no caps, so a `powerline.enabled` the user set
-  // for their HUD does not silently restyle an agent panel they never configured. An emptied
-  // separator still becomes `" "` here while `powerline.enabled` is set.
-  const frame = frameFor(config, width, { powerline: false, overflow: "omit" });
-  return planLines([row], context, frame, TASK_VOCABULARY).finish(context);
-}
-
-/** Renders Claude's per-task override protocol. An empty string preserves every native row. */
-export function renderAgentPanelRows(input: string, config: Config, now: Date): string {
-  const payload = parsePayload(input);
+  const payload = parsePayload(input, parsedInput);
   if (!payload) {
     return "";
   }
   const lines: Array<string> = [];
   const seen = new Set<string>();
+  const plansByWidth = new Map<number, WidthPlan>();
   for (const { task, columns } of payload.tasks) {
     if (seen.has(task.id)) {
       continue;
     }
     seen.add(task.id);
+    let plan = plansByWidth.get(columns);
+    if (plan === undefined) {
+      // `powerline: false`: the task vocabulary draws no caps, so a `powerline.enabled` the user set
+      // for their HUD does not silently restyle an agent panel they never configured. An emptied
+      // separator still becomes `" "` here while `powerline.enabled` is set.
+      plan = {
+        row: selectLayout(
+          layout.line,
+          layout.breakpoints,
+          columns,
+          (breakpoint) => breakpoint.line,
+        ),
+        frame: frameFor(config, columns, { powerline: false, overflow: "omit" }),
+      };
+      plansByWidth.set(columns, plan);
+    }
     // One task at a time, fail-open: a row that throws costs Claude its own rendering for that
     // task and nothing else. A batch is a batch of independent overrides, so it degrades as one.
     let content: string;
     try {
-      content = renderTaskLine(task, config, now, columns);
+      content = renderLine(plan.row, { task, config, now }, plan.frame, TASK_VOCABULARY);
     } catch {
       content = "";
     }

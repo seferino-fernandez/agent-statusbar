@@ -85,7 +85,9 @@ const COMPILE_FLAGS = [
   "--compile",
   "--minify",
   "--bytecode",
-  "--compile-jit-policy=16",
+  "--format=esm",
+  "--splitting",
+  "--compile-jit-policy=64",
   "--no-compile-autoload-dotenv",
   "--no-compile-autoload-bunfig",
 ] as const;

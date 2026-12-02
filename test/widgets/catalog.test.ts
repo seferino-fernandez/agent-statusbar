@@ -8,6 +8,7 @@ import {
   renderWidget,
   renderWidgetSpans,
 } from "../../src/widgets/catalog";
+import { CORE_WIDGETS } from "../../src/widgets/catalog/core";
 import { defineWidget } from "../../src/widgets/define";
 import type { WidgetDefinition } from "../../src/widgets/define";
 import { ICON_SLOT_NAMES, THEME_SLOT_NAMES } from "../../src/themes/slots";
@@ -85,6 +86,13 @@ describe("the catalog is assembled, checked, and frozen", () => {
     // Every icon slot has exactly one owner: an unowned glyph is a glyph no widget draws, so a pack
     // can lose it unnoticed.
     expect(claimedIcons.sort()).toEqual([...ICON_SLOT_NAMES].sort());
+  });
+
+  test("CORE_WIDGETS is a frozen subset of WIDGETS with identical definitions", () => {
+    expect(Object.isFrozen(CORE_WIDGETS)).toBe(true);
+    for (const [name, definition] of Object.entries(CORE_WIDGETS)) {
+      expect(WIDGETS[name]).toBe(definition);
+    }
   });
 
   test("renderWidgetSpans composes declared and descriptor styles beneath a widget's spans", () => {

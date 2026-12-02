@@ -41,7 +41,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/main.ts --compile --minify --bytecode --compile-jit-policy=16 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=dist/agent-statusbar && if [ \"$(uname -s)\" = \"Darwin\" ]; then codesign --force --sign - dist/agent-statusbar; else echo \"Skipping codesign: codesign is only available on macOS (platform: $(uname -s)).\"; fi",
+    "build": "bun build src/main.ts --compile --minify --bytecode --format=esm --splitting --compile-jit-policy=64 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=dist/agent-statusbar && if [ \"$(uname -s)\" = \"Darwin\" ]; then codesign --force --sign - dist/agent-statusbar; else echo \"Skipping codesign: codesign is only available on macOS (platform: $(uname -s)).\"; fi",
     "clean": "rm -rf -- dist coverage && rm -f -- ./*.bun-build ./.*.bun-build",
     "docs": "bun scripts/generate-config-docs.ts",
     "docs:check": "bun scripts/generate-config-docs.ts --check",

@@ -108,7 +108,13 @@ interface CursorEntry {
    * pruning mode, so the lex that validates the skeleton is also the one a resumed scan uses.
    */
   pruner?: RecordPruner;
+  /** Never persisted: decoded boundary and partial buffers retained from {@link decodeCursorEntry}. */
+  decodedHeadBytes?: Buffer;
+  decodedTailBytes?: Buffer;
+  decodedPartialRecord?: Buffer;
 }
+
+const EMPTY_BUFFER = Buffer.alloc(0);
 
 function fingerprintBytes(bytes: Uint8Array): string {
   // Bun's own hasher over the same bytes with the same algorithm: identical digests, and one
@@ -248,13 +254,25 @@ function decodeCursorEntry(raw: unknown, transcriptPath: string): CursorEntry | 
       return null;
     }
     if (parsed.mode !== "pruning") {
-      return { ...parsed, pruner: undefined };
+      return {
+        ...parsed,
+        pruner: undefined,
+        decodedHeadBytes: headBytes,
+        decodedTailBytes: tailBytes,
+        decodedPartialRecord: partialRecord,
+      };
     }
     const resumed = resumeRecordPruner(skeleton, parsed.skip, TRANSCRIPT_SCAN_BUDGET_BYTES);
     if (!resumed.resumable) {
       return null;
     }
-    return { ...parsed, pruner: resumed.pruner };
+    return {
+      ...parsed,
+      pruner: resumed.pruner,
+      decodedHeadBytes: headBytes,
+      decodedTailBytes: tailBytes,
+      decodedPartialRecord: partialRecord,
+    };
   } catch {
     return null;
   }
@@ -275,10 +293,6 @@ interface BudgetedTranscriptReader {
   readonly remaining: number;
   /** Up to `length` bytes from `start`, clipped to the file's end and the remaining budget. */
   read(start: number, length: number): Buffer;
-  /** Fingerprint of the file's first `length` bytes, over however many it could afford. */
-  fingerprintHead(length: number): string;
-  /** Fingerprint of the FINGERPRINT_BYTES window ending at `consumedOffset`. */
-  fingerprintTail(consumedOffset: number): string;
 }
 
 function budgetedTranscriptReader(
@@ -295,7 +309,7 @@ function budgetedTranscriptReader(
     const bytes =
       boundedLength > 0
         ? runtime.readFileRangeBytes(resolvedPath, start, boundedLength)
-        : new Uint8Array();
+        : EMPTY_BUFFER;
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   };
 
@@ -304,11 +318,6 @@ function budgetedTranscriptReader(
       return remaining;
     },
     read,
-    fingerprintHead: (length) => fingerprintBytes(read(0, length)),
-    fingerprintTail: (consumedOffset) => {
-      const start = Math.max(0, consumedOffset - FINGERPRINT_BYTES);
-      return fingerprintBytes(read(start, consumedOffset - start));
-    },
   };
 }
 
@@ -340,9 +349,9 @@ function freshCursor<State>(interpreter: TranscriptInterpreter<State, unknown>):
   return {
     state: interpreter.initial(),
     offset: 0,
-    headBytes: Buffer.alloc(0),
-    tailBytes: Buffer.alloc(0),
-    partialRecord: Buffer.alloc(0),
+    headBytes: EMPTY_BUFFER,
+    tailBytes: EMPTY_BUFFER,
+    partialRecord: EMPTY_BUFFER,
     mode: "record",
     pruner: null,
   };
@@ -397,14 +406,14 @@ function resumeCursor<State>(
     return null;
   }
 
-  const headBytes = Buffer.from(cached.headBytes, "base64");
-  const partialRecord = Buffer.from(cached.partialRecord, "base64");
-  const currentFingerprint = reader.fingerprintHead(headBytes.byteLength);
-  const currentTailFingerprint = reader.fingerprintTail(cached.offset + partialRecord.byteLength);
-  if (
-    cached.fingerprint !== currentFingerprint ||
-    cached.tailFingerprint !== currentTailFingerprint
-  ) {
+  const headBytes = cached.decodedHeadBytes ?? Buffer.from(cached.headBytes, "base64");
+  const partialRecord = cached.decodedPartialRecord ?? Buffer.from(cached.partialRecord, "base64");
+  const tailBytes = cached.decodedTailBytes ?? Buffer.from(cached.tailBytes, "base64");
+  const consumedOffset = cached.offset + partialRecord.byteLength;
+  const liveHead = reader.read(0, headBytes.byteLength);
+  const tailStart = Math.max(0, consumedOffset - FINGERPRINT_BYTES);
+  const liveTail = reader.read(tailStart, consumedOffset - tailStart);
+  if (!liveHead.equals(headBytes) || !liveTail.equals(tailBytes)) {
     return null;
   }
 
@@ -416,7 +425,7 @@ function resumeCursor<State>(
     state,
     offset: cached.offset,
     headBytes,
-    tailBytes: Buffer.from(cached.tailBytes, "base64"),
+    tailBytes,
     partialRecord,
     mode: cached.mode,
     pruner: cached.pruner ?? null,
@@ -594,7 +603,7 @@ function consumeRecords<State>(pass: ScanPass<State>, chunk: Buffer, chunkStart:
       return;
     }
     consumeCompleteRecord(pass, chunk.subarray(position, newline));
-    cursor.partialRecord = Buffer.alloc(0);
+    cursor.partialRecord = EMPTY_BUFFER;
     cursor.offset = chunkStart + newline + 1;
     position = newline + 1;
   }
@@ -658,7 +667,7 @@ function recordScanProgress<State>(
     offset: cursor.offset,
     mode: cursor.mode,
     partialRecord: cursor.partialRecord.toString("base64"),
-    skeleton: Buffer.from(cursor.pruner?.skeleton ?? []).toString("base64"),
+    skeleton: cursor.pruner ? cursor.pruner.skeletonBase64() : "",
     skip: cursor.pruner?.skip ?? "none",
     size: stat.size,
     mtimeMs: stat.mtimeMs,

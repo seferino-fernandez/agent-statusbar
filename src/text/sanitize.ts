@@ -1,13 +1,14 @@
 import { rawRuns, truncateColumns } from "./ansi";
+import { CONTROL_AND_BIDI_PATTERN, visibleControlEscapes } from "./escape";
 
-const CONTROL_AND_BIDI_PATTERN = new RegExp(
-  "[" +
-    "\\u0000-\\u001F\\u007F-\\u009F" +
-    "\\u061C\\u200E\\u200F" +
-    "\\u202A-\\u202E\\u2066-\\u206F" +
-    "]",
-  "g",
-);
+export { visibleControlEscapes };
+const CONTROL_AND_BIDI_TEST = new RegExp(CONTROL_AND_BIDI_PATTERN.source);
+const SPACE_CONTROL_TEST = /[\x00-\x1f\x7f-\x9f]/;
+const SPACE_CONTROL_GLOBAL = /[\x00-\x1f\x7f-\x9f]/g;
+const NON_PRINTABLE_ASCII_TEST = /[^\x20-\x7e]/;
+const STRIP_CSI_REGEX = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const STRIP_OSC_REGEX = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const STRIP_TWO_BYTE_ESC_REGEX = /\x1b[@-Z\\-_]/g;
 
 interface SanitizeDisplayTextOptions {
   mode?: "strip" | "space";
@@ -33,27 +34,34 @@ export function sanitizeDisplayText(
   { mode = "strip", trim = true, maxLength }: SanitizeDisplayTextOptions = {},
 ): string {
   if (mode === "space") {
-    let output = "";
-    for (const char of text) {
-      const code = char.codePointAt(0) ?? 0;
-      if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
-        output += " ";
-        continue;
-      }
-      output += char;
+    if (!SPACE_CONTROL_TEST.test(text)) {
+      return text;
     }
-    return output;
+    return text.replaceAll(SPACE_CONTROL_GLOBAL, " ");
   }
 
-  const { runs, complete } = rawRuns(text);
-  const kept = complete ? text : runs.map((run) => run.text).join("");
-  const output = kept
-    .replaceAll(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replaceAll(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replaceAll(/\x1b[@-Z\\-_]/g, "")
-    .replaceAll(CONTROL_AND_BIDI_PATTERN, "");
+  // Fast path: text containing no ESC (0x1b), C0/DEL/C1 control, or bidi control needs no ANSI
+  // parsing or stripping.
+  let output: string;
+  if (!CONTROL_AND_BIDI_TEST.test(text)) {
+    output = text;
+  } else {
+    const { runs, complete } = rawRuns(text);
+    const kept = complete ? text : runs.map((run) => run.text).join("");
+    output = kept
+      .replaceAll(STRIP_CSI_REGEX, "")
+      .replaceAll(STRIP_OSC_REGEX, "")
+      .replaceAll(STRIP_TWO_BYTE_ESC_REGEX, "")
+      .replaceAll(CONTROL_AND_BIDI_PATTERN, "");
+  }
   const sanitized = trim ? output.trim() : output;
-  return maxLength === undefined ? sanitized : truncateColumns(sanitized, maxLength);
+  if (maxLength === undefined) {
+    return sanitized;
+  }
+  if (sanitized.length <= maxLength && !NON_PRINTABLE_ASCII_TEST.test(sanitized)) {
+    return sanitized;
+  }
+  return truncateColumns(sanitized, maxLength);
 }
 
 /** A CSI command that only sets colour or style: SGR, with no private marker or intermediate byte. */
@@ -91,20 +99,4 @@ export function sanitizeRawText(text: string): string {
     }
   }
   return output;
-}
-
-/**
- * Make every control and bidi code point in untrusted text visible as a `\uXXXX` escape.
- *
- * The character set is the one `strip` mode removes, but nothing is removed or parsed: an ANSI
- * sequence keeps its printable bytes, and each unsafe code point becomes the TOML-style escape of
- * itself (lowercase hex, four digits), so `"\x1b]0;t\x07"` reads `\u001b]0;t\u0007`. The reader
- * sees what the text holds rather than a cleaned look-alike. Text with no unsafe code point is
- * returned unchanged.
- */
-export function visibleControlEscapes(text: string): string {
-  return text.replaceAll(
-    CONTROL_AND_BIDI_PATTERN,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 }

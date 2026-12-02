@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { getDefaultPlatformRuntime } from "../platform/platformRuntime";
 import { errorCode, errorMessage } from "../platform/primitives";
 import type { PlatformRuntime } from "../platform/platformRuntime";
-import { visibleControlEscapes } from "../text/sanitize";
+import { visibleControlEscapes } from "../text/escape";
 import type { CliCommand, CommandContext } from "./types";
 
 export interface CliDeps {

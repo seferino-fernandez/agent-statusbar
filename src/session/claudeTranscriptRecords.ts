@@ -69,6 +69,9 @@ export function normalizeModel(value: unknown): string | undefined {
 }
 
 export function extractMcpServerName(toolName: string): string | undefined {
+  if (!toolName.startsWith("mcp__")) {
+    return undefined;
+  }
   const match = MCP_TOOL_NAME_PATTERN.exec(toolName);
   return match ? normalizeActivityName(match[1]) : undefined;
 }

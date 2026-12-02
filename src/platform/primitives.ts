@@ -47,20 +47,51 @@ export function quoteShellArg(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+const DEEP_FROZEN = new WeakSet<object>();
+
+/** Whether `value` has already been deeply frozen through {@link deepFreeze} or {@link markDeepFrozen}. */
+export function isDeepFrozen(value: unknown): boolean {
+  return typeof value === "object" && value !== null && DEEP_FROZEN.has(value);
+}
+
+/**
+ * Freeze a shallow leaf object (all properties are primitives or already deeply frozen) and record
+ * it so {@link deepFreeze} skips it in O(1).
+ */
+export function markDeepFrozen<T extends object>(value: T): T {
+  Object.freeze(value);
+  DEEP_FROZEN.add(value);
+  return value;
+}
+
 /**
  * Deeply freeze an object graph in place, tolerating shared references and cycles.
+ *
+ * Subtrees already frozen through {@link deepFreeze} or {@link markDeepFrozen} are skipped in O(1).
  */
 export function deepFreeze<T>(value: T): T {
+  if (typeof value !== "object" || value === null || DEEP_FROZEN.has(value)) {
+    return value;
+  }
   const seen = new WeakSet<object>();
   const freeze = (node: unknown): void => {
-    if (typeof node !== "object" || node === null || seen.has(node)) {
+    if (typeof node !== "object" || node === null || DEEP_FROZEN.has(node) || seen.has(node)) {
       return;
     }
     seen.add(node);
-    for (const child of Object.values(node)) {
-      freeze(child);
+    if (Array.isArray(node)) {
+      for (let index = 0; index < node.length; index++) {
+        freeze(node[index]);
+      }
+    } else {
+      for (const key in node) {
+        if (Object.hasOwn(node, key)) {
+          freeze((node as Record<string, unknown>)[key]);
+        }
+      }
     }
     Object.freeze(node);
+    DEEP_FROZEN.add(node);
   };
   freeze(value);
   return value;
