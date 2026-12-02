@@ -349,6 +349,40 @@ test("compiled Bun argv relaunches the real executable instead of its virtual en
   );
 });
 
+test("a script that imports the adapter cannot relaunch itself as this program", async () => {
+  // `spawnSelfBackground` relaunches argv, and under `bun <script>` argv names the script. A script
+  // that renders - a benchmark, a probe - would be started again with `__refresh` arguments it never
+  // reads, render again, and start the next copy of itself: a chain nothing ends. The child below is
+  // such a script. Its launcher only records, so a regression reports the command it would have run
+  // and starts nothing.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-foreign-entry-"));
+  const script = path.join(directory, "probe.ts");
+  fs.writeFileSync(
+    script,
+    `
+    import { BunRuntimeAdapter } from ${JSON.stringify(path.resolve("src/platform/platformRuntime.ts"))};
+    const spawns: Array<Array<string>> = [];
+    class RecordingAdapter extends BunRuntimeAdapter {
+      override spawnBackground(cmd: Array<string>): boolean {
+        spawns.push(cmd);
+        return true;
+      }
+    }
+    const launched = new RecordingAdapter().spawnSelfBackground(["__refresh", "git-status"]);
+    process.stdout.write(JSON.stringify({ launched, spawns }));
+  `,
+  );
+  try {
+    const child = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe" });
+    expect(JSON.parse(await new Response(child.stdout).text())).toEqual({
+      launched: false,
+      spawns: [],
+    });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("bounded stdin reads the process's own stdin through Bun, not process.stdin", async () => {
   // The payload path is the one that must never touch `process.stdin`, and the only honest way
   // to prove which stdin a process read is to be a process that reads one.

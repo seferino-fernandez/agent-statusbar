@@ -169,6 +169,10 @@ export interface PlatformRuntime {
    * needs and the interface offers no general "spawn this command list" door through which a cache
    * file could be published under the umask rather than 0o600. Mocks must resolve the same
    * source-or-compiled argv shape and report launch failure as `false`.
+   *
+   * The production adapter also returns `false` when the process is not this program - a script or
+   * test that imported it - because relaunching that process's argv would run the importer again,
+   * not this program.
    */
   spawnSelfBackground(args: ReadonlyArray<string>): boolean;
   /**
@@ -524,7 +528,7 @@ export class BunRuntimeAdapter implements PlatformRuntime {
   }
 
   spawnSelfBackground(args: ReadonlyArray<string>): boolean {
-    return spawnSelfBackgroundImpl(this, args);
+    return processIsThisProgram() ? spawnSelfBackgroundImpl(this, args) : false;
   }
 
   execFileSync(command: string, args: Array<string>, options?: ExecFileSyncOptions): string | null {
@@ -648,6 +652,25 @@ export function normalizeBunArgv(
   executable: string,
 ): ReadonlyArray<string> {
   return isCompiledEntrypoint(argv[1]) ? [executable, executable, ...argv.slice(2)] : argv;
+}
+
+/**
+ * Whether this process is the program itself, not something that imported it: the compiled
+ * executable, or Bun running `src/main.ts`.
+ *
+ * A self-relaunch replays argv, and argv is this program only when this program is what was
+ * launched. A benchmark, script or test that imports the render path has its own file at
+ * `argv[1]`, so relaunching it would run that script again with `__refresh` arguments it never
+ * reads. A script that renders would then launch the next copy of itself, and nothing ends that
+ * chain: each copy takes a claim in whatever cache directory it was given and hands it on.
+ *
+ * Asked only when a refresh is about to be launched, so it adds nothing to a render that has none.
+ * The compiled case is settled first because `import.meta.dir` names no real directory there.
+ */
+function processIsThisProgram(): boolean {
+  return (
+    isCompiledEntrypoint(Bun.argv[1]) || Bun.main === path.join(import.meta.dir, "..", "main.ts")
+  );
 }
 
 function resolveSelfBackgroundCommand(

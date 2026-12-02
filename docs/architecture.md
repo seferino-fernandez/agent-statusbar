@@ -43,7 +43,7 @@ On-disk envelopes carry `{ v, at, fp?, value }`. Entries fail validation on vers
 
 `src/readings/claims.ts` implements the best-effort cross-process refresh throttle for fenced readings. A claim pairs `<n>.claim` with an immutable `<n>.<uuid>.owner`, both created exclusively; publication re-checks claim ownership before renaming. Readers take the highest published generation.
 
-Detached refreshes invoke `__refresh <name> --input <json> --generation <n> --owner <uuid>` (`src/commands/refresh.ts`), whose lazy reading table, `RUNNERS`, holds one dynamic import per declared fenced reading and is typed over `FencedReadingName`, so it is total over them. The table itself stays off the `statusline` command's render graph: `createDefaultDispatcher` (`src/commands/index.ts`) reaches `refresh.ts` only through the dynamic import it registers for `__refresh`.
+Detached refreshes invoke `__refresh <name> --input <json> --generation <n> --owner <uuid>` (`src/commands/refresh.ts`), whose lazy reading table, `RUNNERS`, holds one dynamic import per declared fenced reading and is typed over `FencedReadingName`, so it is total over them. The table itself stays off the `statusline` command's render graph: `createDefaultDispatcher` (`src/commands/index.ts`) reaches `refresh.ts` only through the dynamic import it registers for `__refresh`. A refresh is launched only by a process that is this program, meaning the compiled executable or Bun running `src/main.ts`: `BunRuntimeAdapter.spawnSelfBackground` declines everywhere else, so a script or test that imports the render path serves what the cache holds and never relaunches itself.
 
 ---
 
