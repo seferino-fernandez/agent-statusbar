@@ -1,4 +1,4 @@
-import { claudeModText } from "./claudeModText" with { type: "macro" };
+import { hooksJson, pluginJson, registerTs } from "./claudeModText";
 import type { EmbeddedFile } from "./pluginFiles";
 
 /** The file of the mod that names the binary it runs, relative to the mod's directory. */
@@ -26,9 +26,9 @@ function stagedBinaryModule(binaryPath: string): string {
  */
 export function claudeModFiles(binaryPath: string): ReadonlyArray<EmbeddedFile> {
   return Object.freeze([
-    { path: ".claude-plugin/plugin.json", text: claudeModText(".claude-plugin/plugin.json") },
-    { path: "hooks/hooks.json", text: claudeModText("hooks/hooks.json") },
-    { path: "hooks/register.ts", text: claudeModText("hooks/register.ts") },
+    { path: ".claude-plugin/plugin.json", text: pluginJson },
+    { path: "hooks/hooks.json", text: hooksJson },
+    { path: "hooks/register.ts", text: registerTs },
     { path: STAGED_BINARY_MODULE, text: stagedBinaryModule(binaryPath) },
   ]);
 }

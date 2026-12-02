@@ -207,11 +207,9 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
   // Roots and candidates are compared resolved against the working directory, so a trailing slash,
   // a `.` or `..` segment, or a relative spelling names the same directory as the canonical path.
   const defaultRoot = defaultCacheRoot(runtime);
-  const hiddenPaths = [defaultRoot ?? "", runtime.env(ROOT_OVERRIDE_ENV) ?? ""]
-    .values()
-    .filter(Boolean)
-    .map((root) => path.resolve(runtime.cwd(), root))
-    .toArray();
+  const hiddenPaths = [defaultRoot ?? "", runtime.env(ROOT_OVERRIDE_ENV) ?? ""].flatMap((root) =>
+    root ? [path.resolve(runtime.cwd(), root)] : [],
+  );
   // `resolveMcpCount` (`src/workspace/workspaceContext.ts`) builds this path with `path.join` from
   // the same home, so exact equality matches it and nothing beside it.
   const appDataDir = antigravityAppDataDir(runtime);
