@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agent-statusbar",
   "displayName": "agent-statusbar",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Status-line HUD for Claude Code and Antigravity CLI",
   "author": {
     "name": "Seferino Fernandez"
@@ -10,7 +10,13 @@
   "homepage": "https://github.com/seferino-fernandez/agent-statusbar#readme",
   "repository": "https://github.com/seferino-fernandez/agent-statusbar",
   "license": "MIT",
-  "keywords": ["statusline", "hud", "terminal", "antigravity", "claude-code"],
+  "keywords": [
+    "statusline",
+    "hud",
+    "terminal",
+    "antigravity",
+    "claude-code"
+  ],
   "suggestedPrompts": [
     "Diagnose my agent-statusbar setup and config",
     "Switch my status bar to the tokyo-night theme with Nerd Fonts",
