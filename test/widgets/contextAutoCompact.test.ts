@@ -70,10 +70,52 @@ describe("2.1.336: Claude's context percentage counts against the auto-compact w
     expect(renderWidget(widget, claude(34))).toBe("34% 335k/1M");
   });
 
-  // Antigravity's documented payload reads 14.24% beside 88k of 1M. That example's input plus
-  // output tokens over the window it sends come to 14.24%, so the percentage is observed to count
-  // against that window, and the size stays beside it.
-  test("Antigravity, whose percentage counts against the window it sends, keeps the size", () => {
+  // Observed on Antigravity CLI 1.5.24, on a Gemini and a Claude model: `used_percentage` is
+  // `total_input_tokens / context_window_size`, unrounded, and `total_output_tokens` is outside it.
+  // The percentage counts against the window the payload sends, so the size stays beside it.
+  test.each([
+    {
+      model: "Gemini 4 Hydrogen (Low)",
+      context_window: {
+        total_input_tokens: 21_351,
+        total_output_tokens: 2,
+        context_window_size: 1_048_576,
+        used_percentage: 2.0361900329589844,
+        remaining_percentage: 97.96380996704102,
+        current_usage: {
+          input_tokens: 14_981,
+          output_tokens: 2,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        },
+      },
+      expected: "Context ░░░░░░░░░░ 2% (21k/1M)",
+    },
+    {
+      model: "Claude Sonnet 5.5 (Low)",
+      context_window: {
+        total_input_tokens: 20_314,
+        total_output_tokens: 8,
+        context_window_size: 1_000_000,
+        used_percentage: 2.0313999999999997,
+        remaining_percentage: 97.9686,
+        current_usage: {
+          input_tokens: 395,
+          output_tokens: 4,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 21_612,
+        },
+      },
+      expected: "Context ░░░░░░░░░░ 2% (20k/1M)",
+    },
+  ])("Antigravity on $model: the percentage is the token ratio and the size stays", (observed) => {
+    const antigravity = contextOf(antigravityProvider, "antigravity", observed.context_window);
+    expect(renderWidget({ type: "context" }, antigravity)).toBe(observed.expected);
+  });
+
+  // The docs' example payload reads 14.24% beside 88k of 1M, a ratio no observed payload has. The
+  // rule that drops the size is Claude's: an Antigravity payload keeps it whatever its percentage.
+  test("Antigravity's documented payload keeps the size beside a percentage it does not explain", () => {
     const antigravity = contextOf(antigravityProvider, "antigravity", {});
     expect(renderWidget({ type: "context" }, antigravity)).toBe("Context █░░░░░░░░░ 14% (88k/1M)");
   });
