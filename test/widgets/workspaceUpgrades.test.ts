@@ -135,6 +135,8 @@ describe("workspace widget upgrades", () => {
   // payload, so every other field keeps its pre-compact value here, at a percentage the breakdown
   // renders at: the null is then the only thing that can change the line. Both renders share one
   // runtime, so a persisted Reading or any cache the lifecycle kept would be in reach of the second.
+  // 418k is 42% of the 1M window, so the 90% counts against a smaller auto-compact window and the
+  // token count stands without the window size.
   test("after /compact a null current_usage drops the breakdown rather than repeating the last one", async () => {
     const beforeCompact = {
       ...documentedPayload("claude"),
@@ -157,10 +159,10 @@ describe("workspace widget upgrades", () => {
     const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_COLUMNS: "120" } });
 
     expect(await renderHud(beforeCompact, config, { agent: "claude", runtime })).toBe(
-      "Context █████████░ 90% (418k/1M) (in: 82k, cache: 336k)",
+      "Context █████████░ 90% (418k) (in: 82k, cache: 336k)",
     );
     expect(await renderHud(afterCompact, config, { agent: "claude", runtime })).toBe(
-      "Context █████████░ 90% (418k/1M)",
+      "Context █████████░ 90% (418k)",
     );
   });
 

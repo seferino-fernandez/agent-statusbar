@@ -205,10 +205,10 @@ lines = [["model", { type = "text", template = "{git.branch}{git.dirty} · {cont
 | `model.name`                | —           | The model's full display name, as the agent labels it.                            |
 | `model.short`               | —           | The model's short name, as the `model` widget's badge spells it.                  |
 | `model.id`                  | —           | The model identifier the agent reported, unabbreviated.                           |
-| `context.percent`           | —           | Context-window use as a whole percentage, the number the `context` widget draws.  |
+| `context.percent`           | —           | The `context` widget's whole percentage; on Claude, of the auto-compact window.   |
 | `context.tokens`            | —           | Input tokens in the context window, compacted as `812k`.                          |
 | `context.size`              | —           | The context window's total size, compacted as `1M`.                               |
-| `context.remaining_percent` | —           | Context window left, as a whole percentage.                                       |
+| `context.remaining_percent` | —           | What is left of the window `context.percent` counts, as a whole percentage.       |
 | `cost.usd`                  | —           | Session spend so far, as `$1.23`.                                                 |
 | `cost.duration`             | —           | Elapsed session time, in the two most significant non-zero units.                 |
 | `cost.lines_added`          | —           | Lines added across the session.                                                   |
