@@ -188,9 +188,13 @@ jobs:
             agent-statusbar-linux-arm64
           )
 
+          # npm processes each publish asynchronously (6m18s observed for a platform package)
+          # and serves package metadata through a CDN that caches it for 300s, so a poll that
+          # races the version going live can keep reading the stale copy for 5 more minutes.
+          # The budget has to cover both.
           wait_for_npm() {
             local pkg="$1"
-            local deadline=$((SECONDS + 600))
+            local deadline=$((SECONDS + 1800))
             while true; do
               tarball="$(npm view --prefer-online "${pkg}@${pkg_version}" dist.tarball 2>/dev/null || true)"
               if [ -n "$tarball" ] && curl -fsI "$tarball" >/dev/null 2>&1; then
