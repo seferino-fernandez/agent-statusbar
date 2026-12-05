@@ -178,7 +178,7 @@ export const TEMPLATE_FIELDS: Readonly<Record<string, TemplateField>> = Object.f
 
   "context.percent": {
     needs: [],
-    doc: "Context-window use as a whole percentage, the number the `context` widget draws.",
+    doc: "The `context` widget's whole percentage; on Claude, of the auto-compact window.",
     value: (ctx) => integerOrEmpty(ctx.snapshot.contextPercent),
   },
   "context.tokens": {
@@ -193,7 +193,7 @@ export const TEMPLATE_FIELDS: Readonly<Record<string, TemplateField>> = Object.f
   },
   "context.remaining_percent": {
     needs: [],
-    doc: "Context window left, as a whole percentage.",
+    doc: "What is left of the window `context.percent` counts, as a whole percentage.",
     value: (ctx) => wholePercentOrEmpty(ctx.snapshot.contextWindow?.remainingPercentage),
   },
 

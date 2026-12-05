@@ -105,6 +105,37 @@ function normalizePromptCache(value: unknown): HudSnapshot["promptCache"] {
   };
 }
 
+/** Half a point: what rounding to a whole percentage can move a ratio by. */
+const WHOLE_PERCENT_ROUNDING = 0.5;
+
+/**
+ * Marks a `used_percentage` that counts against a window other than `context_window_size`.
+ *
+ * Since Claude Code 2.1.336 the percentage counts against the auto-compact window, which the
+ * payload does not carry, while `context_window_size` stays the model's full window. Claude Code
+ * computes the percentage as `total_input_tokens` over that window, rounded and clamped to 0-100,
+ * so the two windows are the same one exactly when the percentage is within rounding of
+ * `total_input_tokens / context_window_size`. A payload missing any of the three makes no claim.
+ */
+function normalizeContextWindow(
+  contextWindow: HudSnapshot["contextWindow"],
+): HudSnapshot["contextWindow"] {
+  const { totalInputTokens, contextWindowSize, usedPercentage } = contextWindow ?? {};
+  if (
+    contextWindow === undefined ||
+    totalInputTokens === undefined ||
+    usedPercentage === undefined ||
+    contextWindowSize === undefined ||
+    contextWindowSize <= 0
+  ) {
+    return contextWindow;
+  }
+  const ofFullWindow = Math.min(100, Math.max(0, (totalInputTokens / contextWindowSize) * 100));
+  return Math.abs(usedPercentage - ofFullWindow) > WHOLE_PERCENT_ROUNDING
+    ? { ...contextWindow, usedPercentageWindowUnstated: true }
+    : contextWindow;
+}
+
 function normalizeClaude(payload: ClaudeWirePayload): HudSnapshot {
   const cost = object(payload.cost);
   const effort = object(payload.effort);
@@ -118,6 +149,7 @@ function normalizeClaude(payload: ClaudeWirePayload): HudSnapshot {
   const effortLevel = effort ? string(effort.level) : undefined;
   return {
     ...shared,
+    contextWindow: normalizeContextWindow(shared.contextWindow),
     modelLabel: modelLabel(shared.model, "Claude"),
     modelQualifier: effortLevel === undefined ? undefined : { kind: "effort", value: effortLevel },
     stateLabel: "",

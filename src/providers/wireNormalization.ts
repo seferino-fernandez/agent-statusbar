@@ -55,7 +55,9 @@ function normalizeContextWindow(value: unknown): HudSnapshot["contextWindow"] {
  * Claude Code is observed to send a whole number (the docs' "Full JSON schema" example sends `8`);
  * Antigravity's value, which its docs' example sends as `14.24`, is held to the same rule. Token
  * counts alone give no percentage: without a finite `used_percentage` the field is absent, and `0`
- * is a value.
+ * is a value. Nor do they check one: the window the percentage counts against is each provider's
+ * own, and since 2.1.336 Claude Code's is its auto-compact window (see `normalizeContextWindow` in
+ * `src/providers/claude.ts`).
  */
 function wholeUsedPercentage(usedPercentage: number | undefined): number | undefined {
   if (usedPercentage === undefined) {

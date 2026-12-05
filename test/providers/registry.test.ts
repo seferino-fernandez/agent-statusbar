@@ -528,10 +528,12 @@ describe("ProviderRegistry render lifecycle", () => {
       }
     });
 
-    test("one context_window prints the same context widget and {context.percent} on both", async () => {
+    test("one context_window prints the same percentage, bar and {context.percent} on both", async () => {
       // used_percentage 74.6 rounds to 75, the medium-high tier; the token ratio says 60, the
       // medium tier, so deriving either from the token ratio would print a different number or
-      // colour.
+      // colour. The window that percentage counts against is each adapter's own reading: on
+      // Claude a percentage off the token ratio counts against the auto-compact window, which the
+      // payload does not carry, so only Antigravity prints the window size beside it.
       const context_window = {
         total_input_tokens: 600_000,
         context_window_size: 1_000_000,
@@ -565,8 +567,13 @@ describe("ProviderRegistry render lifecycle", () => {
       });
 
       expect(claudeRendered).toContain("\x1b[");
-      expect(antigravityRendered).toBe(claudeRendered);
+      expect(antigravityRendered).toBe(claudeRendered.replace("(600k)", "(600k/1M)"));
       expect(strip(claudeRendered).split("\n")).toEqual([
+        "Context ████████░░ 75% (600k)",
+        "Context 75%",
+        "75",
+      ]);
+      expect(strip(antigravityRendered).split("\n")).toEqual([
         "Context ████████░░ 75% (600k/1M)",
         "Context 75%",
         "75",

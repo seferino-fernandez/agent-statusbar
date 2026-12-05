@@ -6,11 +6,19 @@ import type { StyledText } from "../../text/styled";
 import { defineWidget } from "../define";
 import { progressBarSpans } from "../shared";
 
+/**
+ * The token count over the window, as `(812k/1M)`, or the count alone as `(335k)` when the
+ * percentage counts against a window the payload does not carry: beside `84%`, `/1M` would read
+ * as that percentage's denominator.
+ */
 function tokenDetail(ctx: HudSnapshot["contextWindow"]): string {
   const total = ctx?.totalInputTokens;
   const windowSize = ctx?.contextWindowSize ?? 0;
   if (typeof total !== "number" || total <= 0 || windowSize <= 0) {
     return "";
+  }
+  if (ctx?.usedPercentageWindowUnstated) {
+    return `(${tokens(total)})`;
   }
   return `(${tokens(total)}/${tokens(windowSize)})`;
 }
