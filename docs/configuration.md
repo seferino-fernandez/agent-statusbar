@@ -200,45 +200,45 @@ lines = [["model", { type = "text", template = "{git.branch}{git.dirty} · {cont
 
 <!-- generated:template-reference:start -->
 
-| Field                       | Needs       | What it is                                                                        |
-| --------------------------- | ----------- | --------------------------------------------------------------------------------- |
-| `model.name`                | —           | The model's full display name, as the agent labels it.                            |
-| `model.short`               | —           | The model's short name, as the `model` widget's badge spells it.                  |
-| `model.id`                  | —           | The model identifier the agent reported, unabbreviated.                           |
-| `context.percent`           | —           | The `context` widget's whole percentage; on Claude, of the auto-compact window.   |
-| `context.tokens`            | —           | Input tokens in the context window, compacted as `812k`.                          |
-| `context.size`              | —           | The context window's total size, compacted as `1M`.                               |
-| `context.remaining_percent` | —           | What is left of the window `context.percent` counts, as a whole percentage.       |
-| `cost.usd`                  | —           | Session spend so far, as `$1.23`.                                                 |
-| `cost.duration`             | —           | Elapsed session time, in the two most significant non-zero units.                 |
-| `cost.lines_added`          | —           | Lines added across the session.                                                   |
-| `cost.lines_removed`        | —           | Lines removed across the session.                                                 |
-| `cwd`                       | —           | The working directory as the `cwd` widget draws it by default, without its glyph. |
-| `cwd.name`                  | —           | The working directory's basename.                                                 |
-| `project.dir`               | —           | The project root the agent reported for this session.                             |
-| `git.branch`                | `gitBranch` | The resolved branch name.                                                         |
-| `git.dirty`                 | `gitStatus` | `*` when the working tree has changes, empty when it is clean.                    |
-| `git.ahead`                 | `gitStatus` | Commits ahead of the upstream branch.                                             |
-| `git.behind`                | `gitStatus` | Commits behind the upstream branch.                                               |
-| `usage.1.label`             | —           | Label of plan-budget window 1, as the agent names it.                             |
-| `usage.1.percent`           | —           | Whole percentage used of plan-budget window 1.                                    |
-| `usage.1.resets`            | —           | Countdown to the reset of plan-budget window 1, empty once it has passed.         |
-| `usage.2.label`             | —           | Label of plan-budget window 2, as the agent names it.                             |
-| `usage.2.percent`           | —           | Whole percentage used of plan-budget window 2.                                    |
-| `usage.2.resets`            | —           | Countdown to the reset of plan-budget window 2, empty once it has passed.         |
-| `usage.3.label`             | —           | Label of plan-budget window 3, as the agent names it.                             |
-| `usage.3.percent`           | —           | Whole percentage used of plan-budget window 3.                                    |
-| `usage.3.resets`            | —           | Countdown to the reset of plan-budget window 3, empty once it has passed.         |
-| `agent.name`                | —           | The agent definition this session runs under, when it runs under one.             |
-| `agent.state`               | —           | The agent's lifecycle state label, where the agent reports one.                   |
-| `agent.version`             | —           | The agent version from the payload.                                               |
-| `agent.plan`                | —           | The account plan tier, as the `model` widget's badge spells it.                   |
-| `session.name`              | —           | The session name carried by the payload.                                          |
-| `effort`                    | —           | The reasoning-effort level the payload reported.                                  |
-| `output_style`              | —           | The output style's name, including `default`.                                     |
-| `activity.tools`            | `activity`  | How many tool calls are running right now.                                        |
-| `activity.agents`           | `activity`  | How many subagents are running right now.                                         |
-| `activity.todos`            | `activity`  | How many todos are in progress right now.                                         |
+| Field                       | Needs       | What it is                                                                           |
+| --------------------------- | ----------- | ------------------------------------------------------------------------------------ |
+| `model.name`                | —           | The model's full display name, as the agent labels it.                               |
+| `model.short`               | —           | The model's short name, as the `model` widget's badge spells it.                     |
+| `model.id`                  | —           | The model identifier the agent reported, unabbreviated.                              |
+| `context.percent`           | —           | The `context` widget's whole percentage, of the provider's effective context window. |
+| `context.tokens`            | —           | Input tokens in the context window, compacted as `812k`.                             |
+| `context.size`              | —           | The context window's total size, compacted as `1M`.                                  |
+| `context.remaining_percent` | —           | What is left of the window `context.percent` counts, as a whole percentage.          |
+| `cost.usd`                  | —           | Session spend so far, as `$1.23`.                                                    |
+| `cost.duration`             | —           | Elapsed session time, in the two most significant non-zero units.                    |
+| `cost.lines_added`          | —           | Lines added across the session.                                                      |
+| `cost.lines_removed`        | —           | Lines removed across the session.                                                    |
+| `cwd`                       | —           | The working directory as the `cwd` widget draws it by default, without its glyph.    |
+| `cwd.name`                  | —           | The working directory's basename.                                                    |
+| `project.dir`               | —           | The project root the agent reported for this session.                                |
+| `git.branch`                | `gitBranch` | The resolved branch name.                                                            |
+| `git.dirty`                 | `gitStatus` | `*` when the working tree has changes, empty when it is clean.                       |
+| `git.ahead`                 | `gitStatus` | Commits ahead of the upstream branch.                                                |
+| `git.behind`                | `gitStatus` | Commits behind the upstream branch.                                                  |
+| `usage.1.label`             | —           | Label of plan-budget window 1, as the agent names it.                                |
+| `usage.1.percent`           | —           | Whole percentage used of plan-budget window 1.                                       |
+| `usage.1.resets`            | —           | Countdown to the reset of plan-budget window 1, empty once it has passed.            |
+| `usage.2.label`             | —           | Label of plan-budget window 2, as the agent names it.                                |
+| `usage.2.percent`           | —           | Whole percentage used of plan-budget window 2.                                       |
+| `usage.2.resets`            | —           | Countdown to the reset of plan-budget window 2, empty once it has passed.            |
+| `usage.3.label`             | —           | Label of plan-budget window 3, as the agent names it.                                |
+| `usage.3.percent`           | —           | Whole percentage used of plan-budget window 3.                                       |
+| `usage.3.resets`            | —           | Countdown to the reset of plan-budget window 3, empty once it has passed.            |
+| `agent.name`                | —           | The agent definition this session runs under, when it runs under one.                |
+| `agent.state`               | —           | The agent's lifecycle state label, where the agent reports one.                      |
+| `agent.version`             | —           | The agent version from the payload.                                                  |
+| `agent.plan`                | —           | The account plan tier, as the `model` widget's badge spells it.                      |
+| `session.name`              | —           | The session name carried by the payload.                                             |
+| `effort`                    | —           | The reasoning-effort level the payload reported.                                     |
+| `output_style`              | —           | The output style's name, including `default`.                                        |
+| `activity.tools`            | `activity`  | How many tool calls are running right now.                                           |
+| `activity.agents`           | `activity`  | How many subagents are running right now.                                            |
+| `activity.todos`            | `activity`  | How many todos are in progress right now.                                            |
 
 | Formatter | What it does                                                                      |
 | --------- | --------------------------------------------------------------------------------- |

@@ -35,11 +35,12 @@ const claude = (usedPercentage: number, totalInputTokens = 335_000) =>
     current_usage: null,
   });
 
-// Since Claude Code 2.1.336, `context_window.used_percentage` counts against the auto-compact
-// window, which the payload does not carry, while `context_window_size` stays the full window.
-// Claude Code computes the percentage as `total_input_tokens` over that window, rounded, so the
-// two are one window exactly when the percentage is the rounded token ratio.
-describe("2.1.336: Claude's context percentage counts against the auto-compact window", () => {
+// Both Claude Code (since 2.1.336) and Antigravity CLI (observed in 1.5.30) can count
+// `context_window.used_percentage` against an auto-compact / effective window that the payload does
+// not carry, while `context_window_size` stays the model's full window. Both compute the percentage
+// from `total_input_tokens` over that window, so the two are one window exactly when the percentage
+// is within whole-percent rounding of `total_input_tokens / context_window_size`.
+describe("unstated effective context window: drop window size when used_percentage disagrees", () => {
   // 335k is 84% of a 400k auto-compact window and 34% of the 1M window: `84% (335k/1M)` printed a
   // fraction that contradicts the percentage beside it.
   test.each([
@@ -48,13 +49,13 @@ describe("2.1.336: Claude's context percentage counts against the auto-compact w
     [{ type: "context", style: "tokens" }, "Context 84% (335k)"],
     [{ type: "context", format: "percent" }, "Context ████████░░ 84%"],
   ] as const satisfies ReadonlyArray<readonly [WidgetDescriptor, string]>)(
-    "a smaller auto-compact window: %j drops the window size",
+    "Claude with a smaller auto-compact window: %j drops the window size",
     (widget, expected) => {
       expect(renderWidget(widget, claude(84))).toBe(expected);
     },
   );
 
-  test("no smaller auto-compact window: the percentage is the token ratio and the size stays", () => {
+  test("Claude with no smaller auto-compact window: the percentage is the token ratio and the size stays", () => {
     expect(renderWidget({ type: "context" }, claude(34))).toBe("Context ███░░░░░░░ 34% (335k/1M)");
     // Rounding half up is not a second window: 335k (33.5%) through 344,999 of 1M are all sent as
     // 34, and 345k as 35.
@@ -113,10 +114,63 @@ describe("2.1.336: Claude's context percentage counts against the auto-compact w
     expect(renderWidget({ type: "context" }, antigravity)).toBe(observed.expected);
   });
 
-  // The docs' example payload reads 14.24% beside 88k of 1M, a ratio no observed payload has. The
-  // rule that drops the size is Claude's: an Antigravity payload keeps it whatever its percentage.
-  test("Antigravity's documented payload keeps the size beside a percentage it does not explain", () => {
+  // Observed live on Antigravity CLI 1.5.30 on Gemini 4 Neon (High): `used_percentage` is
+  // `total_input_tokens / 512_000 * 100` (exact to IEEE-754 precision) while `context_window_size`
+  // remains `1_048_576`. Printing `/1M` beside the percentage contradicts the bar and percentage.
+  test.each([
+    {
+      label: "1.5.30 live sample (31k of unstated 512k window)",
+      context_window: {
+        total_input_tokens: 30_717,
+        total_output_tokens: 33_924,
+        context_window_size: 1_048_576,
+        used_percentage: 5.9994140625,
+        remaining_percentage: 94.0005859375,
+        current_usage: {
+          input_tokens: 2849,
+          output_tokens: 221,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 22_377,
+        },
+      },
+      expected: "Context █░░░░░░░░░ 6% (31k)",
+    },
+    {
+      label: "1.5.30 live sample (60k of unstated 512k window)",
+      context_window: {
+        total_input_tokens: 59_579,
+        total_output_tokens: 104_714,
+        context_window_size: 1_048_576,
+        used_percentage: 11.6365234375,
+        remaining_percentage: 88.3634765625,
+        current_usage: {
+          input_tokens: 2656,
+          output_tokens: 72,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 50_924,
+        },
+      },
+      expected: "Context █░░░░░░░░░ 12% (60k)",
+    },
+    {
+      label: "1.5.30 mid-session (252k of unstated 512k window)",
+      context_window: {
+        total_input_tokens: 252_000,
+        context_window_size: 1_048_576,
+        used_percentage: 49.21875,
+        remaining_percentage: 50.78125,
+      },
+      expected: "Context █████░░░░░ 49% (252k)",
+    },
+  ])("Antigravity $label: drops the window size beside the percentage", (observed) => {
+    const antigravity = contextOf(antigravityProvider, "antigravity", observed.context_window);
+    expect(renderWidget({ type: "context" }, antigravity)).toBe(observed.expected);
+  });
+
+  // The docs' example payload reads 14.24% beside 88k of 1M (`8.42%`), so its window size does not
+  // explain the percentage either and is dropped.
+  test("Antigravity's documented payload drops the window size when the ratio disagrees", () => {
     const antigravity = contextOf(antigravityProvider, "antigravity", {});
-    expect(renderWidget({ type: "context" }, antigravity)).toBe("Context █░░░░░░░░░ 14% (88k/1M)");
+    expect(renderWidget({ type: "context" }, antigravity)).toBe("Context █░░░░░░░░░ 14% (88k)");
   });
 });
