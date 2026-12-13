@@ -27,17 +27,56 @@ export function stringArray(value: unknown): ReadonlyArray<string> | undefined {
   return value.filter((entry): entry is string => typeof entry === "string");
 }
 
+/** Half a point: what rounding to a whole percentage can move a ratio by. */
+const WHOLE_PERCENT_ROUNDING = 0.5;
+
+/**
+ * True when `usedPercentage` counts against a window other than `contextWindowSize`.
+ *
+ * Both Claude Code (since 2.1.336) and Antigravity CLI (observed in 1.5.30) can count
+ * `used_percentage` against a smaller auto-compact / effective window that the payload does not
+ * carry, while `context_window_size` stays the model's full window. Both compute the percentage
+ * from `total_input_tokens` over that window (clamped to 0-100; whole-rounded on Claude), so the
+ * two windows are the same one exactly when `usedPercentage` is within rounding of
+ * `totalInputTokens / contextWindowSize`. A payload missing any of the three makes no claim.
+ */
+function isPercentageWindowUnstated(
+  totalInputTokens: number | undefined,
+  contextWindowSize: number | undefined,
+  usedPercentage: number | undefined,
+): boolean {
+  if (
+    totalInputTokens === undefined ||
+    usedPercentage === undefined ||
+    contextWindowSize === undefined ||
+    contextWindowSize <= 0
+  ) {
+    return false;
+  }
+  const ofFullWindow = Math.min(100, Math.max(0, (totalInputTokens / contextWindowSize) * 100));
+  return Math.abs(usedPercentage - ofFullWindow) > WHOLE_PERCENT_ROUNDING;
+}
+
 function normalizeContextWindow(value: unknown): HudSnapshot["contextWindow"] {
   const wire = object(value);
   if (!wire) {
     return undefined;
   }
+  const totalInputTokens = number(wire.total_input_tokens);
+  const contextWindowSize = number(wire.context_window_size);
+  const usedPercentage = number(wire.used_percentage);
   const usage = object(wire.current_usage);
+  const usedPercentageWindowUnstated = isPercentageWindowUnstated(
+    totalInputTokens,
+    contextWindowSize,
+    usedPercentage,
+  );
   return {
-    totalInputTokens: number(wire.total_input_tokens),
-    contextWindowSize: number(wire.context_window_size),
-    usedPercentage: number(wire.used_percentage),
+    totalInputTokens,
+    contextWindowSize,
+    usedPercentage,
     remainingPercentage: number(wire.remaining_percentage),
+    ...(usedPercentageWindowUnstated ? { usedPercentageWindowUnstated: true } : {}),
     currentUsage: usage
       ? {
           inputTokens: number(usage.input_tokens),
@@ -56,8 +95,8 @@ function normalizeContextWindow(value: unknown): HudSnapshot["contextWindow"] {
  * Antigravity's value, which its docs' example sends as `14.24`, is held to the same rule. Token
  * counts alone give no percentage: without a finite `used_percentage` the field is absent, and `0`
  * is a value. Nor do they check one: the window the percentage counts against is each provider's
- * own, and since 2.1.336 Claude Code's is its auto-compact window (see `normalizeContextWindow` in
- * `src/providers/claude.ts`).
+ * own, and both providers can count against an unstated auto-compact / effective window (see
+ * {@link isPercentageWindowUnstated}).
  */
 function wholeUsedPercentage(usedPercentage: number | undefined): number | undefined {
   if (usedPercentage === undefined) {

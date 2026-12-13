@@ -178,7 +178,7 @@ export const TEMPLATE_FIELDS: Readonly<Record<string, TemplateField>> = Object.f
 
   "context.percent": {
     needs: [],
-    doc: "The `context` widget's whole percentage; on Claude, of the auto-compact window.",
+    doc: "The `context` widget's whole percentage, of the provider's effective context window.",
     value: (ctx) => integerOrEmpty(ctx.snapshot.contextPercent),
   },
   "context.tokens": {

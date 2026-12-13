@@ -70,8 +70,8 @@ export interface HudSnapshot {
     readonly remainingPercentage?: number;
     /**
      * True when `usedPercentage` counts against a window the payload does not carry, so
-     * `totalInputTokens / contextWindowSize` is not the fraction the percentage states. The
-     * adapter decides it; absent, the percentage counts against `contextWindowSize`.
+     * `totalInputTokens / contextWindowSize` is not the fraction the percentage states. Set by
+     * shared wire normalization; absent, the percentage counts against `contextWindowSize`.
      */
     readonly usedPercentageWindowUnstated?: boolean;
     readonly currentUsage?: {
