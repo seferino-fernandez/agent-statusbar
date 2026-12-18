@@ -1,5 +1,3 @@
-// TypeScript types a `.json` import by its extension, not its `type: "text"` attribute, so it calls
-// this string a parsed object; the cast below undoes that.
 import pluginJson from "../../plugins/antigravity/plugin.json" with { type: "text" };
 import skillMarkdown from "../../plugins/antigravity/skills/agent-statusbar/SKILL.md" with { type: "text" };
 import { stagedCommand } from "./staging";
@@ -36,7 +34,7 @@ function skillFor(binaryPath: string): string {
  */
 export function pluginFiles(binaryPath: string): ReadonlyArray<EmbeddedFile> {
   return Object.freeze([
-    { path: "plugin.json", text: pluginJson as unknown as string },
+    { path: "plugin.json", text: pluginJson },
     { path: "skills/agent-statusbar/SKILL.md", text: skillFor(binaryPath) },
   ]);
 }
