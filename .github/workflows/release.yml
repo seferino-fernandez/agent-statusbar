@@ -64,14 +64,18 @@ jobs:
     needs: verify
     strategy:
       fail-fast: false
+      # The build compiles ahead of time (--aot), which only builds for the platform it runs on,
+      # so each target builds, and is smoke-tested, on a runner of its own platform.
       matrix:
         include:
           - os: macos-latest
-            targets: darwin-arm64,darwin-x64
-            native_target: darwin-arm64
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
           - os: ubuntu-latest
-            targets: linux-x64,linux-arm64
-            native_target: linux-x64
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out the repository
@@ -86,12 +90,12 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build release binaries
-        run: bun scripts/package-npm.ts --build --target=${{ matrix.targets }} --out=dist/release
+        run: bun scripts/package-npm.ts --build --target=${{ matrix.target }} --out=dist/release
 
-      - name: Smoke-test native binary
+      - name: Smoke-test the binary
         shell: bash
         run: |
-          bin="dist/release/agent-statusbar-${{ matrix.native_target }}"
+          bin="dist/release/agent-statusbar-${{ matrix.target }}"
           "$bin" --version
           out="$(printf '' | "$bin" statusline)"
           [ "$out" = "agent-statusbar" ]
@@ -99,7 +103,7 @@ jobs:
       - name: Upload built binaries
         uses: actions/upload-artifact@v7
         with:
-          name: binaries-${{ matrix.os }}
+          name: binaries-${{ matrix.target }}
           path: dist/release/agent-statusbar-*
           if-no-files-found: error
 
