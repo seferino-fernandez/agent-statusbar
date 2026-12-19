@@ -120,7 +120,7 @@ agent-statusbar setup antigravity
 
 ## Development
 
-Building from source requires [Bun](https://bun.sh) 1.4.5 or later (the `engines` field of [`package.json`](package.json)):
+Building from source requires [Bun](https://bun.sh) 1.5.0 or later (the `engines` field of [`package.json`](package.json)):
 
 ```sh
 git clone https://github.com/seferino-fernandez/agent-statusbar.git

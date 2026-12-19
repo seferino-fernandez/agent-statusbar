@@ -84,12 +84,14 @@ const COMPILE_FLAGS = [
   "src/main.ts",
   "--compile",
   "--minify",
-  "--bytecode",
   "--format=esm",
   "--splitting",
   "--compile-jit-policy=64",
   "--no-compile-autoload-dotenv",
   "--no-compile-autoload-bunfig",
+  "--aot",
+  "--trim",
+  "--disallow-code-generation-from-strings=strict",
 ] as const;
 
 export function targetById(id: string): PlatformTarget {
@@ -211,16 +213,20 @@ export function buildTargetBinary(
   outfile: string,
   repoRoot = REPO_ROOT,
 ): void {
+  // --aot only builds for the machine it runs on, so each target builds on its own runner.
+  const host = `${process.platform}-${process.arch}`;
+  if (target.id !== host) {
+    throw new Error(
+      `--aot builds only for the host: build ${target.id} on a ${target.id} machine, not ${host}`,
+    );
+  }
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
-  const build = Bun.spawnSync(
-    ["bun", ...COMPILE_FLAGS, `--target=${target.bunTarget}`, `--outfile=${outfile}`],
-    {
-      cwd: repoRoot,
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    },
-  );
+  const build = Bun.spawnSync(["bun", ...COMPILE_FLAGS, `--outfile=${outfile}`], {
+    cwd: repoRoot,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  });
   if (build.exitCode !== 0) {
     throw new Error(`bun build failed for ${target.id} (exit ${build.exitCode})`);
   }
