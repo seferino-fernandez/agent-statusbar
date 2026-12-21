@@ -1,5 +1,5 @@
 import path from "node:path";
-import { antigravityAppDataDir } from "../../providers/antigravityAppDataDir";
+import { antigravityConfigDir } from "../../providers/antigravityAppDataDir";
 import { parseColor } from "../../text/color";
 import { withRuntime } from "../../platform/platformRuntime";
 import type { PlatformRuntime } from "../../platform/platformRuntime";
@@ -13,7 +13,12 @@ import type { ParsedArguments } from "../args";
 import { chromePainter } from "../chrome";
 import { rendered, report, writers } from "../report";
 import type { CliCommand, CommandContext } from "../types";
-import { antigravityPreviewPayload } from "./antigravityFixture";
+import {
+  antigravityPreviewPayload,
+  PREVIEW_ANTIGRAVITY_TRANSCRIPT_BYTES,
+  PREVIEW_ANTIGRAVITY_TRANSCRIPT_MTIME_MS,
+  PREVIEW_ANTIGRAVITY_TRANSCRIPT_PATH,
+} from "./antigravityFixture";
 import {
   claudePreviewPayload,
   PREVIEW_CLAUDE_ACCOUNT_JSON,
@@ -148,11 +153,11 @@ const PREVIEW_HOSTNAME = "agent-statusbar-preview";
 const PREVIEW_LOAD_AVERAGE: ReadonlyArray<number> = [0.42, 0.38, 0.35];
 
 /**
- * The Antigravity settings preview serves in place of the user's, so the Antigravity row's MCP
+ * The Antigravity MCP config preview serves in place of the user's, so the Antigravity row's MCP
  * count (`resolveMcpCount` in `src/workspace/workspaceContext.ts`) is a fixed two rather than
- * whatever the real `~/.gemini/antigravity-cli/settings.json` lists.
+ * whatever the real `~/.gemini/config/mcp_config.json` lists.
  */
-const PREVIEW_ANTIGRAVITY_SETTINGS_JSON = JSON.stringify({
+const PREVIEW_ANTIGRAVITY_MCP_CONFIG_JSON = JSON.stringify({
   mcpServers: { "preview-docs": {}, "preview-search": {} },
 });
 
@@ -169,26 +174,27 @@ const PREVIEW_ANTIGRAVITY_SETTINGS_JSON = JSON.stringify({
  * the override masked, which `uninstall` asks for the root it removes, rather than rebuilt from
  * the same three environment variables beside it.
  *
- * A third rule covers the Claude row: two synthetic files are served, each matched exactly, and no
- * other Claude file is. One is the session transcript; see {@link servesPreviewTranscript} for
- * what it shadows and what it refuses. The other is the sample account, because the Claude row's
- * `auth` cell is read by `getAuthInfo` from two live sources (`ANTHROPIC_API_KEY`, and the Claude
- * config file `.claude.json`, inside `CLAUDE_CONFIG_DIR` or else in the home directory), and an
- * authored layout naming `auth` would otherwise print the user's real email, plan and tier. The `env`
- * overlay withholds the key and answers `CLAUDE_CONFIG_DIR` with `PREVIEW_CLAUDE_CONFIG_DIR`, so
- * `getAuthInfo` derives `PREVIEW_CLAUDE_ACCOUNT_PATH` and nothing else; see
- * {@link servesPreviewAccount}. `getAuthInfo` itself stays preview-agnostic. `homedir` is
- * deliberately not overridden (authored config, preset and theme reads depend on it), and it need
- * not be: the overlay's directory is absolute, so the sample account resolves even when the real
- * runtime reports an empty home.
+ * A third rule covers synthetic transcripts and Claude's sample account: two synthetic transcript
+ * fixtures (Claude and Antigravity) are served by exact path equality through
+ * {@link previewTranscriptFixture}, and the sample Claude account is served through
+ * {@link servesPreviewAccount}. Claude's `auth` cell is read by `getAuthInfo` from two live
+ * sources (`ANTHROPIC_API_KEY`, and `.claude.json` inside `CLAUDE_CONFIG_DIR` or else the home
+ * directory), so an authored layout naming `auth` would otherwise print the user's real email,
+ * plan and tier. The `env` overlay withholds the key and answers `CLAUDE_CONFIG_DIR` with
+ * `PREVIEW_CLAUDE_CONFIG_DIR`, so `getAuthInfo` derives `PREVIEW_CLAUDE_ACCOUNT_PATH` and nothing
+ * else. `getAuthInfo` itself stays preview-agnostic. `homedir` is deliberately not overridden
+ * (authored config, preset and theme reads depend on it), and it need not be: the overlay's
+ * directory is absolute, so the sample account resolves even when the real runtime reports an
+ * empty home.
  *
  * A fourth rule covers what describes the machine or the session rather than the configuration:
  * `hostname` and `loadAverage` answer {@link PREVIEW_HOSTNAME} and {@link PREVIEW_LOAD_AVERAGE},
  * `env` withholds `AGENT_STATUSBAR_GIT_BRANCH` (`branchOf` in `src/workspace/gitInfo.ts`), so a `git`
- * cell with no repository renders empty, and `readFileSync` serves {@link PREVIEW_ANTIGRAVITY_SETTINGS_JSON} at
- * the one path `resolveMcpCount` reads, `<home>/.gemini/antigravity-cli/settings.json`, matched
- * exactly and after the hidden-path test. That path is built from the real `homedir`, so with an
- * empty home `resolveMcpCount` reads nothing and the MCP count is zero, as it is for any render.
+ * cell with no repository renders empty, and `readFileSync` serves
+ * {@link PREVIEW_ANTIGRAVITY_MCP_CONFIG_JSON} at `<home>/.gemini/config/mcp_config.json`, the
+ * global path `resolveMcpCount` reads, matched exactly and after the hidden-path test. That path
+ * is built from the real `homedir`, so with an empty home `resolveMcpCount` reads nothing and the
+ * MCP count is zero, as it is for any render.
  *
  * A fifth rule covers the row's width. Given a `width`, `env` answers `AGENT_STATUSBAR_COLUMNS` with
  * `String(width)`, second in the order of `resolveTerminalWidth` (`src/platform/terminalWidth.ts`),
@@ -212,8 +218,8 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
   );
   // `resolveMcpCount` (`src/workspace/workspaceContext.ts`) builds this path with `path.join` from
   // the same home, so exact equality matches it and nothing beside it.
-  const appDataDir = antigravityAppDataDir(runtime);
-  const antigravitySettingsPath = appDataDir ? path.join(appDataDir, "settings.json") : null;
+  const configDir = antigravityConfigDir(runtime);
+  const antigravityMcpConfigPath = configDir ? path.join(configDir, "mcp_config.json") : null;
   const hidden = (candidate: string): boolean => {
     const resolved = path.resolve(runtime.cwd(), candidate);
     return hiddenPaths.some(
@@ -232,8 +238,8 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
       if (servesPreviewAccount(filePath)) {
         return PREVIEW_CLAUDE_ACCOUNT_JSON;
       }
-      if (filePath === antigravitySettingsPath) {
-        return PREVIEW_ANTIGRAVITY_SETTINGS_JSON;
+      if (filePath === antigravityMcpConfigPath) {
+        return PREVIEW_ANTIGRAVITY_MCP_CONFIG_JSON;
       }
       return runtime.readFileSync(filePath);
     },
@@ -241,8 +247,9 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
       if (hidden(filePath)) {
         return null;
       }
-      if (servesPreviewTranscript(filePath)) {
-        return previewTranscriptStat();
+      const transcript = previewTranscriptFixture(filePath);
+      if (transcript !== null) {
+        return previewTranscriptStat(transcript);
       }
       return runtime.statSync(filePath);
     },
@@ -257,8 +264,9 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
       if (hidden(filePath)) {
         return new Uint8Array();
       }
-      if (servesPreviewTranscript(filePath)) {
-        return previewTranscriptRange(start, length);
+      const transcript = previewTranscriptFixture(filePath);
+      if (transcript !== null) {
+        return previewTranscriptRange(transcript, start, length);
       }
       return runtime.readFileRangeBytes(filePath, start, length);
     },
@@ -301,52 +309,65 @@ export function createPreviewRuntime(runtime: PlatformRuntime, width?: number): 
   });
 }
 
+/** One synthetic JSONL transcript fixture served by {@link previewTranscriptFixture}. */
+interface PreviewTranscriptFixture {
+  readonly bytes: Uint8Array;
+  readonly mtimeMs: number;
+}
+
+const PREVIEW_TRANSCRIPT_FIXTURES: ReadonlyMap<string, PreviewTranscriptFixture> = new Map([
+  [
+    PREVIEW_CLAUDE_TRANSCRIPT_PATH,
+    { bytes: PREVIEW_CLAUDE_TRANSCRIPT_BYTES, mtimeMs: PREVIEW_CLAUDE_TRANSCRIPT_MTIME_MS },
+  ],
+  [
+    PREVIEW_ANTIGRAVITY_TRANSCRIPT_PATH,
+    {
+      bytes: PREVIEW_ANTIGRAVITY_TRANSCRIPT_BYTES,
+      mtimeMs: PREVIEW_ANTIGRAVITY_TRANSCRIPT_MTIME_MS,
+    },
+  ],
+]);
+
 /**
- * Whether a path is the synthetic transcript, one of the files preview invents, and therefore
- * served instead of forwarded. The sample account is {@link servesPreviewAccount}; the Antigravity
- * settings are matched inside {@link createPreviewRuntime}, because their path depends on the home.
+ * Look up a synthetic transcript fixture by exact path equality (Claude or Antigravity), or `null`
+ * when the path is not one of the two fixed preview transcript constants.
  *
- * The match is exact string equality against a single module constant. Not a prefix, not a
- * directory, not a pattern: a prefix rule would let `.../claude-preview-session.jsonl.bak` or any
- * sibling under an invented directory route through the synthetic branch, and a fixture that can
- * grow into a namespace is a fixture that can shadow something a user cares about. One path in,
- * one path out.
+ * The sample account is {@link servesPreviewAccount}; the Antigravity MCP config is matched inside
+ * {@link createPreviewRuntime} because its path depends on the home directory.
  *
- * What it shadows: `/agent-statusbar-preview/claude-preview-session.jsonl`, a path under a root-level
- * directory that no part of this project creates and no installer writes to. If a file ever did
- * exist there, preview would read the fixture rather than that file, which is the safe direction:
- * the branch only ever *withholds* real bytes, it never produces them.
+ * Matching is exact string equality against the two module constants in
+ * {@link PREVIEW_TRANSCRIPT_FIXTURES}. Not a prefix, not a directory, not a pattern: a prefix rule
+ * would let `.../*.jsonl.bak` or any sibling under an invented directory route through the
+ * synthetic branch, and a fixture that can grow into a namespace can shadow something a user cares
+ * about.
+ *
+ * What it shadows: `/agent-statusbar-preview/claude-preview-session.jsonl` and
+ * `/agent-statusbar-preview/antigravity-preview-session.jsonl`, paths under a root-level directory
+ * that no part of this project creates and no installer writes to. If a file ever did exist there,
+ * preview would read the fixture rather than that file, which is the safe direction: the branch
+ * only ever *withholds* real bytes, it never produces them.
  *
  * What it refuses: the check runs *after* {@link createPreviewRuntime}'s hidden-path test in every
  * method, so no synthetic entry can un-hide a cache path even if the store root were relocated on
  * top of it. And it is wired into only the two methods the transcript scanner actually calls:
  * `statSync` (`src/session/transcriptCursor.ts scanTranscript`) and `readFileRangeBytes`
- * (`src/session/transcriptCursor.ts budgetedTranscriptReader`).
- *
- * Be precise about what that second point buys, because it is narrower than "the fixture is
- * unreachable". The fixture is served only by the two methods the scanner calls. `statSync` is
- * also the runtime's one existence door, so an existence check made with this path sees a file
- * there: `findPreset` named with it finds the file and then fails to read it, a `preset.read`
- * failure rather than `preset.not_found`. That is harmless, because the path is internal and no
- * real configuration names it. Every other read door (`readFileSync`, `lstatSync`,
- * `realpathSync` and `readdirSync`) is not taught about this path and does not deny it either:
- * each forwards it to the real runtime exactly as it forwards any other non-hidden path, so it
- * answers as if nothing were there, and on a machine where a file happened to exist at it, it
- * would report and read that real file. This whole mechanism is unreachable outside
- * `createPreviewRuntime`, which nothing but preview constructs. The guarantee is "only `statSync`
- * and `readFileRangeBytes` serve the fixture", not "no other caller can see it".
+ * (`src/session/transcriptCursor.ts budgetedTranscriptReader`). Every other read door
+ * (`readFileSync`, `lstatSync`, `realpathSync`, `readdirSync`) forwards untouched, so the
+ * guarantee is "only `statSync` and `readFileRangeBytes` serve the fixtures", not "no other caller
+ * can see them".
  */
-function servesPreviewTranscript(filePath: string): boolean {
-  return filePath === PREVIEW_CLAUDE_TRANSCRIPT_PATH;
+function previewTranscriptFixture(filePath: string): PreviewTranscriptFixture | null {
+  return PREVIEW_TRANSCRIPT_FIXTURES.get(filePath) ?? null;
 }
 
 /**
  * Whether a path is the sample account's config file, another file preview invents.
  *
- * The same rules as {@link servesPreviewTranscript}, for the same reasons: exact string equality
- * against one module constant, never a prefix, so `.../.claude.json.bak`, a sibling or the synthetic
- * directory itself forward to the real runtime as any other path does; and the check runs *after*
- * the hidden-path test, so a store root relocated onto `/agent-statusbar-preview/claude` still denies it.
+ * Exact string equality against one module constant, never a prefix, so `.../.claude.json.bak`, a
+ * sibling or the synthetic directory itself forward to the real runtime as any other path does;
+ * and the check runs *after* the hidden-path test, so a store root relocated onto
+ * `/agent-statusbar-preview/claude` still denies it.
  *
  * It is wired into `readFileSync` alone, the one method `getAuthInfo` reads the config through.
  * Every other method forwards this path untouched, so it is narrower than "the path is
@@ -357,28 +378,27 @@ function servesPreviewAccount(filePath: string): boolean {
 }
 
 /**
- * A stat for the fixture: a regular file, never a directory or a link.
- *
- * `size` is the fixture's real byte length rather than a stated number, so the scanner's own
- * clipping (`budgetedTranscriptReader` bounds every read to `size - start`) stays honest, and
- * `mtimeMs` is a fixed offset from the preview clock rather than wall time so two renders agree.
+ * A stat for a synthetic transcript fixture: a regular file, never a directory or a link.
  */
-function previewTranscriptStat(): ReturnType<PlatformRuntime["statSync"]> {
+function previewTranscriptStat(
+  fixture: PreviewTranscriptFixture,
+): ReturnType<PlatformRuntime["statSync"]> {
   return {
     isFile: () => true,
     isDirectory: () => false,
     isSymbolicLink: () => false,
-    mtimeMs: PREVIEW_CLAUDE_TRANSCRIPT_MTIME_MS,
-    size: PREVIEW_CLAUDE_TRANSCRIPT_BYTES.byteLength,
+    mtimeMs: fixture.mtimeMs,
+    size: fixture.bytes.byteLength,
   };
 }
 
-/** The requested byte window of the fixture, clipped to it, like a real range read. */
-function previewTranscriptRange(start: number, length: number): Uint8Array {
+/** The requested byte window of a synthetic transcript fixture, clipped to it. */
+function previewTranscriptRange(
+  fixture: PreviewTranscriptFixture,
+  start: number,
+  length: number,
+): Uint8Array {
   const from = Math.max(0, Math.trunc(start));
-  const to = Math.min(
-    PREVIEW_CLAUDE_TRANSCRIPT_BYTES.byteLength,
-    from + Math.max(0, Math.trunc(length)),
-  );
-  return to > from ? PREVIEW_CLAUDE_TRANSCRIPT_BYTES.slice(from, to) : new Uint8Array();
+  const to = Math.min(fixture.bytes.byteLength, from + Math.max(0, Math.trunc(length)));
+  return to > from ? fixture.bytes.slice(from, to) : new Uint8Array();
 }

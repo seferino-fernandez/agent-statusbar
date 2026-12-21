@@ -119,8 +119,9 @@ const CAPABILITY_VARIANTS: ReadonlyArray<CapabilityVariant> = Object.freeze([
     transcript:
       '{"type":"assistant","timestamp":"2026-08-08T15:11:19.500Z","message":{"content":[{"type":"tool_use","id":"capability-skill","name":"Skill","input":{"skill":"capability-fixture"}}]}}\n',
   },
-  // Antigravity writes paired `PLANNER_RESPONSE` tool calls and `GENERIC` results to session
-  // transcripts (observed on agy 1.5.16; read by `scanAntigravityTranscript` in
+  // Antigravity writes paired `PLANNER_RESPONSE` tool calls (`run_command`, `update_steps`,
+  // `read_file` on `SKILL.md`, `call_mcp_tool`), `GENERIC` results, and `CHECKPOINT` compaction
+  // records to session transcripts (verified on agy 1.6.1; read by `scanAntigravityTranscript` in
   // `src/session/antigravityTranscript.ts`).
   {
     id: "antigravity-tools",
@@ -128,8 +129,12 @@ const CAPABILITY_VARIANTS: ReadonlyArray<CapabilityVariant> = Object.freeze([
     kind: "transcript-append",
     transcript: [
       '{"step_index":1,"type":"USER_INPUT","created_at":"2026-09-01T22:57:40Z","content":"Run echo hi."}',
-      '{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-09-01T22:57:41Z","model":"fixture-model","tool_calls":[{"name":"run_command","args":{"CommandLine":"\\"echo hi\\"","WaitMsBeforeAsync":"5000","toolSummary":"\\"Echo hi\\""}}]}',
-      '{"step_index":3,"type":"GENERIC","status":"DONE","created_at":"2026-09-01T22:57:42Z","content":"Output:\\nhi\\n\\nCommand exited with code 0."}',
+      '{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-09-01T22:57:41Z","model":"gemini-4-neon-high","input_tokens":12000,"output_tokens":350,"cache_read_tokens":42000,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\\"echo hi\\"","WaitMsBeforeAsync":"5000","toolSummary":"\\"Echo hi\\""}},{"name":"update_steps","args":{"steps":"[{\\"title\\":\\"Run echo\\",\\"status\\":\\"in_progress\\"}]"}},{"name":"read_file","args":{"Path":"\\"/home/user/.agents/skills/capability-fixture/SKILL.md\\""}},{"name":"call_mcp_tool","args":{"ServerName":"\\"context7\\"","ToolName":"\\"resolve-library-id\\""}}]}',
+      '{"step_index":3,"type":"GENERIC","status":"DONE","exit_code":0,"created_at":"2026-09-01T22:57:42Z","content":"Output:\\nhi\\n\\nCommand exited with code 0."}',
+      '{"step_index":4,"type":"GENERIC","status":"DONE","created_at":"2026-09-01T22:57:42Z","content":"OK"}',
+      '{"step_index":5,"type":"GENERIC","status":"DONE","created_at":"2026-09-01T22:57:42Z","content":"ok"}',
+      '{"step_index":6,"type":"GENERIC","status":"DONE","created_at":"2026-09-01T22:57:42Z","content":"ok"}',
+      '{"step_index":7,"type":"CHECKPOINT","created_at":"2026-09-01T22:57:43Z","input_tokens":120000,"output_tokens":1000,"cache_read_tokens":60000,"content":"# Resuming from a compaction"}',
       "",
     ].join("\n"),
   },

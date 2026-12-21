@@ -4,20 +4,20 @@
   "conversation_id": "",
   "transcript_path": "redacted-transcript.jsonl",
   "model": {
-    "id": "gemini-3.5-flash-medium",
-    "display_name": "Gemini 3.5 Flash (Medium)"
+    "id": "gemini-4-neon-medium",
+    "display_name": "Gemini Neon (Medium)"
   },
   "workspace": {
     "current_dir": "{{CWD}}",
     "project_dir": "{{CWD}}"
   },
-  "version": "1.0.0",
+  "version": "1.6.1",
   "context_window": {
     "total_input_tokens": 125000,
     "total_output_tokens": 5000,
     "context_window_size": 1048576,
-    "used_percentage": 12.39,
-    "remaining_percentage": 87.61
+    "used_percentage": 11.92,
+    "remaining_percentage": 88.08
   },
   "product": "antigravity",
   "agent_state": "idle",

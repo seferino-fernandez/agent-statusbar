@@ -64,8 +64,8 @@ lines = [
 
 Names no command lists:
 
-- **Widgets on both agents**: `model`, `cwd`, `git`, `context`, `usage`, `execution_mode`, `vim`, `counters`, `time`, `tools`, `agents`, `session_name`, `agent_name`, `cache`, `auth`, `version`, `cost`, `flags`, `text`, `battery`, `system_load`, `host_info`, `separator`, `spacer`, `command`, `script`.
-- **Widgets with data on Claude Code only**: `todos`, `skills`, `mcp`, `output_style`, `added_dirs`, `pr`, `worktree`, `repo`, `lines_changed`, `token_speed`, `compactions`.
+- **Widgets on both agents**: `model`, `cwd`, `git`, `context`, `usage`, `execution_mode`, `vim`, `counters`, `time`, `tools`, `agents`, `todos`, `skills`, `mcp`, `compactions`, `session_name`, `agent_name`, `cache`, `auth`, `version`, `cost`, `flags`, `text`, `battery`, `system_load`, `host_info`, `separator`, `spacer`, `command`, `script`.
+- **Widgets with data on Claude Code only**: `output_style`, `added_dirs`, `pr`, `worktree`, `repo`, `lines_changed`, `token_speed`.
 - **Widgets with data on Antigravity only**: `agent_state`, `sandbox`, `tool_confirmation`.
 - **Options every widget takes**: `fg`, `bg`, `bold`, `italic`, and `priority` (the lowest in a row is dropped first when the row is too narrow).
 - **Colours**: `#rrggbb`, `palette.<token>`, or `theme.<slot>`.

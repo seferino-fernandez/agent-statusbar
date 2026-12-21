@@ -121,7 +121,7 @@ function badge(ctx: WidgetRenderContext) {
 }
 
 /**
- * The documented Antigravity payload, `Gemini 4 Argon (Medium)` on its `plan_tier`, with `patch`
+ * The documented Antigravity payload, `Gemini Neon (Medium)` on its `plan_tier`, with `patch`
  * spread over it. The dollar pair is given its own spend on the same snapshot.
  */
 async function documented(patch: Record<string, unknown> = {}): Promise<WidgetRenderContext> {

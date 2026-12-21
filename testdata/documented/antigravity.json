@@ -5,15 +5,15 @@
   "conversation_title": "Explain the factorial function",
   "transcript_path": "/home/user/.gemini/antigravity/brain/12345678-abcd-ef01-2345-6789abcdef01/.system_generated/logs/transcript.jsonl",
   "model": {
-    "id": "Gemini 4 Argon (Medium)",
-    "display_name": "Gemini 4 Argon (Medium)",
+    "id": "Gemini Neon (Medium)",
+    "display_name": "Gemini Neon (Medium)",
     "effort": "medium"
   },
   "workspace": {
     "current_dir": "/home/user/my-project",
     "project_dir": "/home/user/my-project"
   },
-  "version": "1.4.5",
+  "version": "1.6.1",
   "context_window": {
     "total_input_tokens": 88244,
     "total_output_tokens": 61074,
