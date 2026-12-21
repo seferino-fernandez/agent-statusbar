@@ -121,7 +121,7 @@ const renderCounters = async (agent: AgentType, icons: string) => {
   runtime.mkdirSync("/work/repo", { recursive: true });
   runtime.writeFileSync("/work/repo/CLAUDE.md", "# Claude");
   runtime.writeFileSync(
-    "/mock/home/.gemini/antigravity-cli/settings.json",
+    "/mock/home/.gemini/config/mcp_config.json",
     JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }),
   );
   const input =
@@ -949,6 +949,51 @@ describe("ProviderRegistry render lifecycle", () => {
     expect(await renderCounters("claude", "ascii")).not.toContain("[mcp]");
   });
 
+  test("product: 'antigravity' never collides with Claude auto-detection even with Claude-like keys", async () => {
+    const runtime = new MockPlatformRuntime();
+    const registry = new ProviderRegistry({ runtime });
+    const rendered = await registry.render({
+      input: JSON.stringify({
+        product: "antigravity",
+        model: { id: "gemini-4-neon-high", display_name: "Gemini Neon (High)" },
+        effort: { level: "high" },
+        fast_mode: true,
+        output_style: { name: "concise" },
+        agent_state: "working",
+      }),
+      configSource: source({
+        color: false,
+        theme: { icons: "none" },
+        layout: { lines: [["model", "agent_state"]] },
+      }),
+    });
+    expect(rendered).toBe("Neon High │ Working");
+  });
+
+  test("Orchestrator (Carbon) binds gemini quota, renders Orch Carbon without truncation, and Ultra gets tier icon", async () => {
+    const runtime = new MockPlatformRuntime();
+    const registry = new ProviderRegistry({ runtime });
+    const rendered = await registry.render({
+      input: JSON.stringify({
+        product: "antigravity",
+        model: { display_name: "Orchestrator (Carbon)" },
+        plan_tier: "Google AI Ultra",
+        quota: {
+          "gemini-5h": { remaining_fraction: 0.7 },
+          "3p-5h": { remaining_fraction: 0.1 },
+        },
+      }),
+      configSource: source({
+        color: false,
+        theme: { icons: "unicode" },
+        layout: { lines: [["model", "usage"]] },
+      }),
+    });
+    expect(rendered).toContain("Orch Carbon · ★ Ultra");
+    expect(rendered).toContain("30%");
+    expect(rendered).not.toContain("90%");
+  });
+
   test("the effort template field renders on both providers; only Claude's badge shows it", async () => {
     // The shared badge is "model with effort or tier"; Antigravity picks the tier. The `{effort}`
     // field reads the same snapshot fact whichever provider is running, which is the point.
@@ -970,7 +1015,7 @@ describe("ProviderRegistry render lifecycle", () => {
     // The same field off the documented payload with its plan tier deleted: the badge carries no
     // qualifier at all while `{effort}` still reads the payload's `model.effort`.
     const { plan_tier: _tier, ...untiered } = documentedPayload("antigravity");
-    expect(await renderEffort(untiered)).toBe("4 Argon Med │ medium");
+    expect(await renderEffort(untiered)).toBe("Neon Med │ medium");
   });
 
   test("session spend renders on both providers from each provider's own spelling", async () => {
@@ -1915,7 +1960,7 @@ describe("ProviderRegistry render lifecycle", () => {
     expect(runtime.clockValues).toHaveLength(1);
 
     // Every context of the render, eager, deferred and widget, copied, is handed the same store.
-    const eager = seen.collectorContexts.get("session");
+    const eager = seen.collectorContexts.get("sessionMeta");
     const deferred = seen.collectorContexts.get("gitStatus");
     expect(eager).toBeDefined();
     expect(deferred).toBeDefined();
@@ -2134,6 +2179,7 @@ function contextProbes() {
   const collectors: CollectorTable = {
     ...COLLECTORS,
     session: probe("session"),
+    sessionMeta: probe("sessionMeta"),
     account: probe("account"),
     gitStatus: probe("gitStatus"),
   };

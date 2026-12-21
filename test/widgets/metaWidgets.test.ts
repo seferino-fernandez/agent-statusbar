@@ -201,7 +201,12 @@ describe("plain-widget span defaults", () => {
         vim: { mode: "NORMAL" },
         pr: { number: 42, reviewState: "approved" },
       },
-      readings: { gitBranch: "main", session, account: { method: "API Key" } },
+      readings: {
+        gitBranch: "main",
+        session,
+        sessionMeta: session,
+        account: { method: "API Key" },
+      },
     });
 
     const cases: ReadonlyArray<[WidgetDescriptor, Color]> = [

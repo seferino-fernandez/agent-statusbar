@@ -161,6 +161,9 @@ export const claudeProvider: ProviderAdapter = Object.freeze({
     displayName: "Claude Code",
     defaultPreset: PROVIDER_DEFAULT_PRESETS.claude,
     matches(payload: Readonly<Record<string, unknown>>): boolean {
+      if (payload.product === "antigravity") {
+        return false;
+      }
       const wire = payload as ClaudeWirePayload;
       // A bare `cost` object does not name a provider, because Antigravity's status line model has
       // one of its own, so the spelling decides rather than the key: Claude sends
@@ -178,11 +181,14 @@ export const claudeProvider: ProviderAdapter = Object.freeze({
       );
     },
     matchesByPresence(payload: Readonly<Record<string, unknown>>): boolean {
+      if (payload.product === "antigravity") {
+        return false;
+      }
       // The same fields matches() reads, asked the weaker question: is the key here at all? A
       // `cost: null` or a string `effort` is still Claude naming itself, badly. `cost` keeps the
       // bare key here even though matches() narrowed it: this pass runs only when the type pass
       // claimed the payload for nobody, and a payload naming `product: "antigravity"` was already
-      // claimed there. Reaching this line means nothing else was recognized, and a malformed
+      // excluded above. Reaching this line means nothing else was recognized, and a malformed
       // `cost` is then the best evidence available.
       return (
         "cost" in payload ||

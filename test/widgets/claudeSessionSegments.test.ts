@@ -32,7 +32,7 @@ function createContext({
   return makeWidgetCtx({
     snapshot,
     config,
-    readings: { gitBranch: "main", session, gitStatus },
+    readings: { gitBranch: "main", session, sessionMeta: session, gitStatus },
     cwd: snapshot.workspace?.currentDir || snapshot.cwd || "",
     ...(now === undefined ? {} : { now }),
     ...(width === undefined ? {} : { width }),

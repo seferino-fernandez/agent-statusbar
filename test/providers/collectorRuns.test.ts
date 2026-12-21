@@ -444,7 +444,7 @@ describe("the account reading follows the rendering provider", () => {
     // is; this one it strips of its `Google AI ` prefix.
     const tiered = { ...antigravityPayload, plan_tier: "Google AI Pro" };
     expect(await renderPayload("antigravity", tiered, runtime, [[{ type: "model" }]])).toBe(
-      `${modelIcon}4 Argon Med · ${proIcon}Pro`,
+      `${modelIcon}Neon Med · ${proIcon}Pro`,
     );
     expect(
       await renderPayload("antigravity", tiered, runtime, [

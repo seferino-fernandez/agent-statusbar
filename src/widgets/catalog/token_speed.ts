@@ -7,9 +7,9 @@ export default defineWidget({
   type: "token_speed",
   color: "detail",
   priority: 55,
-  needs: ["session"],
+  needs: ["sessionMeta"],
   render: (widget, ctx) => {
-    const outputTokensPerSec = ctx.readings.session?.outputTokensPerSec;
+    const outputTokensPerSec = ctx.readings.sessionMeta?.outputTokensPerSec;
     return outputTokensPerSec === undefined ? [] : [text(`${outputTokensPerSec.toFixed(1)} tok/s`)];
   },
 });

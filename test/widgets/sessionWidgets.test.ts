@@ -121,6 +121,7 @@ function createContext(sessionInfo: SessionWidgetFixture | undefined): WidgetRen
       gitBranch: "main",
       activity: sessionInfo,
       session: sessionInfo,
+      sessionMeta: sessionInfo,
       workspace: { memoryFile: null, rulesCount: 2, mcpCount: 1, hooksCount: 1 },
     },
     now,

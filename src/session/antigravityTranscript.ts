@@ -1,26 +1,25 @@
 /**
- * Antigravity CLI transcript reader: the tools Antigravity ran, folded from its compact
- * `transcript.jsonl` as a transcript-cursor interpreter.
+ * Antigravity CLI transcript reader: tools, todos (`update_steps`), skills (`SKILL.md` reads),
+ * MCP activity (`call_mcp_tool`), compactions (`CHECKPOINT`), and cumulative token usage folded
+ * from Antigravity's compact `transcript.jsonl` as a transcript-cursor interpreter.
  *
  * Antigravity writes one step per line to `brain/<conversation>/.system_generated/logs/
  * transcript.jsonl`. Only that compact file is read, never `transcript_full.jsonl`. This module
- * turns it into the `tools` part of
- * {@link Activity}; agents stay the payload's `subagents[]` and todos stay empty, both in the
- * collector (`src/providers/collectors.ts`). Resumption is the cursor's (`transcriptCursor.ts`);
- * this module owns what a record means.
+ * turns it into the `tools` and `todos` parts of {@link Activity} and the {@link SessionInfo}
+ * reading shared by `activity` and `session` in `src/providers/collectors.ts`; agents stay the
+ * payload's `subagents[]`. Resumption is the cursor's (`transcriptCursor.ts`); this module owns
+ * what a record means.
  *
- * Records. The fold reads `PLANNER_RESPONSE`, `GENERIC` and `SYSTEM_MESSAGE` records and skips
- * every other type (`USER_INPUT`, `EPHEMERAL_MESSAGE`, any later one) and every key it does not
- * use (`model`, for one). Observed on Antigravity CLI: `EPHEMERAL_MESSAGE` records and `model`
- * keys, neither of which the fold reads. A line that is not a JSON object, or lacks a field a rule
- * below needs, is skipped the same way. `created_at` is not such a field: one that is missing, not
- * a string, or rejected by `Date.parse` takes the render clock `now`, and the record is applied.
+ * Records. The fold reads `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE`, and `CHECKPOINT`
+ * records and skips every other type (`USER_INPUT`, `EPHEMERAL_MESSAGE`, `ERROR_MESSAGE`, any
+ * later one). A line that is not a JSON object, or lacks a field a rule below needs, is skipped
+ * the same way. `created_at` is not such a field: one that is missing, not a string, or rejected
+ * by `Date.parse` takes the render clock `now`, and the record is applied.
  *
- * Pairing. No field links a call to its result: a `tool_calls` entry has only `name` and
- * `args`, and a `GENERIC` result has no call id.
+ * Pairing. No field links a call to its result: a `tool_calls` entry has only `name` and `args`,
+ * and a `GENERIC` result has no call id.
  * - Observed on Antigravity CLI: a `PLANNER_RESPONSE` with N `tool_calls` is followed by N
- *   `GENERIC` records, and the k-th answers the k-th call. The three calls of one response ran one
- *   after another, so results arriving out of call order were never seen.
+ *   `GENERIC` records, and the k-th answers the k-th call.
  * - Chosen, for what was never observed:
  *   - The k-th `GENERIC` after the latest `PLANNER_RESPONSE` answers that response's k-th call.
  *     Pairing counts positions, so a call the bound below has dropped still takes its result.
@@ -35,27 +34,17 @@
  *   - A `tool_calls` entry that is not an object with a string `name` holds its position, so
  *     the results after it still pair, but makes no tool.
  *
- * Status. A call is `running` until its result. `DONE` makes it `completed`, `INVALID` (a call
- * schema validation rejected) `error`, and any other status `completed`. Content text is never
- * read for an exit code. Observed on Antigravity CLI: a `GENERIC` result has no `exit_code`
- * field. So a command that exited non-zero is `completed`. `RUNNING` keeps it `running` as a
- * background task. Its content holds `running as a background task with task id: <id>`, the id
- * running to the first whitespace character, and the call completes at the `created_at` of a
- * later `SYSTEM_MESSAGE` whose content holds `Task id "<id>" finished`. The id is read from
- * content, never from `step_index`. A `SYSTEM_MESSAGE` naming no pending id (a `sender=system`
- * notice, a reminder) changes nothing. A `RUNNING` result with no task id still answers its call,
- * which then waits for the next `PLANNER_RESPONSE` or `null` like an unanswered one.
- *
- * Times. A tool starts at its `PLANNER_RESPONSE`'s `created_at` and ends at the `created_at` of
- * the record that finished it. That end is approximate. Observed on Antigravity CLI: three results
- * of one response carried the same `created_at`, so a `GENERIC`'s time is not its completion
- * time.
+ * Status. A call is `running` until its result. `INVALID`, `ERROR`, and `CANCELED` make it
+ * `error`. `DONE` makes it `error` when a finite non-zero `exit_code` is present, and `completed`
+ * otherwise. `RUNNING` keeps it `running` as a background task; its content holds
+ * `running as a background task with task id: <id>` (running to the first whitespace character).
+ * A later `SYSTEM_MESSAGE` holding `Task id "<id>" finished` closes it as `error` if the body
+ * reports a non-zero exit code (`Command exited with code <N>.` / `The command exited with code
+ * <N>.`) and `completed` otherwise; `Task id "<id>" was canceled` closes it as `error`.
  *
  * Bounds. Everything the fold keeps is persisted and reloaded on every render from untrusted
- * input, so it keeps only the newest `TOOLS_DISPLAY_MAX` tools, each with its pending task id, and
- * the latest response's step index and call and result counts. A pending task id leaves with its
- * tool, so a backgrounded call whose completion is never seen stays `running` until it is no longer
- * among the newest `TOOLS_DISPLAY_MAX`.
+ * input, so retained tools (`TOOLS_DISPLAY_MAX`), todos (`TODOS_MAX`), skills, and MCP server
+ * sets (`SESSION_LIST_MAX`) are strictly bounded and validated on revive.
  */
 
 import path from "node:path";
@@ -73,12 +62,27 @@ import {
 import { scanTranscript } from "./transcriptCursor";
 import type { TranscriptCursorOptions } from "./transcriptCursor";
 import type { TranscriptInterpreter } from "./transcriptInterpreter";
-import type { ActivityStatus, ToolEntry } from "./types";
+import { emptySessionInfo } from "./types";
+import type {
+  ActivityStatus,
+  SessionInfo,
+  SessionTokenUsage,
+  TodoItem,
+  TodoStatus,
+  ToolEntry,
+} from "./types";
 
-/** One retained call: the published entry, and the background task id it still waits on. */
+const TODOS_MAX = 64;
+const SESSION_LIST_MAX = 64;
+const BACKGROUND_TASK_MARKER = "running as a background task with task id: ";
+const SKILL_PATH_PATTERN = /(?:^|[/\\])skills[/\\]([^/\\]+)[/\\]SKILL\.md$/iu;
+const TASK_EXIT_CODE_PATTERN = /(?:Command|The command) exited with code (-?\d+)\./gu;
+
+/** One retained call: the published entry, optional background task id, and MCP server name. */
 interface KeptCall {
   entry: ToolEntry;
   taskId?: string;
+  mcpServer?: string;
 }
 
 /** The latest `PLANNER_RESPONSE`: its step index, how many calls it made, how many are answered. */
@@ -93,15 +97,39 @@ interface AntigravityScanState {
   calls: Array<KeptCall>;
   /** Null before any response, and after a gap until the next one: no result pairs then. */
   pairing: Pairing | null;
+  /** Latest step checklist published via `update_steps`, bounded to `TODOS_MAX`. */
+  todos: Array<TodoItem>;
+  /** Distinct skill names read from `.../skills/<name>/SKILL.md`, bounded to `SESSION_LIST_MAX`. */
+  skills: Array<string>;
+  /** Distinct MCP server names invoked via `call_mcp_tool`, bounded to `SESSION_LIST_MAX`. */
+  mcpServers: Array<string>;
+  /** MCP servers whose most recent call failed, bounded to `SESSION_LIST_MAX`. */
+  mcpErrors: Array<string>;
+  /** Number of `CHECKPOINT` compaction records observed. */
+  compactions: number;
+  /** Cumulative token usage across `PLANNER_RESPONSE` records. */
+  tokens: SessionTokenUsage;
 }
 
 function freshState(): AntigravityScanState {
-  return { calls: [], pairing: null };
+  return {
+    calls: [],
+    pairing: null,
+    todos: [],
+    skills: [],
+    mcpServers: [],
+    mcpErrors: [],
+    compactions: 0,
+    tokens: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+    },
+  };
 }
 
 type TranscriptRecord = Readonly<Record<string, unknown>>;
-
-const BACKGROUND_TASK_MARKER = "running as a background task with task id: ";
 
 function parseRecord(line: string): TranscriptRecord | null {
   let value: unknown;
@@ -119,33 +147,188 @@ function recordTime(record: TranscriptRecord, now: Date): Date {
   return new Date(Number.isNaN(parsed) ? now.getTime() : parsed);
 }
 
-function isStepIndex(value: unknown): value is number {
+function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /**
- * A `run_command` call's target: its `CommandLine` arg, which agy writes JSON-encoded like every
- * arg value, decoded and clipped as Claude's `Bash` command is. Every other tool has none, and so
- * does a `CommandLine` that does not decode to a string (a pruned record can cut it).
+ * Decode one argument value from a `tool_calls[].args` object. Antigravity CLI writes every arg
+ * value JSON-encoded as a string (e.g. `"\"bun test\""` or `"[{\"title\":\"...\"}]"`). A pruned
+ * string that does not parse as JSON yields `undefined`. Non-string values pass through as-is.
  */
-function commandTarget(name: string, args: unknown): string | undefined {
-  if (name !== "run_command" || typeof args !== "object" || args === null) {
+function decodeArg(args: unknown, key: string): unknown {
+  if (typeof args !== "object" || args === null) {
     return undefined;
   }
-  const encoded = (args as Record<string, unknown>).CommandLine;
-  if (typeof encoded !== "string") {
+  const raw = (args as Record<string, unknown>)[key];
+  if (raw === undefined) {
     return undefined;
   }
-  let decoded: unknown;
+  if (typeof raw !== "string") {
+    return raw;
+  }
   try {
-    decoded = JSON.parse(encoded);
+    return JSON.parse(raw);
   } catch {
     return undefined;
   }
-  if (typeof decoded !== "string") {
-    return undefined;
+}
+
+function decodeArgString(args: unknown, key: string): string | undefined {
+  const decoded = decodeArg(args, key);
+  return typeof decoded === "string" ? decoded : undefined;
+}
+
+/** Decoded metadata extracted from one Antigravity tool call in a single pass. */
+interface AntigravityToolCallFacts {
+  readonly target?: string;
+  readonly todos?: Array<TodoItem>;
+  readonly skillName?: string;
+  readonly mcpServer?: string;
+}
+
+/**
+ * Extract display target and session-level metadata (todos, skills, MCP server) for one
+ * Antigravity tool call, decoding each JSON-encoded argument at most once.
+ */
+function inspectAntigravityToolCall(name: string, args: unknown): AntigravityToolCallFacts {
+  switch (name) {
+    case "run_command": {
+      const commandLine = decodeArgString(args, "CommandLine");
+      return {
+        target:
+          commandLine === undefined
+            ? undefined
+            : normalizeActivityName(clipCommandTarget(commandLine)),
+      };
+    }
+    case "read_file": {
+      const filePath =
+        decodeArgString(args, "Path") ??
+        decodeArgString(args, "TargetFile") ??
+        decodeArgString(args, "AbsolutePath");
+      const skillMatch = filePath ? SKILL_PATH_PATTERN.exec(filePath) : null;
+      const skillName = skillMatch ? normalizeActivityName(skillMatch[1]) : undefined;
+      return {
+        target: normalizeActivityName(filePath),
+        ...(skillName === undefined ? {} : { skillName }),
+      };
+    }
+    case "edit_file":
+    case "write_file":
+    case "view_file":
+    case "write_to_file":
+    case "replace_file_content": {
+      const filePath =
+        decodeArgString(args, "Path") ??
+        decodeArgString(args, "TargetFile") ??
+        decodeArgString(args, "AbsolutePath");
+      return { target: normalizeActivityName(filePath) };
+    }
+    case "search_web":
+      return { target: normalizeActivityName(decodeArgString(args, "query")) };
+    case "grep_search":
+      return { target: normalizeActivityName(decodeArgString(args, "Query")) };
+    case "list_dir":
+      return { target: normalizeActivityName(decodeArgString(args, "DirectoryPath")) };
+    case "find_by_name":
+      return {
+        target: normalizeActivityName(
+          decodeArgString(args, "Pattern") ?? decodeArgString(args, "SearchDirectory"),
+        ),
+      };
+    case "invoke_subagent":
+      return {
+        target: normalizeActivityName(
+          decodeArgString(args, "Role") ?? decodeArgString(args, "TypeName"),
+        ),
+      };
+    case "call_mcp_tool": {
+      const rawServer = decodeArgString(args, "ServerName");
+      const tool = decodeArgString(args, "ToolName");
+      const mcpServer = normalizeActivityName(rawServer);
+      const target =
+        rawServer && tool
+          ? normalizeActivityName(`${rawServer}/${tool}`)
+          : normalizeActivityName(tool ?? rawServer);
+      return {
+        ...(target === undefined ? {} : { target }),
+        ...(mcpServer === undefined ? {} : { mcpServer }),
+      };
+    }
+    case "manage_task":
+      return { target: normalizeActivityName(decodeArgString(args, "Action")) };
+    case "update_steps": {
+      const todos = parseUpdateSteps(args);
+      return todos === null ? {} : { todos };
+    }
+    default:
+      return {};
   }
-  return normalizeActivityName(clipCommandTarget(decoded));
+}
+
+function normalizeAntigravityStepStatus(status: unknown): TodoStatus | null {
+  if (typeof status !== "string") {
+    return null;
+  }
+  switch (status) {
+    case "pending":
+    case "failed":
+      return "pending";
+    case "in_progress":
+      return "in_progress";
+    case "done":
+    case "skipped":
+    case "completed":
+      return "completed";
+    default:
+      return null;
+  }
+}
+
+function parseUpdateSteps(args: unknown): Array<TodoItem> | null {
+  const steps = decodeArg(args, "steps");
+  if (!Array.isArray(steps)) {
+    return null;
+  }
+  const todos: Array<TodoItem> = [];
+  for (const item of steps) {
+    if (todos.length >= TODOS_MAX) {
+      break;
+    }
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const { title, status } = item as Record<string, unknown>;
+    const content = normalizeActivityName(title);
+    const normalizedStatus = normalizeAntigravityStepStatus(status);
+    if (content && normalizedStatus) {
+      todos.push({ content, status: normalizedStatus });
+    }
+  }
+  return todos;
+}
+
+function addDistinctBounded(list: Array<string>, value: string): void {
+  if (list.includes(value) || list.length >= SESSION_LIST_MAX) {
+    return;
+  }
+  list.push(value);
+}
+
+function recordMcpOutcome(
+  state: AntigravityScanState,
+  server: string,
+  status: ActivityStatus,
+): void {
+  if (status === "error") {
+    addDistinctBounded(state.mcpErrors, server);
+  } else if (status === "completed") {
+    const index = state.mcpErrors.indexOf(server);
+    if (index >= 0) {
+      state.mcpErrors.splice(index, 1);
+    }
+  }
 }
 
 /** The task id a `RUNNING` result's content names, or undefined when it names none. */
@@ -161,18 +344,38 @@ function backgroundTaskId(content: unknown): string | undefined {
   return id || undefined;
 }
 
-function finish(call: KeptCall, status: ActivityStatus, at: Date): void {
+function finish(
+  state: AntigravityScanState,
+  call: KeptCall,
+  status: ActivityStatus,
+  at: Date,
+): void {
   call.entry.status = status;
   call.entry.endTime = at;
   delete call.taskId;
+  if (call.mcpServer !== undefined) {
+    recordMcpOutcome(state, call.mcpServer, status);
+  }
 }
 
 /** Close every call still waiting on a result; a call waiting on a background task stays. */
 function closeUnanswered(state: AntigravityScanState, at: Date): void {
   for (const call of state.calls) {
     if (call.entry.status === "running" && call.taskId === undefined) {
-      finish(call, "completed", at);
+      finish(state, call, "completed", at);
     }
+  }
+}
+
+function accumulateTokens(tokens: SessionTokenUsage, record: TranscriptRecord): void {
+  if (isNonNegativeInt(record.input_tokens)) {
+    tokens.inputTokens += record.input_tokens;
+  }
+  if (isNonNegativeInt(record.output_tokens)) {
+    tokens.outputTokens += record.output_tokens;
+  }
+  if (isNonNegativeInt(record.cache_read_tokens)) {
+    tokens.cacheReadTokens += record.cache_read_tokens;
   }
 }
 
@@ -181,17 +384,18 @@ function applyPlannerResponse(
   record: TranscriptRecord,
   at: Date,
 ): void {
+  accumulateTokens(state.tokens, record);
   const toolCalls = record.tool_calls ?? [];
   if (!Array.isArray(toolCalls)) {
     return;
   }
   const step = record.step_index;
-  if (toolCalls.length > 0 && !isStepIndex(step)) {
+  if (toolCalls.length > 0 && !isNonNegativeInt(step)) {
     return;
   }
 
   closeUnanswered(state, at);
-  state.pairing = { step: isStepIndex(step) ? step : 0, calls: toolCalls.length, answered: 0 };
+  state.pairing = { step: isNonNegativeInt(step) ? step : 0, calls: toolCalls.length, answered: 0 };
   for (const [index, call] of toolCalls.entries()) {
     if (typeof call !== "object" || call === null) {
       continue;
@@ -200,7 +404,16 @@ function applyPlannerResponse(
     if (typeof name !== "string") {
       continue;
     }
-    const target = commandTarget(name, args);
+    const { target, todos, skillName, mcpServer } = inspectAntigravityToolCall(name, args);
+    if (todos !== undefined) {
+      state.todos = todos;
+    }
+    if (skillName !== undefined) {
+      addDistinctBounded(state.skills, skillName);
+    }
+    if (mcpServer !== undefined) {
+      addDistinctBounded(state.mcpServers, mcpServer);
+    }
     state.calls.push({
       entry: {
         id: `${state.pairing.step}:${index + 1}`,
@@ -209,6 +422,7 @@ function applyPlannerResponse(
         status: "running",
         startTime: at,
       },
+      ...(mcpServer === undefined ? {} : { mcpServer }),
     });
     if (state.calls.length > TOOLS_DISPLAY_MAX) {
       state.calls.shift();
@@ -234,7 +448,9 @@ function applyResult(state: AntigravityScanState, record: TranscriptRecord, at: 
   }
   switch (status) {
     case "INVALID":
-      finish(call, "error", at);
+    case "ERROR":
+    case "CANCELED":
+      finish(state, call, "error", at);
       return;
     case "RUNNING": {
       const taskId = backgroundTaskId(record.content);
@@ -243,9 +459,25 @@ function applyResult(state: AntigravityScanState, record: TranscriptRecord, at: 
       }
       return;
     }
-    default:
-      finish(call, "completed", at);
+    default: {
+      const exitCode = record.exit_code;
+      const failed = typeof exitCode === "number" && Number.isFinite(exitCode) && exitCode !== 0;
+      finish(state, call, failed ? "error" : "completed", at);
+    }
   }
+}
+
+/**
+ * Whether the final exit-code status line in a `SYSTEM_MESSAGE` reports a non-zero exit code.
+ * Taking the last match avoids mistaking command output that mentions an exit line for the
+ * trailing status line appended by Antigravity.
+ */
+function systemTaskExitFailed(content: string): boolean {
+  let lastCode: number | undefined;
+  for (const match of content.matchAll(TASK_EXIT_CODE_PATTERN)) {
+    lastCode = Number(match[1]);
+  }
+  return lastCode !== undefined && Number.isFinite(lastCode) && lastCode !== 0;
 }
 
 function applySystemMessage(state: AntigravityScanState, record: TranscriptRecord, at: Date): void {
@@ -254,8 +486,13 @@ function applySystemMessage(state: AntigravityScanState, record: TranscriptRecor
     return;
   }
   for (const call of state.calls) {
-    if (call.taskId !== undefined && content.includes(`Task id "${call.taskId}" finished`)) {
-      finish(call, "completed", at);
+    if (call.taskId === undefined) {
+      continue;
+    }
+    if (content.includes(`Task id "${call.taskId}" finished`)) {
+      finish(state, call, systemTaskExitFailed(content) ? "error" : "completed", at);
+    } else if (content.includes(`Task id "${call.taskId}" was canceled`)) {
+      finish(state, call, "error", at);
     }
   }
 }
@@ -279,6 +516,9 @@ function applyRecord(state: AntigravityScanState, line: string | null, now: Date
       return;
     case "SYSTEM_MESSAGE":
       applySystemMessage(state, record, recordTime(record, now));
+      return;
+    case "CHECKPOINT":
+      state.compactions += 1;
   }
 }
 
@@ -292,17 +532,24 @@ interface SerializedCall {
   startTime: string;
   endTime?: string;
   taskId?: string;
+  mcpServer?: string;
 }
 
 interface SerializedState {
   calls: Array<SerializedCall>;
   /** `[step, calls, answered]`, or null. */
   pairing: [number, number, number] | null;
+  todos: Array<TodoItem>;
+  skills: Array<string>;
+  mcpServers: Array<string>;
+  mcpErrors: Array<string>;
+  compactions: number;
+  tokens: SessionTokenUsage;
 }
 
 function serializeState(state: AntigravityScanState): SerializedState {
   return {
-    calls: state.calls.map(({ entry, taskId }) => ({
+    calls: state.calls.map(({ entry, taskId, mcpServer }) => ({
       id: entry.id,
       name: entry.name,
       ...(entry.target === undefined ? {} : { target: entry.target }),
@@ -310,12 +557,20 @@ function serializeState(state: AntigravityScanState): SerializedState {
       startTime: entry.startTime.toISOString(),
       ...(entry.endTime === undefined ? {} : { endTime: entry.endTime.toISOString() }),
       ...(taskId === undefined ? {} : { taskId }),
+      ...(mcpServer === undefined ? {} : { mcpServer }),
     })),
     pairing: state.pairing && [state.pairing.step, state.pairing.calls, state.pairing.answered],
+    todos: state.todos.map((todo) => ({ ...todo })),
+    skills: [...state.skills],
+    mcpServers: [...state.mcpServers],
+    mcpErrors: [...state.mcpErrors],
+    compactions: state.compactions,
+    tokens: { ...state.tokens },
   };
 }
 
 const STATUSES: ReadonlySet<unknown> = new Set(["running", "completed", "error"]);
+const TODO_STATUSES: ReadonlySet<unknown> = new Set(["pending", "in_progress", "completed"]);
 
 function reviveDate(value: unknown): Date | null {
   if (typeof value !== "string") {
@@ -333,7 +588,10 @@ function reviveCall(raw: unknown): KeptCall | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
-  const { id, name, target, status, startTime, endTime, taskId } = raw as Record<string, unknown>;
+  const { id, name, target, status, startTime, endTime, taskId, mcpServer } = raw as Record<
+    string,
+    unknown
+  >;
   const start = reviveDate(startTime);
   const end = endTime === undefined ? undefined : reviveDate(endTime);
   if (
@@ -344,7 +602,8 @@ function reviveCall(raw: unknown): KeptCall | null {
     !start ||
     end === null ||
     !optionalString(taskId) ||
-    (taskId !== undefined && status !== "running")
+    (taskId !== undefined && status !== "running") ||
+    !optionalString(mcpServer)
   ) {
     return null;
   }
@@ -356,18 +615,73 @@ function reviveCall(raw: unknown): KeptCall | null {
     startTime: start,
     ...(end === undefined ? {} : { endTime: end }),
   };
-  return taskId === undefined ? { entry } : { entry, taskId: taskId as string };
+  return {
+    entry,
+    ...(taskId === undefined ? {} : { taskId: taskId as string }),
+    ...(mcpServer === undefined ? {} : { mcpServer: mcpServer as string }),
+  };
 }
 
 function revivePairing(raw: unknown): Pairing | null | undefined {
   if (raw === null) {
     return null;
   }
-  if (!Array.isArray(raw) || raw.length !== 3 || !raw.every(isStepIndex)) {
+  if (!Array.isArray(raw) || raw.length !== 3 || !raw.every(isNonNegativeInt)) {
     return undefined;
   }
   const [step, calls, answered] = raw as [number, number, number];
   return { step, calls, answered };
+}
+
+function reviveStringList(raw: unknown, max: number): Array<string> | null {
+  if (!Array.isArray(raw) || raw.length > max) {
+    return null;
+  }
+  const result: Array<string> = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item === "") {
+      return null;
+    }
+    result.push(item);
+  }
+  return result;
+}
+
+function reviveTodos(raw: unknown): Array<TodoItem> | null {
+  if (!Array.isArray(raw) || raw.length > TODOS_MAX) {
+    return null;
+  }
+  const todos: Array<TodoItem> = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      return null;
+    }
+    const { content, status } = item as Record<string, unknown>;
+    if (typeof content !== "string" || content === "" || !TODO_STATUSES.has(status)) {
+      return null;
+    }
+    todos.push({ content, status: status as TodoStatus });
+  }
+  return todos;
+}
+
+function reviveTokens(raw: unknown): SessionTokenUsage | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } = raw as Record<
+    string,
+    unknown
+  >;
+  if (
+    !isNonNegativeInt(inputTokens) ||
+    !isNonNegativeInt(outputTokens) ||
+    !isNonNegativeInt(cacheCreationTokens) ||
+    !isNonNegativeInt(cacheReadTokens)
+  ) {
+    return null;
+  }
+  return { inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens };
 }
 
 /** Rebuild state from {@link serializeState}'s output, or null when `raw` is not that shape. */
@@ -375,12 +689,25 @@ function reviveState(raw: unknown): AntigravityScanState | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
-  const { calls, pairing } = raw as Record<string, unknown>;
-  if (!Array.isArray(calls) || calls.length > TOOLS_DISPLAY_MAX) {
+  const { calls, pairing, todos, skills, mcpServers, mcpErrors, compactions, tokens } =
+    raw as Record<string, unknown>;
+  if (!Array.isArray(calls) || calls.length > TOOLS_DISPLAY_MAX || !isNonNegativeInt(compactions)) {
     return null;
   }
   const revivedPairing = revivePairing(pairing);
-  if (revivedPairing === undefined) {
+  const revivedTodos = reviveTodos(todos);
+  const revivedSkills = reviveStringList(skills, SESSION_LIST_MAX);
+  const revivedMcpServers = reviveStringList(mcpServers, SESSION_LIST_MAX);
+  const revivedMcpErrors = reviveStringList(mcpErrors, SESSION_LIST_MAX);
+  const revivedTokens = reviveTokens(tokens);
+  if (
+    revivedPairing === undefined ||
+    revivedTodos === null ||
+    revivedSkills === null ||
+    revivedMcpServers === null ||
+    revivedMcpErrors === null ||
+    revivedTokens === null
+  ) {
     return null;
   }
   const revivedCalls: Array<KeptCall> = [];
@@ -391,22 +718,35 @@ function reviveState(raw: unknown): AntigravityScanState | null {
     }
     revivedCalls.push(revived);
   }
-  return { calls: revivedCalls, pairing: revivedPairing };
+  return {
+    calls: revivedCalls,
+    pairing: revivedPairing,
+    todos: revivedTodos,
+    skills: revivedSkills,
+    mcpServers: revivedMcpServers,
+    mcpErrors: revivedMcpErrors,
+    compactions,
+    tokens: revivedTokens,
+  };
 }
 
-/** What Antigravity's interpreter finalizes a scan into: the tools, without the cursor's verdict. */
+/** What Antigravity's interpreter finalizes a scan into, without the cursor's verdict. */
 interface AntigravityTranscriptReading {
   /** The newest calls, oldest first, at most `TOOLS_DISPLAY_MAX`. */
   tools: Array<ToolEntry>;
+  /** Latest step checklist published via `update_steps`. */
+  todos: Array<TodoItem>;
+  /** Session-level facts folded from the same transcript pass. */
+  session: SessionInfo;
 }
 
 /**
  * What one call to {@link scanAntigravityTranscript} saw. `caughtUp` means what it means for
  * Claude's scan (`ClaudeTranscriptScan` in `src/session/claudeTranscript.ts`): until it holds,
- * `tools` describe only the file's head. With no transcript to scan, `tools` is empty and
+ * readings describe only the file's head. With no transcript to scan, readings are empty and
  * `caughtUp` is true.
  */
-interface AntigravityTranscriptScan extends AntigravityTranscriptReading {
+export interface AntigravityTranscriptScan extends AntigravityTranscriptReading {
   caughtUp: boolean;
 }
 
@@ -422,7 +762,7 @@ export function antigravityTranscriptInterpreter(): TranscriptInterpreter<
 > {
   const { name, ownerTtlMs } = READINGS.antigravityTranscriptScan;
   return {
-    reading: { name, ownerTtlMs, version: 1 },
+    reading: { name, ownerTtlMs, version: 2 },
     initial: freshState,
     apply: applyRecord,
     beforePublish: () => {},
@@ -430,6 +770,15 @@ export function antigravityTranscriptInterpreter(): TranscriptInterpreter<
     revive: reviveState,
     finalize: (state) => ({
       tools: state.calls.map(({ entry }) => ({ ...entry })),
+      todos: state.todos.map((todo) => ({ ...todo })),
+      session: {
+        ...emptySessionInfo(),
+        skills: [...state.skills],
+        mcpServers: [...state.mcpServers],
+        mcpErrors: [...state.mcpErrors],
+        compactions: state.compactions,
+        tokens: { ...state.tokens },
+      },
     }),
   };
 }
@@ -439,10 +788,10 @@ const CONVERSATION_ID = /^[A-Za-z0-9-]+$/u;
 
 /**
  * Where Antigravity keeps a conversation's compact transcript, under the app data directory
- * `antigravityDefinition.settingsPath` (`src/install/antigravity.ts`) and `resolveMcpCount`
- * (`src/workspace/workspaceContext.ts`) use. Null without a home directory, or for an id that
- * could leave `brain/` or is empty, as the docs (https://antigravity.google/docs/cli/statusline,
- * "Available JSON fields") give it before the first conversation starts.
+ * `antigravityDefinition.settingsPath` (`src/install/antigravity.ts`) uses. Null without a home
+ * directory, or for an id that could leave `brain/` or is empty, as the docs
+ * (https://antigravity.google/docs/cli/statusline, "Available JSON fields") give it before the
+ * first conversation starts.
  *
  * The docs' example points `transcript_path` under `~/.gemini/antigravity/brain/`, but the file is
  * observed under
@@ -466,7 +815,8 @@ function appDataTranscriptPath(
 }
 
 /**
- * Read an Antigravity conversation's tools, on the same per-call budget as Claude's scan.
+ * Read an Antigravity conversation's tools, todos, and session summary, on the same per-call
+ * budget as Claude's scan.
  *
  * The transcript is the payload's `transcript_path` when that is a file. Otherwise it is the app
  * data copy named by `conversation_id`, at {@link appDataTranscriptPath}. With neither, nothing is
@@ -485,5 +835,7 @@ export function scanAntigravityTranscript(
       scan = scanTranscript(interpreter, fallback, options);
     }
   }
-  return scan ? { ...scan.reading, caughtUp: scan.caughtUp } : { tools: [], caughtUp: true };
+  return scan
+    ? { ...scan.reading, caughtUp: scan.caughtUp }
+    : { tools: [], todos: [], session: emptySessionInfo(), caughtUp: true };
 }

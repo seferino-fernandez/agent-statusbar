@@ -15,7 +15,7 @@ import type { WidgetDescriptor } from "../config/types";
 import { descriptorColor } from "../config/colorTokens";
 import type { ColorTokenSource } from "../config/colorTokens";
 import type { GitStatus } from "../workspace/gitStatus";
-import type { Activity, SessionInfo } from "../session/types";
+import type { Activity, SessionInfo, SessionMeta } from "../session/types";
 import type { HudSnapshot } from "../providers/snapshot";
 import type { TextStyle } from "../text/styled";
 import type { IconSlot, ThemeSlot } from "../themes/slots";
@@ -32,6 +32,8 @@ import type { Tone, WidgetRenderer } from "./types";
 export interface WidgetReadings {
   activity?: Activity;
   session?: SessionInfo;
+  /** Transcript-derived session metadata (`permissionMode`, `sessionName`, `outputTokensPerSec`). */
+  sessionMeta?: SessionMeta;
   workspace?: WorkspaceInfo;
   gitBranch?: string;
   gitStatus?: GitStatus | null;
@@ -55,6 +57,7 @@ export type WidgetDataNeed = keyof WidgetReadings;
 export const WIDGET_DATA_NEEDS = [
   "activity",
   "session",
+  "sessionMeta",
   "workspace",
   "gitBranch",
   "gitStatus",

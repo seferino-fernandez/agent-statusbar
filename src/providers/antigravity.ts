@@ -28,11 +28,11 @@ type QuotaFamily = "gemini" | "3p";
 /**
  * Antigravity meters Gemini models and every other ("third-party") model in separate quota
  * families, each with its own 5-hour and weekly bucket. The family follows from the running model
- * alone: a model whose id or display name says `gemini` draws on the `gemini-*` buckets, and any
- * other model on the `3p-*` buckets. A model whose id and display name are both empty or only
- * whitespace is unknown and binds no family: there is no evidence which buckets it draws on, so it
- * draws on none. Kept private because bucket ids are an Antigravity wire concern, not a domain
- * vocabulary.
+ * alone: a model whose id or display name says `gemini` or `orchestrator` draws on the `gemini-*`
+ * buckets, and any other model on the `3p-*` buckets. A model whose id and display name are both
+ * empty or only whitespace is unknown and binds no family: there is no evidence which buckets it
+ * draws on, so it draws on none. Kept private because bucket ids are an Antigravity wire concern,
+ * not a domain vocabulary.
  */
 function quotaFamily(
   model: { readonly id?: string; readonly displayName?: string } | undefined,
@@ -43,7 +43,12 @@ function quotaFamily(
   if (names.length === 0) {
     return undefined;
   }
-  return names.some((name) => name.toLowerCase().includes("gemini")) ? "gemini" : "3p";
+  return names.some((name) => {
+    const lower = name.toLowerCase();
+    return lower.includes("gemini") || lower.includes("orchestrator");
+  })
+    ? "gemini"
+    : "3p";
 }
 
 function resetTimestamp(bucket: WireObject, nowMs: number): number | undefined {
@@ -239,7 +244,7 @@ function state(raw: string): string {
       return "Error";
     default:
       // A state Antigravity adds after these is shown title-cased rather than dropped.
-      return title(raw);
+      return title(raw.replaceAll("_", " "));
   }
 }
 

@@ -232,7 +232,15 @@ test("WorkspaceContextEngine counts markdown files in the rules directories", ()
     fs.mkdirSync(githubRulesDir, { recursive: true });
     fs.writeFileSync(path.join(githubRulesDir, "rule3.md"), "# Rule 3");
 
-    expect(new WorkspaceContextEngine().inspect(tmpDir, "claude").rulesCount).toBe(3);
+    const agentsRulesDir = path.join(tmpDir, ".agents", "rules");
+    fs.mkdirSync(agentsRulesDir, { recursive: true });
+    fs.writeFileSync(path.join(agentsRulesDir, "rule4.md"), "# Rule 4");
+
+    const agentRulesDir = path.join(tmpDir, ".agent", "rules");
+    fs.mkdirSync(agentRulesDir, { recursive: true });
+    fs.writeFileSync(path.join(agentRulesDir, "rule5.md"), "# Rule 5");
+
+    expect(new WorkspaceContextEngine().inspect(tmpDir, "claude").rulesCount).toBe(5);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -254,11 +262,11 @@ test("WorkspaceContextEngine counts active hooks, excluding samples and disabled
   }
 });
 
-test("the MCP count with no cwd is Antigravity's settings file, read through the engine", () => {
+test("the MCP count with no cwd reads Antigravity's global mcp_config.json and skips disabled servers", () => {
   const runtime = new MockPlatformRuntime();
   runtime.writeFileSync(
-    "/mock/home/.gemini/antigravity-cli/settings.json",
-    JSON.stringify({ mcpServers: { a: {}, b: {} } }),
+    "/mock/home/.gemini/config/mcp_config.json",
+    JSON.stringify({ mcpServers: { a: {}, b: {}, off: { disabled: true } } }),
   );
   const engine = new WorkspaceContextEngine(runtime);
 
@@ -266,17 +274,23 @@ test("the MCP count with no cwd is Antigravity's settings file, read through the
   expect(engine.inspect("", "claude").mcpCount).toBe(0);
 });
 
-test("the MCP settings read is this module's own, with no shared memo in between", () => {
+test("the MCP config read merges global and workspace .agents/mcp_config.json without a shared memo", () => {
   const runtime = new MockPlatformRuntime();
-  const settingsPath = "/mock/home/.gemini/antigravity-cli/settings.json";
-  runtime.writeFileSync(settingsPath, JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }));
+  const globalPath = "/mock/home/.gemini/config/mcp_config.json";
+  const workspacePath = "/workspace/.agents/mcp_config.json";
+  runtime.mkdirSync("/workspace/.agents", { recursive: true });
+  runtime.writeFileSync(globalPath, JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }));
+  runtime.writeFileSync(
+    workspacePath,
+    JSON.stringify({ mcpServers: { b: { disabled: true }, d: {} } }),
+  );
   const engine = new WorkspaceContextEngine(runtime);
 
-  expect(engine.inspect("", "antigravity").mcpCount).toBe(3);
+  // Global a, c + workspace d; workspace disables b.
+  expect(engine.inspect("/workspace", "antigravity").mcpCount).toBe(3);
 
-  // The same file, changed, reports its new count: no process-global memo sits between the engine
-  // and the settings file to serve the stale one.
-  runtime.writeFileSync(settingsPath, JSON.stringify({ mcpServers: { a: {} } }));
+  // Changing the file is immediately reflected: no process-global memo sits in between.
+  runtime.writeFileSync(globalPath, JSON.stringify({ mcpServers: { a: {} } }));
   expect(engine.inspect("", "antigravity").mcpCount).toBe(1);
 });
 
@@ -285,7 +299,7 @@ test("one engine reports each provider's own MCP count for the same cwd", () => 
   const runtime = new MockPlatformRuntime();
   runtime.mkdirSync("/workspace", { recursive: true });
   runtime.writeFileSync(
-    "/mock/home/.gemini/antigravity-cli/settings.json",
+    "/mock/home/.gemini/config/mcp_config.json",
     JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }),
   );
   const engine = new WorkspaceContextEngine(runtime);
@@ -330,11 +344,11 @@ test("registry render includes workspace context line when non-zero items exist"
     const rulesDir = path.join(tmpDir, ".gemini", "rules");
     fs.mkdirSync(rulesDir, { recursive: true });
     fs.writeFileSync(path.join(rulesDir, "test.md"), "# Test");
-    // Antigravity's own settings file is the MCP source; the home directory is the temp dir, so the
+    // Antigravity's MCP config is the MCP source; the home directory is the temp dir, so the
     // real one is never read.
-    fs.mkdirSync(path.join(tmpDir, ".gemini", "antigravity-cli"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".gemini", "config"), { recursive: true });
     fs.writeFileSync(
-      path.join(tmpDir, ".gemini", "antigravity-cli", "settings.json"),
+      path.join(tmpDir, ".gemini", "config", "mcp_config.json"),
       JSON.stringify({ mcpServers: { search: {} } }),
     );
     const runtime = withRuntime(new BunRuntimeAdapter(), { homedir: () => tmpDir });

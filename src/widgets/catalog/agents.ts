@@ -1,3 +1,4 @@
+import { isActiveAgentStatus } from "../../session/types";
 import type { AgentEntry } from "../../session/types";
 import { duration, shortModelName, SUBAGENT_STATUSES, truncate } from "../../text/format";
 import { concat, text } from "../../text/styled";
@@ -39,16 +40,16 @@ export default defineWidget({
       return [];
     }
 
-    const runningAgents = activity.agents.filter((agent) => agent.status === "running");
+    const activeAgents = activity.agents.filter((agent) => isActiveAgentStatus(agent.status));
     const recentCompleted = activity.agents
-      .filter((agent) => agent.status === "completed")
+      .filter((agent) => !isActiveAgentStatus(agent.status))
       .slice(-MAX_RECENT_COMPLETED_AGENTS);
     const seen = new Set<string>();
-    // Running agents lead and the limit keeps the head, so a finished agent never displaces
-    // one still running. A `+n more` entry counts the candidates the limit cuts; the finished
-    // agents `MAX_RECENT_COMPLETED_AGENTS` already dropped are not candidates. `limit = 0`
+    // Active agents lead and the limit keeps the head, so a finished agent never displaces
+    // one still running or waiting. A `+n more` entry counts the candidates the limit cuts; the
+    // finished agents `MAX_RECENT_COMPLETED_AGENTS` already dropped are not candidates. `limit = 0`
     // returns before the entry is built, so it shows nothing at all, not the entry alone.
-    const candidates = [...runningAgents, ...recentCompleted].filter((agent) => {
+    const candidates = [...activeAgents, ...recentCompleted].filter((agent) => {
       if (seen.has(agent.id)) {
         return false;
       }
@@ -65,16 +66,28 @@ export default defineWidget({
     const detail = ctx.detail;
     const prefix = ctx.glyph("subagents");
     const now = ctx.now;
-    const anyRunning = agents.some((agent) => agent.status === "running");
-    const marked = showDoneMarker(widget, anyRunning);
+    const anyActive = agents.some((agent) => isActiveAgentStatus(agent.status));
+    const marked = showDoneMarker(widget, anyActive);
     const entries: Array<StyledText> = agents.map((agent) => {
       // The glyphs are Format's status table; when a done marker is drawn is this widget's rule.
-      const glyph =
-        agent.status === "running"
-          ? SUBAGENT_STATUSES.running.glyph
-          : marked
-            ? SUBAGENT_STATUSES.done.glyph
-            : "";
+      let glyph: string;
+      switch (agent.status) {
+        case "running":
+          glyph = SUBAGENT_STATUSES.running.glyph;
+          break;
+        case "waiting":
+          glyph = SUBAGENT_STATUSES.waiting.glyph;
+          break;
+        case "failed":
+          glyph = SUBAGENT_STATUSES.failed.glyph;
+          break;
+        case "killed":
+          glyph = SUBAGENT_STATUSES.killed.glyph;
+          break;
+        case "completed":
+          glyph = marked ? SUBAGENT_STATUSES.done.glyph : "";
+          break;
+      }
       const marker = iconsEnabled && glyph ? `${glyph} ` : "";
       const type = safeActivityName(agent.type) ?? agent.type;
       const model = shortModelName(agent.model ?? "");

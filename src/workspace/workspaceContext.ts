@@ -1,14 +1,14 @@
 /**
  * `WorkspaceContextEngine`: what the working directory says about itself, in one bounded pass.
  *
- * The settings read is this module's own, so no process-global memo shared with other subsystems
+ * The MCP config read is this module's own, so no process-global memo shared with other subsystems
  * sits between the workspace scan and its data. Every directory listing is capped at
  * `WORKSPACE_SCAN.MAX_ENTRIES_PER_LISTING`, so one pathological directory cannot cost a status
  * line an unbounded number of syscalls.
  */
 
 import path from "node:path";
-import { antigravityAppDataDir } from "../providers/antigravityAppDataDir";
+import { antigravityConfigDir } from "../providers/antigravityAppDataDir";
 import { isPlainObject } from "../platform/primitives";
 import { getDefaultPlatformRuntime } from "../platform/platformRuntime";
 import type { PlatformRuntime } from "../platform/platformRuntime";
@@ -38,12 +38,13 @@ const MEMORY_FILE_CANDIDATES: Record<AgentType, ReadonlyArray<string>> = {
 };
 
 /**
- * Workspace metadata derived from bounded filesystem listings and the provider's MCP settings.
+ * Workspace metadata derived from bounded filesystem listings and Antigravity's MCP config files.
  *
  * The memory file is the first root file in the provider's own list. A missing or unreadable
  * workspace yields `null` for the memory file and zero filesystem counts.
- * The MCP count is Antigravity's settings file on Antigravity only; on Claude, and when that file
- * yields nothing, it is zero.
+ * The MCP count merges distinct server names from `~/.gemini/config/mcp_config.json` and
+ * `<workspace>/.agents/mcp_config.json` on Antigravity only; on Claude, and when neither file
+ * yields a server map, it is zero.
  */
 export interface WorkspaceInfo {
   memoryFile: string | null;
@@ -57,11 +58,12 @@ export interface WorkspaceInfo {
  *
  * The memory file is the first root file in the provider's own list.
  * An empty or unreadable workspace degrades filesystem-derived fields to `null` or zero. An
- * Antigravity inspection reads Antigravity's own settings for the MCP count and degrades to zero
- * when that file, its home directory, or a supported server map is absent; a Claude inspection
- * counts zero and reads no file. Every call scans: one render inspects once, so a reading kept
- * between calls would never be read again, and an engine both providers share holds no state
- * that could hand one provider's count to the other.
+ * Antigravity inspection merges distinct MCP server names across
+ * `~/.gemini/config/mcp_config.json` and `<workspace>/.agents/mcp_config.json` and degrades to
+ * zero when those files, the home directory, or a supported server map are absent; a Claude
+ * inspection counts zero and reads no MCP config file. Every call scans: one render inspects once,
+ * so a reading kept between calls would never be read again, and an engine both providers share
+ * holds no state that could hand one provider's count to the other.
  */
 export class WorkspaceContextEngine {
   private runtime: PlatformRuntime;
@@ -95,7 +97,7 @@ export class WorkspaceContextEngine {
       return {
         memoryFile: null,
         rulesCount: 0,
-        mcpCount: this.resolveMcpCount(provider),
+        mcpCount: this.resolveMcpCount(provider, ""),
         hooksCount: this.countGitHooks(owner),
       };
     }
@@ -116,7 +118,7 @@ export class WorkspaceContextEngine {
 
     const hooksCount = this.countGitHooks(repository);
 
-    const mcpCount = this.resolveMcpCount(provider);
+    const mcpCount = this.resolveMcpCount(provider, cwd);
 
     return {
       memoryFile,
@@ -148,6 +150,8 @@ export class WorkspaceContextEngine {
 
   private countRulesFromSet(cwd: string, rootSet: Set<string>): number {
     const ruleDirs = [
+      { folder: ".agents", sub: "rules" },
+      { folder: ".agent", sub: "rules" },
       { folder: ".gemini", sub: "rules" },
       { folder: ".github", sub: "rules" },
       { folder: ".claude", sub: "rules" },
@@ -229,32 +233,48 @@ export class WorkspaceContextEngine {
   }
 
   /**
-   * How many MCP servers this provider's session has: on Antigravity, the count in Antigravity's
-   * own settings file; on Claude, zero, without reading any file. That file describes Antigravity's
-   * servers, not Claude's, so it is never consulted for Claude.
-   *
-   * The disk read is this module's own, so workspace inspection does not quietly inherit cache
-   * state from an unrelated account.
+   * How many enabled MCP servers this provider's session has configured: on Antigravity, the
+   * merged enabled `mcpServers` entries across `~/.gemini/config/mcp_config.json` and
+   * `<workspace>/.agents/mcp_config.json` (workspace entries override global entries of the same
+   * name, and entries with `disabled: true` are excluded); on Claude, zero, without reading any
+   * file.
    */
-  private resolveMcpCount(provider: AgentType): number {
+  private resolveMcpCount(provider: AgentType, cwd: string): number {
     if (provider !== "antigravity") {
       return 0;
     }
 
-    try {
-      const appDataDir = antigravityAppDataDir(this.runtime);
-      if (!appDataDir) {
-        return 0;
+    const servers = new Map<string, boolean>();
+    const readServers = (configPath: string) => {
+      try {
+        const parsed: unknown = JSON.parse(this.runtime.readFileSync(configPath));
+        const mcps = isPlainObject(parsed) ? parsed.mcpServers : undefined;
+        if (!isPlainObject(mcps)) {
+          return;
+        }
+        for (const [name, entry] of Object.entries(mcps)) {
+          const disabled = isPlainObject(entry) && entry.disabled === true;
+          servers.set(name, !disabled);
+        }
+      } catch {
+        // Missing or unreadable config contributes no servers.
       }
-      const settingsPath = path.join(appDataDir, "settings.json");
-      const settings: unknown = JSON.parse(this.runtime.readFileSync(settingsPath));
-      const mcps = isPlainObject(settings) ? settings.mcpServers : undefined;
-      if (isPlainObject(mcps)) {
-        return Object.keys(mcps).length;
-      }
-      return 0;
-    } catch {
-      return 0;
+    };
+
+    const configDir = antigravityConfigDir(this.runtime);
+    if (configDir) {
+      readServers(path.join(configDir, "mcp_config.json"));
     }
+    if (cwd) {
+      readServers(path.join(cwd, ".agents", "mcp_config.json"));
+    }
+
+    let enabled = 0;
+    for (const isEnabled of servers.values()) {
+      if (isEnabled) {
+        enabled += 1;
+      }
+    }
+    return enabled;
   }
 }

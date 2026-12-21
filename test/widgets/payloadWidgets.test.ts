@@ -29,7 +29,7 @@ function createContext(
   return makeWidgetCtx({
     snapshot,
     config,
-    readings: { gitBranch: "main", activity, session: sessionInfo },
+    readings: { gitBranch: "main", activity, session: sessionInfo, sessionMeta: sessionInfo },
     cwd: snapshot.workspace?.currentDir || snapshot.cwd || "",
   });
 }

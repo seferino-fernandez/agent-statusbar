@@ -20,6 +20,7 @@
  * interface that no test pins and no provider promises. Fields here are HUD spellings of HUD facts.
  */
 
+import { isActiveAgentStatus } from "../session/types";
 import { closestName } from "../text/closestName";
 import {
   countdown,
@@ -306,8 +307,14 @@ export const TEMPLATE_FIELDS: Readonly<Record<string, TemplateField>> = Object.f
   },
   "activity.agents": {
     needs: ["activity"],
-    doc: "How many subagents are running right now.",
-    value: (ctx) => runningCount(ctx.readings.activity?.agents, "running"),
+    doc: "How many subagents are running or waiting right now.",
+    value: (ctx) =>
+      ctx.readings.activity?.agents === undefined
+        ? ""
+        : String(
+            ctx.readings.activity.agents.filter((agent) => isActiveAgentStatus(agent.status))
+              .length,
+          ),
   },
   "activity.todos": {
     needs: ["activity"],
@@ -317,12 +324,9 @@ export const TEMPLATE_FIELDS: Readonly<Record<string, TemplateField>> = Object.f
 });
 
 /**
- * Counts the entries in one activity list that are running.
- *
- * The running test is passed in rather than assumed because the three lists do not share one: a
- * tool and a subagent are `running`, a todo is `in_progress`, and those are the spellings the
- * `tools`, `agents` and `todos` widgets filter on. An absent reading is no answer rather than
- * zero running items, so it renders empty.
+ * Counts the entries in one activity list that match the active status (`running` for tools,
+ * `in_progress` for todos; agents use {@link isActiveAgentStatus} directly). An absent reading
+ * is no answer rather than zero items, so it renders empty.
  */
 function runningCount(
   entries: ReadonlyArray<{ readonly status?: string }> | undefined,
