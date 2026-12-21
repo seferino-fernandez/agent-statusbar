@@ -201,3 +201,32 @@ describe("git branch hyperlink", () => {
     expect(strip(linked)).toBe(strip(unlinked));
   });
 });
+
+describe("cwd hyperlink safety and cross-platform separators", () => {
+  test("does not emit OSC 8 for paths with control characters or lone surrogates", () => {
+    const config = defaultConfig();
+    config.color = true;
+    const withControl = renderWidget(
+      { type: "cwd", format: "hyperlink" },
+      makeWidgetCtx({ config, cwd: "/work/pro\u0007ject" }),
+    );
+    expect(withControl).not.toContain("\x1b]8;");
+    expect(strip(withControl)).toContain("project");
+
+    const withSurrogate = renderWidget(
+      { type: "cwd", format: "hyperlink" },
+      makeWidgetCtx({ config, cwd: "/work/a\ud800b" }),
+    );
+    expect(withSurrogate).not.toContain("\x1b]8;");
+  });
+
+  test("splits Windows-style backslash paths cleanly", () => {
+    const config = defaultConfig();
+    config.color = false;
+    const rendered = renderWidget(
+      { type: "cwd", depth: 2 },
+      makeWidgetCtx({ config, cwd: "C:\\Users\\dev\\repo" }),
+    );
+    expect(rendered).toContain("dev/repo");
+  });
+});

@@ -16,7 +16,7 @@ const DEFAULT_DEPTH = 1;
  * rather than as an empty name. An empty `cwd` stays empty: there is no directory to name.
  */
 export function cwdSegment(cwd: string, depth: number = DEFAULT_DEPTH): string {
-  const parts = cwd.split(path.sep).filter(Boolean);
+  const parts = cwd.split(/[/\\]/).filter(Boolean);
   if (parts.length === 0) {
     return cwd ? path.sep : "";
   }
@@ -65,15 +65,14 @@ export default defineWidget({
       return [];
     }
     const depth = typeof widget.depth === "number" ? widget.depth : DEFAULT_DEPTH;
-    const parts = cwd.split(path.sep).filter(Boolean);
+    const parts = cwd.split(/[/\\]/).filter(Boolean);
     let dirName = cwdSegment(cwd, depth);
     if (widget.style === "fish" && parts.length > 1) {
       dirName = parts.map((p, idx) => (idx === parts.length - 1 ? p : fishSegment(p))).join("/");
     }
     const prefix = ctx.glyph("cwd");
-    const href = path.isAbsolute(ctx.cwd)
-      ? Bun.pathToFileURL(path.resolve(ctx.cwd)).href
-      : undefined;
+    const safePathForUrl = ctx.cwd.isWellFormed() && cwd === ctx.cwd && path.isAbsolute(ctx.cwd);
+    const href = safePathForUrl ? Bun.pathToFileURL(path.resolve(ctx.cwd)).href : undefined;
     const linkedDirName =
       widget.format === "hyperlink" && linksEnabled(ctx) && href
         ? hyperlink(dirName, href, ["file:"])

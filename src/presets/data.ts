@@ -38,6 +38,7 @@ export const defaultPreset: PresetConfig = deepFreeze({
         { type: "model" },
         { type: "cwd", depth: 1 },
         { type: "vim" },
+        { type: "tool_confirmation" },
         { type: "context", style: "compact" },
         { type: "usage", style: "text" },
       ],

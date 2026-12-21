@@ -8,8 +8,8 @@ import { defineWidget } from "../define";
 const FULL_MODEL_MAX_COLUMNS = 64;
 
 function renderPlan(plan: string, ctx: WidgetCellContext): string {
-  if (plan === "Pro") {
-    return `${ctx.glyph("pro")}Pro`;
+  if (plan === "Pro" || plan === "Ultra") {
+    return `${ctx.glyph("pro")}${plan}`;
   }
   return plan;
 }

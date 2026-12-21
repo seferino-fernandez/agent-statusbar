@@ -469,6 +469,26 @@ describe("WidgetRegistry and renderWidget", () => {
     // counter off, because an empty list is the same statement as leaving the widget out.
     expect(renderWidget({ type: "counters", include: [] }, ctx(snapshot, noIcons))).toBe("");
 
+    // Completed, failed, and stopped subagents do not count as active in `counters`.
+    const mixedSubagents = {
+      subagents: [
+        { name: "a", status: "running" },
+        { name: "b", status: "waiting" },
+        { name: "c", status: "completed" },
+        { name: "d", status: "failed" },
+        { name: "e", status: "stopped" },
+      ],
+    };
+    expect(
+      renderWidget({ type: "counters", include: ["subagents"] }, ctx(mixedSubagents, noIcons)),
+    ).toBe("Subs:2");
+    expect(
+      renderWidget(
+        { type: "counters", include: ["subagents"] },
+        ctx({ subagents: [{ name: "done", status: "completed" }] }, noIcons),
+      ),
+    ).toBe("");
+
     expect(
       renderWidget(
         { type: "counters", include: ["tasks", "artifacts"] },

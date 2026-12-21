@@ -190,16 +190,19 @@ export function formatPlanTier(rawTier: string): string {
  */
 export function shortModelName(value: string): string {
   const safe = sanitizeDisplayText(value, { mode: "strip" });
-  const short = /\s/.test(safe) ? displayModelName(safe) : (claudeModelName(safe) ?? safe);
+  const short = /\s/.test(safe)
+    ? displayModelName(safe)
+    : (claudeModelName(safe) ?? antigravityModelName(safe) ?? safe);
   return truncate(short, MODEL_NAME_MAX_COLUMNS);
 }
 
-/** The badge's display-name cleanup: vendor, `Thinking` and parentheses out, `Medium` to `Med`. */
+/** The badge's display-name cleanup: vendor, `Thinking` and parentheses out, `Medium` to `Med`, `Orchestrator` to `Orch`. */
 function displayModelName(display: string): string {
   return display
     .replaceAll(/Gemini/gi, "")
     .replaceAll(/Claude/gi, "")
     .replaceAll(/Thinking/gi, "")
+    .replaceAll(/\bOrchestrator\b/gi, "Orch")
     .replaceAll("(", "")
     .replaceAll(")", "")
     .replaceAll(/Medium/gi, "Med")
@@ -207,26 +210,69 @@ function displayModelName(display: string): string {
     .replaceAll(/\s+/g, " ");
 }
 
+function stripModelIdDecorations(id: string): string {
+  return id.slice(id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/, "");
+}
+
+function capitalizeWord(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+function formatEffortSuffix(effort: string | undefined): string {
+  if (effort === undefined) {
+    return "";
+  }
+  switch (effort.toLowerCase()) {
+    case "medium":
+      return " Med";
+    case "xhigh":
+      return " XHigh";
+    default:
+      return ` ${capitalizeWord(effort)}`;
+  }
+}
+
 /**
- * Both Claude id grammars. The date is exactly eight digits and a version part at most two, so
+ * Both Claude id grammars, plus optional Antigravity effort suffixes (`-low`, `-medium`, `-high`,
+ * `-xhigh`, `-max`). The date is exactly eight digits and a version part at most two, so
  * `claude-opus-5-20261001` is Opus 5 and never Opus 5.20261001.
  */
-const CURRENT_CLAUDE_ID = /^claude-(opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/i;
+const CURRENT_CLAUDE_ID =
+  /^claude-(opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:-(low|medium|high|xhigh|max))?$/i;
 const LEGACY_CLAUDE_ID = /^claude-(\d{1,2})(?:-(\d{1,2}))?-(opus|sonnet|haiku)(?:-\d{8})?$/i;
 
-/** `<Family> <major>[.<minor>]` for a recognised Claude id, or `undefined` for any other id. */
+/** `<Family> <major>[.<minor>][ <Effort>]` for a recognised Claude id, or `undefined`. */
 function claudeModelName(id: string): string | undefined {
-  const bare = id.slice(id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/, "");
+  const bare = stripModelIdDecorations(id);
   const current = CURRENT_CLAUDE_ID.exec(bare);
   const legacy = current ? undefined : LEGACY_CLAUDE_ID.exec(bare);
   const family = current?.[1] ?? legacy?.[3];
   const major = current?.[2] ?? legacy?.[1];
   const minor = current?.[3] ?? legacy?.[2];
+  const effort = current?.[4];
   if (family === undefined || major === undefined) {
     return undefined;
   }
-  const name = family.charAt(0).toUpperCase() + family.slice(1).toLowerCase();
-  return `${name} ${major}${minor === undefined ? "" : `.${minor}`}`;
+  return `${capitalizeWord(family)} ${major}${minor === undefined ? "" : `.${minor}`}${formatEffortSuffix(effort)}`;
+}
+
+const GEMINI_NAMED_ID =
+  /^gemini-(?:4-)?(neon|carbon|hydrogen|argon|helium)(?:-(low|medium|high|xhigh|max))?$/i;
+const GEMINI_ORCHESTRATOR_ID = /^gemini-pro-orchestrator(?:-(neon|carbon))?$/i;
+
+/** Short name for recognised Antigravity Gemini 4 / Helium / Orchestrator model ids, or `undefined`. */
+function antigravityModelName(id: string): string | undefined {
+  const bare = stripModelIdDecorations(id);
+  const named = GEMINI_NAMED_ID.exec(bare);
+  const family = named?.[1];
+  if (family !== undefined) {
+    return `${capitalizeWord(family)}${formatEffortSuffix(named?.[2])}`;
+  }
+  const orch = GEMINI_ORCHESTRATOR_ID.exec(bare);
+  if (orch) {
+    return `Orch ${capitalizeWord(orch[1] ?? "carbon")}`;
+  }
+  return undefined;
 }
 
 /**
@@ -277,21 +323,40 @@ export const SUBAGENT_STATUSES = Object.freeze({
     tone: "success",
   },
   failed: { statuses: ["failed", "error", "cancelled", "canceled"], glyph: "⚠", tone: "failure" },
-  killed: { statuses: ["killed"], glyph: "■", label: "killed", tone: "neutral" },
+  killed: { statuses: ["killed", "stopped"], glyph: "■", label: "killed", tone: "neutral" },
   waiting: { statuses: ["waiting", "idle", "pending", "blocked"], glyph: "◌", tone: "pending" },
 } satisfies Record<string, SubagentStatusRow>);
+
+/** Canonical row key in {@link SUBAGENT_STATUSES}. */
+export type SubagentStatusKey = keyof typeof SUBAGENT_STATUSES;
+
+const SUBAGENT_STATUS_ENTRIES: ReadonlyArray<readonly [SubagentStatusKey, SubagentStatusRow]> =
+  Object.entries(SUBAGENT_STATUSES) as Array<readonly [SubagentStatusKey, SubagentStatusRow]>;
+
+/**
+ * Look up the canonical {@link SUBAGENT_STATUSES} key for a raw status string, or `null` when
+ * unrecognized or empty.
+ */
+export function subagentStatusKey(reported: string | undefined): SubagentStatusKey | null {
+  const normalized = reported?.toLowerCase().trim();
+  if (!normalized) {
+    return null;
+  }
+  const match = SUBAGENT_STATUS_ENTRIES.find(([, row]) => row.statuses.includes(normalized));
+  return match ? match[0] : null;
+}
 
 /**
  * One reported status, spelt from {@link SUBAGENT_STATUSES}. A status the table does not know
  * keeps its own name behind a bullet, in the `unknown` tone, so it is shown rather than hidden.
  */
 export function subagentStatus(reported: string | undefined): SubagentStatusSpelling {
-  const status = (reported ?? "unknown").toLowerCase();
-  const rows: ReadonlyArray<SubagentStatusRow> = Object.values(SUBAGENT_STATUSES);
-  const row = rows.find((candidate) => candidate.statuses.includes(status));
-  if (row === undefined) {
+  const status = (reported ?? "unknown").toLowerCase().trim() || "unknown";
+  const key = subagentStatusKey(reported);
+  if (key === null) {
     return { glyph: `• ${status}`, label: status, tone: "unknown" };
   }
+  const row: SubagentStatusRow = SUBAGENT_STATUSES[key];
   return { glyph: row.glyph, label: row.label ?? status, tone: row.tone };
 }
 
@@ -339,7 +404,7 @@ export function title(raw: string): string {
     if (!field) {
       continue;
     }
-    titledFields.push(field.charAt(0).toUpperCase() + field.slice(1).toLowerCase());
+    titledFields.push(capitalizeWord(field));
   }
   return titledFields.join(" ");
 }
