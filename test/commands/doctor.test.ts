@@ -32,7 +32,7 @@ const REPLACE_EXISTING_REMEDY =
   "Run 'agent-statusbar setup claude --replace-existing' (this replaces that status-line command and keeps settings.json.bak)";
 /** The one binary both providers run, which `setup` stages. */
 const STAGED_BINARY_PATH = "/test-home/.local/share/agent-statusbar/bin/agent-statusbar";
-const OWN_AGY_COMMAND = `'${STAGED_BINARY_PATH}' statusline`;
+const OWN_AGY_COMMAND = `'${STAGED_BINARY_PATH}' statusline antigravity`;
 const OWN_CLAUDE_MAIN = `'${STAGED_BINARY_PATH}' statusline claude`;
 const CLAUDE_MOD_DIR = "/test-home/.claude/skills/agent-statusbar";
 
@@ -66,10 +66,7 @@ function setUpByStagedFiles<Runtime extends MockPlatformRuntime>(
   home = "/test-home",
   claudeDir = `${home}/.claude`,
 ): Runtime {
-  runtime.writeFileSync(
-    `${home}/.gemini/antigravity-cli/plugins/agent-statusbar/plugin.json`,
-    "stale\n",
-  );
+  runtime.writeFileSync(`${home}/.gemini/config/plugins/agent-statusbar/plugin.json`, "stale\n");
   runtime.writeFileSync(`${claudeDir}/skills/agent-statusbar/hooks/register.ts`, "stale\n");
   return runtime;
 }
@@ -1149,7 +1146,7 @@ lines = [["vim", "cwd"]]
 
     expect(checkLines(broken.out, "Antigravity CLI Settings").line).toContain(escapedBinary);
     expect(checkLines(broken.out, "Antigravity Plugin Files").line).toContain(
-      `${ESCAPED_HOME}/.gemini/antigravity-cli/plugins/agent-statusbar`,
+      `${ESCAPED_HOME}/.gemini/config/plugins/agent-statusbar`,
     );
     expect(checkLines(broken.out, "Claude Code Status Lines")).toEqual({
       line: expect.stringMatching(/^\[FAIL\] /),
@@ -1177,7 +1174,7 @@ lines = [["vim", "cwd"]]
         `  ✓ Staged agent-statusbar binary at ${ESCAPED_HOME}/.local/share/agent-statusbar/bin/agent-statusbar\n` +
         "  ✓ Configured statusLine for antigravity in" +
         ` ${ESCAPED_HOME}/.gemini/antigravity-cli/settings.json\n` +
-        `  ✓ Staged antigravity plugin files in ${ESCAPED_HOME}/.gemini/antigravity-cli/plugins/agent-statusbar\n` +
+        `  ✓ Staged antigravity plugin files in ${ESCAPED_HOME}/.gemini/config/plugins/agent-statusbar\n` +
         `  ✓ Configured statusLine for claude in ${ESCAPED_CLAUDE_DIR}/settings.json\n` +
         `  ✓ Mod: ${ESCAPED_CLAUDE_DIR}/skills/agent-statusbar (staged)\n` +
         "  ✓ Repaired: antigravity, claude\n" +
@@ -1195,7 +1192,7 @@ lines = [["vim", "cwd"]]
     const antigravity = JSON.parse(
       runtime.readFileSync(ESC_HOME + "/.gemini/antigravity-cli/settings.json"),
     );
-    expect(antigravity.statusLine.command).toBe(`'${binary}' statusline`);
+    expect(antigravity.statusLine.command).toBe(`'${binary}' statusline antigravity`);
   });
 
   test("--fix prints a staging failure, a repair failure, a plugin-files failure and a kept foreign line escaped", async () => {
@@ -1216,7 +1213,7 @@ lines = [["vim", "cwd"]]
       JSON.stringify({ statusLine: { type: "command", command: "other\x1b]0;t\x07" } }),
     );
     const kept = await runDoctorStreams(foreign, ["--fix", "claude"]);
-    const pluginDir = ESC_HOME + "/.gemini/antigravity-cli/plugins/agent-statusbar";
+    const pluginDir = ESC_HOME + "/.gemini/config/plugins/agent-statusbar";
     const plugin = await runDoctorStreams(
       failingRename(escHomeRuntime(), pluginDir + "/plugin.json"),
       ["--fix", "antigravity"],
@@ -1239,9 +1236,9 @@ lines = [["vim", "cwd"]]
         " and keeps settings.json.bak)\n",
     );
     expect(plugin.err).toBe(
-      `  ✗ Staging antigravity plugin files in ${ESCAPED_HOME}/.gemini/antigravity-cli/plugins/agent-statusbar` +
+      `  ✗ Staging antigravity plugin files in ${ESCAPED_HOME}/.gemini/config/plugins/agent-statusbar` +
         " failed: EACCES: permission denied, rename to" +
-        ` '${ESCAPED_HOME}/.gemini/antigravity-cli/plugins/agent-statusbar/plugin.json'\n`,
+        ` '${ESCAPED_HOME}/.gemini/config/plugins/agent-statusbar/plugin.json'\n`,
     );
     for (const run of [staging, repair, kept, plugin]) {
       expect(run.code).toBe(1);
@@ -1947,9 +1944,7 @@ describe("DoctorCommand checks the staged agent-statusbar binary", () => {
     expect(fresh.statSync(CLAUDE_SETTINGS_PATH)).toBeNull();
     expect(fresh.statSync(ANTIGRAVITY_SETTINGS_PATH)).toBeNull();
     expect(fresh.readdirSync(CLAUDE_MOD_DIR)).toEqual([]);
-    expect(fresh.readdirSync("/test-home/.gemini/antigravity-cli/plugins/agent-statusbar")).toEqual(
-      [],
-    );
+    expect(fresh.readdirSync("/test-home/.gemini/config/plugins/agent-statusbar")).toEqual([]);
     expect(fresh.lstatSync(STAGED_BINARY_PATH)).toBeNull();
 
     // Configured, then the binary deleted: a named agent is refused too, and nothing is rewritten.
@@ -2179,7 +2174,7 @@ async function doctorOutcome(
  */
 describe("DoctorCommand checks Antigravity's staged plugin files", () => {
   const CHECK = "Antigravity Plugin Files";
-  const PLUGIN_DIR = "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar";
+  const PLUGIN_DIR = "/test-home/.gemini/config/plugins/agent-statusbar";
   const PLUGIN_JSON = `${PLUGIN_DIR}/plugin.json`;
   const SKILL = `${PLUGIN_DIR}/skills/agent-statusbar/SKILL.md`;
   const REMEDY = "Run 'agent-statusbar setup antigravity' or 'agent-statusbar doctor --fix'";
@@ -2825,7 +2820,7 @@ describe("DoctorCommand's error states on a real filesystem", () => {
       `${status}Antigravity Plugin Files: In ${pluginDir}, ${details}\n`;
 
     beforeEach(async () => {
-      pluginDir = path.join(home, ".gemini", "antigravity-cli", "plugins", "agent-statusbar");
+      pluginDir = path.join(home, ".gemini", "config", "plugins", "agent-statusbar");
       pluginJson = path.join(pluginDir, "plugin.json");
       for (const install of [antigravityInstall, claudeInstall]) {
         const result = await install.setup({}, rooted());
@@ -3037,7 +3032,7 @@ describe("DoctorCommand dry-runs each install adapter's plan", () => {
     antigravity: {
       check: AGY_CHECK,
       file: ANTIGRAVITY_SETTINGS_PATH,
-      staged: "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar/plugin.json",
+      staged: "/test-home/.gemini/config/plugins/agent-statusbar/plugin.json",
     },
     claude: {
       check: CLAUDE_CHECK,

@@ -95,7 +95,7 @@ describe("install adapter setup", () => {
     const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
     expect(parsed.statusLine).toEqual({
       type: "command",
-      command: `'${stagedBinary}' statusline`,
+      command: `'${stagedBinary}' statusline antigravity`,
       enabled: true,
     });
     // The command names the staged binary, which setup staged before writing it.
@@ -125,7 +125,7 @@ describe("install adapter setup", () => {
     expect(merged.mcpServers).toEqual(existing.mcpServers);
     expect(merged.statusLine).toEqual({
       type: "command",
-      command: `'${stagedBinary}' statusline`,
+      command: `'${stagedBinary}' statusline antigravity`,
       enabled: true,
     });
   });
@@ -143,7 +143,7 @@ describe("install adapter setup", () => {
     expect(stdoutData).toContain(`Binary: ${stagedBinary} (staged)\n`);
 
     const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    expect(parsed.statusLine.command).toBe(`'${stagedBinary}' statusline`);
+    expect(parsed.statusLine.command).toBe(`'${stagedBinary}' statusline antigravity`);
     expect(fs.readFileSync(stagedBinary, "utf8")).toBe("#!/bin/sh\necho build\n");
   });
 
@@ -457,7 +457,7 @@ describe("install adapter setup", () => {
       const claude = await claudeInstall.setup({}, compiled(mockRuntime));
       expect({ staged, antigravity: antigravity.command, claude: claude.command }).toEqual({
         staged,
-        antigravity: `'${binaryPath}' statusline`,
+        antigravity: `'${binaryPath}' statusline antigravity`,
         claude: `'${binaryPath}' statusline claude`,
       });
       expect(
@@ -611,7 +611,7 @@ describe("settings inspectors", () => {
   });
 
   const STAGED = "/test-home/.local/share/agent-statusbar/bin/agent-statusbar";
-  const OWN_AGY_COMMAND = `'${STAGED}' statusline`;
+  const OWN_AGY_COMMAND = `'${STAGED}' statusline antigravity`;
   const OWN_CLAUDE_MAIN = `'${STAGED}' statusline claude`;
   const FOREIGN_AGY_REMEDY =
     "Run 'agent-statusbar setup antigravity --replace-existing' (this replaces that status-line command and keeps settings.json.bak)";
@@ -1517,7 +1517,7 @@ describe("setup's error states on a real filesystem", () => {
     fs.writeFileSync(build, "#!/bin/sh\necho build\n", { mode: 0o755 });
     claudeSettings = path.join(home, ".claude", "settings.json");
     agySettings = path.join(home, ".gemini", "antigravity-cli", "settings.json");
-    pluginDir = path.join(home, ".gemini", "antigravity-cli", "plugins", "agent-statusbar");
+    pluginDir = path.join(home, ".gemini", "config", "plugins", "agent-statusbar");
     staged = path.join(home, ".local", "share", "agent-statusbar", "bin", "agent-statusbar");
   });
 
@@ -1560,6 +1560,20 @@ describe("setup's error states on a real filesystem", () => {
       err: expect.stringMatching(/^Failed to configure statusLine: .+\n$/),
     });
     expect(fs.readdirSync(claudeSettings)).toEqual([]);
+    expect(fs.existsSync(staged)).toBe(false);
+  });
+
+  test("setup antigravity refuses a FIFO at settings.json without hanging", async () => {
+    fs.mkdirSync(path.dirname(agySettings), { recursive: true });
+    const mkfifo = spawnSync("mkfifo", [agySettings], { encoding: "utf8" });
+    if (mkfifo.status !== 0) {
+      return;
+    }
+
+    const result = await setup(["antigravity"]);
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(`${agySettings} is not a regular file`);
     expect(fs.existsSync(staged)).toBe(false);
   });
 
@@ -1801,14 +1815,14 @@ describe("the installation engine", () => {
   const STAGED = "/test-home/.local/share/agent-statusbar/bin/agent-statusbar";
   const AGY_SETTINGS = "/test-home/.gemini/antigravity-cli/settings.json";
   const CLAUDE_SETTINGS = "/test-home/.claude/settings.json";
-  const OWN_AGY = { type: "command", command: `'${STAGED}' statusline`, enabled: true };
+  const OWN_AGY = { type: "command", command: `'${STAGED}' statusline antigravity`, enabled: true };
   const OWN_MAIN = { type: "command", command: `'${STAGED}' statusline claude` };
   const AGY = "Antigravity CLI Settings";
   const CLAUDE = "Claude Code Status Lines";
   const HOOKS = "Claude Code Hooks";
   const SHADOWED = "Claude Code Project Status Line";
   const PLUGIN = "Antigravity Plugin Files";
-  const PLUGIN_DIR = "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar";
+  const PLUGIN_DIR = "/test-home/.gemini/config/plugins/agent-statusbar";
   const MOD = "Claude Code Agent-Panel Mod";
   const MOD_DIR = "/test-home/.claude/skills/agent-statusbar";
   const TRUST_HINT =
@@ -2184,6 +2198,161 @@ describe("the installation engine", () => {
     expect(runtime.lstatSync(STAGED)).toBeNull();
   });
 
+  test("legacy Antigravity statusline command classifies as own, upgrades in place without clobbering .bak, and uninstall removes it", async () => {
+    const legacyCommand = `'${STAGED}' statusline`;
+    const runtime = withPluginFiles(
+      compiledHome(new MockPlatformRuntime(), {
+        [AGY_SETTINGS]: {
+          statusLine: { type: "command", command: legacyCommand, enabled: true },
+        },
+        [`${AGY_SETTINGS}.bak`]: "original backup\n",
+      }),
+    );
+    runtime.writeFileBytesSync(STAGED, mockBuild("A"), { mode: 0o755 });
+
+    const diagnosis = await diagnoseInstallation(runtime);
+    expect(diagnosis.setUpFor).toEqual(["antigravity"]);
+    expect(diagnosis.checks.find(({ name }) => name === AGY)).toMatchObject({
+      status: "warn",
+      fixable: true,
+    });
+
+    const outcomes = await repairInstallation(diagnosis);
+    expect(outcomes).toEqual([
+      { kind: "configured", agent: "antigravity", settingsPath: AGY_SETTINGS },
+    ]);
+    expect(JSON.parse(runtime.readFileSync(AGY_SETTINGS)).statusLine.command).toBe(OWN_AGY.command);
+    expect(runtime.readFileSync(`${AGY_SETTINGS}.bak`)).toBe("original backup\n");
+
+    // Also verify uninstall removes a legacy command directly.
+    runtime.writeFileSync(
+      AGY_SETTINGS,
+      JSON.stringify({ statusLine: { type: "command", command: legacyCommand, enabled: true } }),
+    );
+    const uninstalled = await uninstallOf(antigravityInstall, runtime);
+    expect(uninstalled.removed).toEqual(["statusLine"]);
+    expect(uninstalled.preserved).toEqual([]);
+  });
+
+  test("legacy ~/.gemini/antigravity-cli/plugins/agent-statusbar is flagged fixable and cleaned safely on setup/repair/uninstall", async () => {
+    const LEGACY_DIR = "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar";
+    const runtime = compiledHome(new MockPlatformRuntime(), {
+      [AGY_SETTINGS]: { statusLine: OWN_AGY },
+      [`${LEGACY_DIR}/plugin.json`]: "old-plugin\n",
+      [`${LEGACY_DIR}/skills/agent-statusbar/SKILL.md`]: "old-skill\n",
+      [`${LEGACY_DIR}/user-notes.txt`]: "keep me\n",
+    });
+    runtime.mkdirSync(`${LEGACY_DIR}/skills/agent-statusbar`);
+    runtime.mkdirSync(`${LEGACY_DIR}/skills`);
+    runtime.mkdirSync(LEGACY_DIR);
+    withPluginFiles(runtime);
+    runtime.writeFileBytesSync(STAGED, mockBuild("A"), { mode: 0o755 });
+
+    const diagnosis = await diagnoseInstallation(runtime);
+    const pluginCheck = diagnosis.checks.find(({ name }) => name === PLUGIN);
+    expect(pluginCheck).toMatchObject({
+      status: "warn",
+      fixable: true,
+      details: expect.stringContaining(LEGACY_DIR),
+    });
+
+    const outcomes = await repairInstallation(diagnosis);
+    expect(outcomes).toEqual([
+      { kind: "plugin-files-staged", agent: "antigravity", path: PLUGIN_DIR },
+    ]);
+    expect(runtime.lstatSync(`${LEGACY_DIR}/plugin.json`)).toBeNull();
+    expect(runtime.lstatSync(`${LEGACY_DIR}/skills/agent-statusbar/SKILL.md`)).toBeNull();
+    // Unrelated user file in legacy dir is preserved.
+    expect(runtime.readFileSync(`${LEGACY_DIR}/user-notes.txt`)).toBe("keep me\n");
+  });
+
+  test("legacy plugin symlink or directory obstacles fail non-fixably without trapping doctor --fix", async () => {
+    const LEGACY_DIR = "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar";
+
+    // Case 1: legacy root symlinks to the current plugin dir.
+    const symlinkedRoot = compiledHome(new MockPlatformRuntime(), {
+      [AGY_SETTINGS]: { statusLine: OWN_AGY },
+    });
+    withPluginFiles(symlinkedRoot);
+    symlinkedRoot.writeFileBytesSync(STAGED, mockBuild("A"), { mode: 0o755 });
+    symlinkedRoot.symlinkSync(PLUGIN_DIR, LEGACY_DIR);
+
+    const rootDiag = await diagnoseInstallation(symlinkedRoot);
+    const rootCheck = rootDiag.checks.find(({ name }) => name === PLUGIN);
+    expect(rootCheck).toMatchObject({
+      status: "fail",
+      details: expect.stringContaining(`${LEGACY_DIR} is a symbolic link`),
+      remedy: expect.stringContaining(`Remove ${LEGACY_DIR} by hand`),
+    });
+    expect(rootCheck?.fixable).toBeUndefined();
+    expect(await repairInstallation(rootDiag)).toEqual([]);
+    // Primary plugin files were never touched through the symlink.
+    expect(symlinkedRoot.readFileSync(`${PLUGIN_DIR}/plugin.json`)).toContain("agent-statusbar");
+
+    // Case 2: leaf symlink and directory at known legacy paths are refused, never unlinked.
+    const leafObstacles = compiledHome(new MockPlatformRuntime(), {
+      [AGY_SETTINGS]: { statusLine: OWN_AGY },
+      "/test-home/target.json": "keep me\n",
+    });
+    withPluginFiles(leafObstacles);
+    leafObstacles.writeFileBytesSync(STAGED, mockBuild("A"), { mode: 0o755 });
+    leafObstacles.mkdirSync(LEGACY_DIR);
+    leafObstacles.mkdirSync(`${LEGACY_DIR}/skills`);
+    leafObstacles.mkdirSync(`${LEGACY_DIR}/skills/agent-statusbar`);
+    leafObstacles.symlinkSync("/test-home/target.json", `${LEGACY_DIR}/plugin.json`);
+    leafObstacles.mkdirSync(`${LEGACY_DIR}/skills/agent-statusbar/SKILL.md`);
+
+    const leafDiag = await diagnoseInstallation(leafObstacles);
+    const leafCheck = leafDiag.checks.find(({ name }) => name === PLUGIN);
+    expect(leafCheck?.status).toBe("fail");
+    expect(leafCheck?.fixable).toBeUndefined();
+    expect(leafCheck?.details).toContain(`${LEGACY_DIR}/plugin.json is a symbolic link`);
+    expect(leafCheck?.details).toContain(
+      `${LEGACY_DIR}/skills/agent-statusbar/SKILL.md is a directory`,
+    );
+    expect(await repairInstallation(leafDiag)).toEqual([]);
+    // Uninstall also refuses to unlink the legacy leaf symlink or touch its target.
+    await uninstallInstallation(leafObstacles);
+    expect(leafObstacles.lstatSync(`${LEGACY_DIR}/plugin.json`)?.isSymbolicLink()).toBe(true);
+    expect(leafObstacles.readFileSync("/test-home/target.json")).toBe("keep me\n");
+  });
+
+  test("read-only and dangling-symlink settings with drift fail in doctor without fixable: true", async () => {
+    const readOnly = compiledHome(new MockPlatformRuntime());
+    readOnly.writeFileSync(AGY_SETTINGS, "{}", { mode: 0o444 });
+    withPluginFiles(readOnly);
+    const roDiagnosis = await diagnoseInstallation(readOnly);
+    const roCheck = roDiagnosis.checks.find(({ name }) => name === AGY);
+    expect(roCheck).toMatchObject({
+      status: "fail",
+      details: `${AGY_SETTINGS} is read-only; agent-statusbar will not replace it`,
+    });
+    expect(roCheck?.fixable).toBeUndefined();
+
+    const dangling = compiledHome(new MockPlatformRuntime());
+    dangling.symlinkSync("/nowhere/settings.json", AGY_SETTINGS);
+    const danglingDiagnosis = await diagnoseInstallation(dangling);
+    const danglingCheck = danglingDiagnosis.checks.find(({ name }) => name === AGY);
+    expect(danglingCheck).toMatchObject({
+      status: "fail",
+      details: `${AGY_SETTINGS} is a symbolic link that does not resolve`,
+    });
+    expect(danglingCheck?.fixable).toBeUndefined();
+  });
+
+  test("Antigravity doctor hints appear when running our own command and stay absent on a fresh home", async () => {
+    const fresh = await diagnoseInstallation(compiledHome(new MockPlatformRuntime()));
+    expect(fresh.checks.find(({ name }) => name === AGY)?.hints).toBeUndefined();
+
+    const installed = await diagnoseInstallation(
+      compiledHome(new MockPlatformRuntime(), { [AGY_SETTINGS]: { statusLine: OWN_AGY } }),
+    );
+    const hints = installed.checks.find(({ name }) => name === AGY)?.hints ?? [];
+    expect(hints.some((h) => h.includes("agy plugin list"))).toBe(true);
+    expect(hints.some((h) => h.includes("--hub"))).toBe(true);
+    expect(hints.some((h) => h.includes("agy server"))).toBe(true);
+  });
+
   test("a kept foreign entry is its own outcome, with setup's takeover remedy", async () => {
     const foreignMain = { type: "command", command: "my-statusline", padding: 1 };
     const runtime = compiledHome(new MockPlatformRuntime(), {
@@ -2231,7 +2400,7 @@ describe("the installation engine", () => {
     }
     // The mock records only the directories it was asked to create; a real filesystem has every
     // ancestor, and the removal walks only real directories.
-    const pluginDir = "/test-home/.gemini/antigravity-cli/plugins/agent-statusbar";
+    const pluginDir = "/test-home/.gemini/config/plugins/agent-statusbar";
     runtime.mkdirSync(path.dirname(path.dirname(STAGED)));
     runtime.mkdirSync(`${pluginDir}/skills`);
     runtime.mkdirSync(pluginDir);

@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { INSTALL_ADAPTERS, claudeInstall } from "../../src/install/installer";
+import {
+  INSTALL_ADAPTERS,
+  antigravityInstall,
+  claudeInstall,
+  diagnoseInstallation,
+} from "../../src/install/installer";
 import { stageRunningBinary } from "../../src/install/staging";
 import { withRuntime } from "../../src/platform/platformRuntime";
 import type { PlatformRuntime } from "../../src/platform/platformRuntime";
@@ -396,7 +401,7 @@ describe("setup stages the running compiled binary", () => {
     // A space in the home, so the staged path stays one shell word only when quoted.
     const home = "/test home";
     const staged = `${home}/.local/share/agent-statusbar/bin/agent-statusbar`;
-    const pluginDir = `${home}/.gemini/antigravity-cli/plugins/agent-statusbar`;
+    const pluginDir = `${home}/.gemini/config/plugins/agent-statusbar`;
     const skill = path.join("skills", "agent-statusbar", "SKILL.md");
     const bundled = path.join(REPOSITORY, "plugins", "antigravity");
     const runtime = compiledMockRuntime(home);
@@ -405,7 +410,7 @@ describe("setup stages the running compiled binary", () => {
 
     expect(first.code).toBe(0);
     expect(first.out).toContain(
-      `Command: '${staged}' statusline\nBinary: ${staged} (staged)\nPlugin files: ${pluginDir} (staged)\n`,
+      `Command: '${staged}' statusline antigravity\nBinary: ${staged} (staged)\nPlugin files: ${pluginDir} (staged)\n`,
     );
     expect(runtime.readFileSync(path.join(pluginDir, "plugin.json"))).toBe(
       fs.readFileSync(path.join(bundled, "plugin.json"), "utf8"),
@@ -423,7 +428,7 @@ describe("setup stages the running compiled binary", () => {
     expect(
       JSON.parse(runtime.readFileSync(`${home}/.gemini/antigravity-cli/settings.json`)).statusLine
         .command,
-    ).toBe(`'${staged}' statusline`);
+    ).toBe(`'${staged}' statusline antigravity`);
 
     const rerun = await setup(runtime, ["antigravity"]);
     expect(rerun.out).toContain(
@@ -569,6 +574,57 @@ describe("setup stages the running compiled binary", () => {
     } finally {
       running?.kill();
       await running?.exited;
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(builds, { recursive: true, force: true });
+    }
+  });
+
+  test("real filesystem: symlinked legacy Antigravity plugin dir and leaf symlinks fail non-fixably without traversing", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-legacy-sym-home-"));
+    const builds = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-legacy-sym-builds-"));
+    try {
+      const exe = path.join(builds, "agent-statusbar");
+      fs.writeFileSync(exe, mockBuild("A"), { mode: 0o755 });
+      const base = hostRuntime();
+      const runtime = withRuntime(base, {
+        homedir: () => home,
+        compiledExecutablePath: () => exe,
+        env: (name) =>
+          name === "AGENT_STATUSBAR_CONFIG" ? path.join(home, "config.toml") : base.env(name),
+      });
+
+      const first = await antigravityInstall.setup({}, runtime);
+      expect(first.success).toBe(true);
+
+      const currentDir = path.join(home, ".gemini", "config", "plugins", "agent-statusbar");
+      const legacyDir = path.join(home, ".gemini", "antigravity-cli", "plugins", "agent-statusbar");
+      fs.mkdirSync(path.dirname(legacyDir), { recursive: true });
+      fs.symlinkSync(currentDir, legacyDir);
+
+      // Intermediate symlink at legacyDir is caught with lstatSync before descending into it.
+      const rootDiag = await diagnoseInstallation(runtime);
+      const rootCheck = rootDiag.checks.find(({ name }) => name === "Antigravity Plugin Files");
+      expect(rootCheck?.status).toBe("fail");
+      expect(rootCheck?.fixable).toBeUndefined();
+      expect(rootCheck?.details).toContain(`${legacyDir} is a symbolic link`);
+
+      // Re-running setup never traverses the symlinked legacy dir into currentDir.
+      const second = await antigravityInstall.setup({}, runtime);
+      expect(second.success).toBe(true);
+      expect(fs.existsSync(path.join(currentDir, "plugin.json"))).toBe(true);
+      expect(fs.lstatSync(legacyDir).isSymbolicLink()).toBe(true);
+
+      // Replace legacy root symlink with a real dir holding a symlinked skills/ subdir.
+      fs.unlinkSync(legacyDir);
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.symlinkSync(path.join(currentDir, "skills"), path.join(legacyDir, "skills"));
+
+      const subDiag = await diagnoseInstallation(runtime);
+      const subCheck = subDiag.checks.find(({ name }) => name === "Antigravity Plugin Files");
+      expect(subCheck?.status).toBe("fail");
+      expect(subCheck?.fixable).toBeUndefined();
+      expect(subCheck?.details).toContain(`${path.join(legacyDir, "skills")} is a symbolic link`);
+    } finally {
       fs.rmSync(home, { recursive: true, force: true });
       fs.rmSync(builds, { recursive: true, force: true });
     }

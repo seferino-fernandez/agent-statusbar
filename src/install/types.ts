@@ -450,6 +450,12 @@ export interface PluginFiles<Options extends InstallOptions> {
    * directory and, for Claude's mod, no `CLAUDE_CONFIG_DIR`.
    */
   directory(runtime: PlatformRuntime): string | null;
+  /**
+   * A retired staging directory from an earlier release, if any. When present and holding any of
+   * this plugin's files, `doctor` flags it as fixable drift and `setup`, `doctor --fix` and
+   * `uninstall` safely remove the known staged files from it without following symlinks.
+   */
+  legacyDirectory?(runtime: PlatformRuntime): string | null;
   /** The files, for the staged binary at `binaryPath`. */
   files(binaryPath: string): Promise<ReadonlyArray<EmbeddedFile>>;
   /**
