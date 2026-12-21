@@ -883,20 +883,20 @@ describe("PreviewCommand and Config CLI enhancements", () => {
     }
   });
 
-  test("serves the fixed Antigravity settings at exactly one path, and denial wins", () => {
-    const settingsPath = "/mock/home/.gemini/antigravity-cli/settings.json";
+  test("serves the fixed Antigravity MCP config at exactly one path, and denial wins", () => {
+    const mcpConfigPath = "/mock/home/.gemini/config/mcp_config.json";
     const base = new MockPlatformRuntime();
-    base.writeFileSync(settingsPath, '{"mcpServers":{"real":{}}}');
-    base.writeFileSync(`${settingsPath}.bak`, "base bytes");
+    base.writeFileSync(mcpConfigPath, '{"mcpServers":{"real":{}}}');
+    base.writeFileSync(`${mcpConfigPath}.bak`, "base bytes");
 
     const preview = createPreviewRuntime(base);
-    expect(Object.keys(JSON.parse(preview.readFileSync(settingsPath)).mcpServers)).toHaveLength(2);
-    expect(preview.readFileSync(`${settingsPath}.bak`)).toBe("base bytes");
+    expect(Object.keys(JSON.parse(preview.readFileSync(mcpConfigPath)).mcpServers)).toHaveLength(2);
+    expect(preview.readFileSync(`${mcpConfigPath}.bak`)).toBe("base bytes");
 
     const relocated = createPreviewRuntime(
       new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/mock/home/.gemini" } }),
     );
-    expect(() => relocated.readFileSync(settingsPath)).toThrow("preview cache is hidden");
+    expect(() => relocated.readFileSync(mcpConfigPath)).toThrow("preview cache is hidden");
   });
 
   test("serves exactly one sample account path, through readFileSync alone, and denial wins", () => {

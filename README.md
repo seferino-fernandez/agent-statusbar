@@ -12,9 +12,11 @@ The built-in `default` layout is one responsive grid for both agents. Here is it
 === agent-statusbar Preview ===
 
 --- Antigravity (120 columns) ---
-✦ 3.5 Flash Med · ★ Pro │ 📁 agent-statusbar │ ⚡ [Accept-Edits] │ Working
+✦ Neon High · ★ Pro │ 📁 agent-statusbar │ ⚡ [Accept-Edits] │ Working
 Context █░░░░░░░░░ 12% (125k/1M) │ 5h ████░░░░░░ 40% (resets 2h) │ wk ████████░░ 84% (resets 2d 4h)
+⚙ ◐ run_command: bun run verify │ ✓ read_file ×2 │ ✓ update_steps ×1 │ ✓ call_mcp_tool ×1 │ ✓ edit_file ×1
 ▲ ◐ Explore: Find every caller of resolveTheme and r…
+☑ ▸ Update transcript scanner (1/3)
 
 --- Claude Code (120 columns) ---
 ✦ Opus 4.6 · high │ 📁 agent-statusbar │ ⚡ [Accept-Edits] │ 8m 30s
@@ -29,7 +31,7 @@ Elapsed time sits on the identity row when the agent supplies it. From 80 column
 
 ## Quick start
 
-Prebuilt binaries are published for macOS (Apple Silicon and Intel) and Linux glibc (x64 and arm64). Windows is not supported, and WSL is untested. Supports Claude Code 2.1.328 or later and Antigravity CLI 1.5.x.
+Prebuilt binaries are published for macOS (Apple Silicon and Intel) and Linux glibc (x64 and arm64). Windows is not supported, and WSL is untested. Supports Claude Code 2.1.328 or later and Antigravity CLI 1.5.x or later (verified on 1.6.1).
 
 Install globally with [Bun](https://bun.sh) and run `setup` for the agent(s) you use:
 
@@ -55,9 +57,9 @@ With no agent named, `setup` configures Antigravity.
 `setup` stages the compiled binary at `~/.local/share/agent-statusbar/bin/agent-statusbar` atomically and configures each agent to invoke it by absolute path, so neither depends on `PATH` or on your package manager at render time:
 
 - **Claude Code** (`setup claude`): writes the `statusLine` entry in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) and stages the agent-panel mod in `~/.claude/skills/agent-statusbar/` (or `$CLAUDE_CONFIG_DIR/skills/agent-statusbar/`; disable with `--no-agent-panel`); a **mod** is a Claude Code plugin whose code registers hooks, which Claude Code runs when its events happen, and this one's hook supplies the body of the agent-panel rows. A new entry also sets `refreshInterval` to 10 seconds and, because the default layout shows the Vim mode itself, `hideVimModeIndicator`. See Claude Code's [status-line contract](https://code.claude.com/docs/en/statusline).
-- **Antigravity** (`setup antigravity`): writes the status-line entry in `~/.gemini/antigravity-cli/settings.json` and stages the bundled plugin and skill into `~/.gemini/antigravity-cli/plugins/agent-statusbar/`. See Antigravity's [status-line contract](https://antigravity.google/docs/cli/statusline).
+- **Antigravity** (`setup antigravity`): writes the status-line entry in `~/.gemini/antigravity-cli/settings.json` and stages the bundled plugin and skill into `~/.gemini/config/plugins/agent-statusbar/`. See Antigravity's [status-line contract](https://antigravity.google/docs/cli/statusline).
 - **Safe by default**: before setup changes a settings file that does not yet hold agent-statusbar's entry, it saves that file as `settings.json.bak`; later changes to its own entry leave that backup alone. It refuses to overwrite another tool's status-line command unless `--replace-existing` is passed.
-- **Uninstall**: `agent-statusbar uninstall` (or `~/.local/share/agent-statusbar/bin/agent-statusbar uninstall`) removes agent-statusbar's entries, staged binary, bundled plugin/mod files, and default cache while preserving `.bak` files, other tools' status lines, and your configuration. It leaves a settings file that `setup` created holding `{}`, and the emptied `~/.claude/skills` and `~/.gemini/antigravity-cli/plugins` directories stay.
+- **Uninstall**: `agent-statusbar uninstall` (or `~/.local/share/agent-statusbar/bin/agent-statusbar uninstall`) removes agent-statusbar's entries, staged binary, bundled plugin/mod files, and default cache while preserving `.bak` files, other tools' status lines, and your configuration. It leaves a settings file that `setup` created holding `{}`, and the emptied `~/.claude/skills` and `~/.gemini/config/plugins` directories stay.
 
 Start the agent, or restart it if it is already running, to pick up the status line. `agent-statusbar doctor` checks the install.
 

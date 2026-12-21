@@ -20,9 +20,9 @@
 | `time`              | Local `HH:mm` clock.                                                                                                                               | ✅          | ✅          |
 | `tools`             | Running and recent tool activity.                                                                                                                  | ✅          | ✅          |
 | `agents`            | Running and recent subagent activity.                                                                                                              | ✅          | ✅          |
-| `todos`             | Current todo progress.                                                                                                                             | ➖          | 🔷          |
-| `skills`            | Invoked skills from the session transcript.                                                                                                        | ➖          | 🔷          |
-| `mcp`               | MCP servers and errors from the session transcript.                                                                                                | ➖          | 🔷          |
+| `todos`             | Current todo progress.                                                                                                                             | ✅          | ✅          |
+| `skills`            | Invoked skills from the session transcript.                                                                                                        | ✅          | ✅          |
+| `mcp`               | MCP servers and errors from the session transcript.                                                                                                | ✅          | ✅          |
 | `session_name`      | Status-line session name or transcript slug/title; on Antigravity, the conversation title (for example from `/rename`).                            | ✅          | ✅          |
 | `agent_name`        | The payload's `agent.name`, when the session runs with an agent definition.                                                                        | ✅          | ✅          |
 | `cache`             | Request or transcript-session cache read/write tokens and hit rate; `format = "state"` shows Claude's prompt-cache warmth and the last miss cause. | ✅          | ✅          |
@@ -37,7 +37,7 @@
 | `lines_changed`     | Session line counts as `+<added> -<removed>`, from Claude's `cost.total_lines_added`/`cost.total_lines_removed`.                                   | ➖          | 🔷          |
 | `flags`             | State flags: FAST and thinking are Claude-only, the 200K+ marker is on both agents, and the widget renders nothing when none are set.              | ✅          | ✅          |
 | `token_speed`       | Claude output tokens per second.                                                                                                                   | ➖          | 🔷          |
-| `compactions`       | Claude transcript compaction count.                                                                                                                | ➖          | 🔷          |
+| `compactions`       | Session transcript compaction count.                                                                                                               | ✅          | ✅          |
 | `text`              | Templated text over a closed field vocabulary; no subprocess.                                                                                      | ✅          | ✅          |
 | `battery`           | Cached host battery percentage (`+` while any battery charges); empty when unavailable.                                                            | ✅          | ✅          |
 | `system_load`       | Host one-minute load average.                                                                                                                      | ✅          | ✅          |
@@ -50,7 +50,7 @@
 Some widgets depend on the agent or the platform:
 
 - `execution_mode`: Antigravity always shows its current mode (`[Auto]`, `[Plan]`, `[Accept-Edits]`) and hides the label only in its Default mode, where the payload omits `cycle_mode`; on Claude Code it is hidden in the `default` permission mode.
-- `todos`: On current Claude models the list appears only when Claude's todo tools are on (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, or an older model); Antigravity has no todo list: its `manage_task` tool only manages background commands.
+- `todos`: On current Claude models the list appears only when Claude's todo tools are on (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, or an older model); on Antigravity it reflects the latest `update_steps` checklist in the session transcript.
 - `battery`: On Linux, several batteries are weighted together when they report the same units, otherwise the first readable `capacity` is used.
 - `auth`: On Claude, the plan/tier and email from Claude's local account configuration, or `API Key`; on Antigravity, the payload's `plan_tier` and `email`.
 
@@ -237,7 +237,7 @@ lines = [["model", { type = "text", template = "{git.branch}{git.dirty} · {cont
 | `effort`                    | —           | The reasoning-effort level the payload reported.                                     |
 | `output_style`              | —           | The output style's name, including `default`.                                        |
 | `activity.tools`            | `activity`  | How many tool calls are running right now.                                           |
-| `activity.agents`           | `activity`  | How many subagents are running right now.                                            |
+| `activity.agents`           | `activity`  | How many subagents are running or waiting right now.                                 |
 | `activity.todos`            | `activity`  | How many todos are in progress right now.                                            |
 
 | Formatter | What it does                                                                      |
@@ -363,13 +363,13 @@ There is no separate icons on/off switch: `theme = { icons = "none" }` empties e
 
 ### Transcript reading
 
-Claude's transcript-derived widgets (`tools`, `agents`, `todos`, `skills`, `mcp`, `compactions`, `token_speed`, `cache` with `scope = "session"`, and `execution_mode` and `session_name` when the payload does not carry them) read the session transcript incrementally, at most 64 KiB per render, and keep their place between renders. Until that reading has reached the end of the transcript they render nothing, and `{activity.tools}`, `{activity.agents}`, and `{activity.todos}` show `0`. The one exception is `cache` with `format = "hit_rate"` at session scope on Claude: when the payload carries `prompt_cache.hit_ratio`, it renders that figure immediately. On Antigravity, the `tools` widget reads the conversation's compact transcript the same way and renders nothing until caught up, while `agents` come from the payload on every render.
+Both providers' transcript-derived widgets read the session transcript incrementally, at most 64 KiB per render, and keep their place between renders. Until that reading has reached the end of the transcript they render nothing, and `{activity.tools}`, `{activity.agents}`, and `{activity.todos}` show `0` (on Antigravity, `agents` come from the payload on every render). On Claude Code this covers `tools`, `agents`, `todos`, `skills`, `mcp`, `compactions`, `token_speed`, `cache` with `scope = "session"`, and `execution_mode` and `session_name` when the payload does not carry them (with `cache` `format = "hit_rate"` at session scope rendering `prompt_cache.hit_ratio` immediately when present). On Antigravity this covers `tools`, `todos`, `skills`, `mcp`, `compactions`, and `cache` with `scope = "session"`.
 
 ### Git status caching
 
 Working-tree status, ahead/behind counts, and file counts use a private persistent cache so repeated status-line processes do not run `git status` every time. A cold miss returns immediately without Git-derived status and starts a detached refresh; an expired or fingerprint-invalid entry may render bounded stale status while its replacement is prepared asynchronously. A valid entry is reused for 1000 ms by default, and no reading remains admissible beyond 30 seconds. Repository metadata changes can invalidate an entry sooner.
 
-Set `AGENT_STATUSBAR_GIT_CACHE_TTL_MS` to a non-negative millisecond value. `0` disables cache reads and writes and collects `git status` synchronously during every render (with its own 5 s timeout, outside the 4 s blocking widget budget); `0` is meant for debugging, not daily use. Set `AGENT_STATUSBAR_CACHE_DIR` to relocate the cache; otherwise agent-statusbar uses `$XDG_CACHE_HOME/agent-statusbar` (when absolute) or `~/.cache/agent-statusbar`. Failed Git probes are not cached. When an agent's payload supplies its own dirty flag, that value takes precedence in the `git` widget.
+Set `AGENT_STATUSBAR_GIT_CACHE_TTL_MS` to a non-negative millisecond value. `0` disables cache reads and writes and collects `git status` synchronously during every render (with its own 5 s timeout, outside the 4 s blocking widget budget); `0` is meant for debugging, not daily use. Set `AGENT_STATUSBAR_CACHE_DIR` to relocate the cache; otherwise agent-statusbar uses `$XDG_CACHE_HOME/agent-statusbar` (when absolute) or `~/.cache/agent-statusbar`. Failed Git probes are not cached.
 
 ### Environment reference
 
