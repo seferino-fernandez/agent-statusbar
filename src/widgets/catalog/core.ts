@@ -18,6 +18,7 @@ import model from "./model";
 import separator from "./separator";
 import spacer from "./spacer";
 import todos from "./todos";
+import tool_confirmation from "./tool_confirmation";
 import tools from "./tools";
 import usage from "./usage";
 import vim from "./vim";
@@ -43,6 +44,7 @@ export const CORE_CATALOG_FILES: ReadonlyArray<WidgetDefinition> = [
   separator,
   spacer,
   todos,
+  tool_confirmation,
   tools,
   usage,
   vim,

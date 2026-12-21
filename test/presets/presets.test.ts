@@ -62,10 +62,10 @@ describe("PresetEngine Test Suite", () => {
       const preset = resolved(findPreset("default")).fragment;
       const base = preset.layout?.lines as Array<Array<WidgetDescriptor>>;
       expect(base.map((row) => row.map((widget) => widget.type))).toEqual([
-        ["model", "cwd", "vim", "context", "usage"],
+        ["model", "cwd", "vim", "tool_confirmation", "context", "usage"],
       ]);
       expect(base[0]?.[1]?.depth).toBe(1);
-      expect(base[0]?.[3]?.style).toBe("compact");
+      expect(base[0]?.[4]?.style).toBe("compact");
       expect(base.flat().some((widget) => widget.type === "spacer")).toBe(false);
 
       expect(preset.layout?.breakpoints?.map((breakpoint) => breakpoint.min_width)).toEqual([80]);

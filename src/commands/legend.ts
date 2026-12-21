@@ -115,7 +115,10 @@ function writeLegend(out: ReportWriters["out"], scope: LegendScope): void {
   );
   out(report`  ${paint("● Auth", fg(theme.state_auth))}         : Authenticating\n`);
   out(
-    report`  ${paint("● Needs input", fg(theme.state_needs_input))}  : Waiting for your input or tool confirmation\n\n`,
+    report`  ${paint("● Needs input", fg(theme.state_needs_input))}  : Waiting for your input or tool confirmation\n`,
+  );
+  out(
+    report`  ${paint("● Error", fg(theme.state_error))}        : Error state reported by agent\n\n`,
   );
 
   out(report`${paint("2. Usage meter:", { bold: true })}\n`);
@@ -149,10 +152,10 @@ function writeLegend(out: ReportWriters["out"], scope: LegendScope): void {
     report`  ${paint(`${icons.memory}MEMORY.md`, fg(theme.counter_memory))} : First root memory file: CLAUDE.md, then MEMORY.md, for Claude Code; GEMINI.md, AGENTS.md, then MEMORY.md, for Antigravity\n`,
   );
   out(
-    report`  ${paint(`${icons.rules}3`, fg(theme.counter_rules))}        : Markdown files in .gemini/rules, .github/rules, .claude/rules, or .cursor/rules\n`,
+    report`  ${paint(`${icons.rules}3`, fg(theme.counter_rules))}        : Markdown files in .agents/rules, .agent/rules, .gemini/rules, .github/rules, .claude/rules, or .cursor/rules\n`,
   );
   out(
-    report`  ${paint(`${icons.mcps}2`, fg(theme.counter_mcps))}        : MCP servers from Antigravity's settings (Antigravity only)\n`,
+    report`  ${paint(`${icons.mcps}2`, fg(theme.counter_mcps))}        : Enabled MCP servers from ~/.gemini/config/mcp_config.json and .agents/mcp_config.json (Antigravity only)\n`,
   );
   out(
     report`  ${paint(`${icons.hooks}4`, fg(theme.counter_hooks))}        : Files in the repository's Git hooks directory (shared by linked worktrees), excluding .sample and .disabled entries\n`,

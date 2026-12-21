@@ -174,6 +174,19 @@ describe("shortModelName", () => {
     expect(shortModelName("模型名称模型名称模型名称")).toBe("模型名称模型名称…");
     expect(shortModelName("an-unrecognised-model-id")).toBe("an-unrecognised-m…");
   });
+
+  test("formats Antigravity Orchestrator, Gemini 4 / Helium, and effort-suffixed Claude ids", () => {
+    expect(shortModelName("Orchestrator (Carbon)")).toBe("Orch Carbon");
+    expect(shortModelName("Orchestrator (Neon)")).toBe("Orch Neon");
+    expect(shortModelName("gemini-4-neon-xhigh")).toBe("Neon XHigh");
+    expect(shortModelName("gemini-4-carbon-medium")).toBe("Carbon Med");
+    expect(shortModelName("gemini-4-hydrogen-low")).toBe("Hydrogen Low");
+    expect(shortModelName("gemini-helium-high")).toBe("Helium High");
+    expect(shortModelName("gemini-pro-orchestrator-neon")).toBe("Orch Neon");
+    expect(shortModelName("gemini-pro-orchestrator")).toBe("Orch Carbon");
+    expect(shortModelName("claude-opus-5-5-high")).toBe("Opus 5.5 High");
+    expect(shortModelName("claude-sonnet-5-5-medium")).toBe("Sonnet 5.5 Med");
+  });
 });
 
 describe("subagentStatus", () => {
@@ -192,8 +205,10 @@ describe("subagentStatus", () => {
     }
   });
 
-  test("gives killed its own glyph and a neutral tone, apart from failed", () => {
-    expect(subagentStatus("killed")).toEqual({ glyph: "■", label: "killed", tone: "neutral" });
+  test("gives killed (and stopped) its own glyph and a neutral tone, apart from failed", () => {
+    for (const status of ["killed", "stopped"]) {
+      expect(subagentStatus(status)).toEqual({ glyph: "■", label: "killed", tone: "neutral" });
+    }
   });
 
   test("keeps an unknown status's own name in the unknown tone", () => {

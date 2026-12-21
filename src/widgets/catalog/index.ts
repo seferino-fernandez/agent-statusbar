@@ -34,7 +34,6 @@ import system_load from "./system_load";
 import text from "./text";
 import time from "./time";
 import token_speed from "./token_speed";
-import tool_confirmation from "./tool_confirmation";
 import version from "./version";
 import worktree from "./worktree";
 import {
@@ -81,7 +80,6 @@ export const CATALOG_FILES: ReadonlyArray<WidgetDefinition> = [
   text,
   time,
   token_speed,
-  tool_confirmation,
   version,
   worktree,
 ];
