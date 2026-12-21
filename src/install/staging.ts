@@ -122,18 +122,59 @@ export function holdsBytes(runtime: PlatformRuntime, filePath: string, bytes: Ui
 }
 
 /**
+ * Write `bytes` to `target` with `mode`, atomically, without skipping an existing file or
+ * following a symbolic link at `target`.
+ *
+ * The bytes go to a uniquely named temporary file beside the target, created exclusively with the
+ * mode, which is then renamed over the target. The rename replaces any existing file or link at
+ * `target` without following a link, and keeps any process holding the old file on its open
+ * descriptor. The target is then read back with `lstatSync` to verify it is a regular file holding
+ * `bytes`, and a mismatch is an error.
+ *
+ * The temporary file is removed on any failure after it was created, so none is left behind unless
+ * that removal itself fails (`unlinkSync` swallows a failed removal). Throws on failure.
+ */
+export function writeBytesAtomically(
+  runtime: PlatformRuntime,
+  target: string,
+  bytes: Uint8Array,
+  mode: number,
+): void {
+  const directory = path.dirname(target);
+  // Deliberately no mode: `~/.local/share` and Antigravity's plugin tree are shared with other
+  // tools, and `mkdirSync` chmods a directory that already exists when given one (as in
+  // `writeSettings` in `src/install/settingsIo.ts`).
+  runtime.mkdirSync(directory, { recursive: true });
+  const temporary = path.join(directory, `${STAGE_TEMPORARY_PREFIX}${crypto.randomUUID()}`);
+  try {
+    runtime.writeFileBytesSync(temporary, bytes, { mode, flag: "wx" });
+    runtime.renameSync(temporary, target);
+    const stat = runtime.lstatSync(target);
+    if (
+      !stat ||
+      stat.isSymbolicLink() ||
+      !stat.isFile() ||
+      stat.size !== bytes.byteLength ||
+      !sameBytes(readFileBytes(runtime, target), bytes)
+    ) {
+      throw new Error(`${target} does not hold the bytes just staged`);
+    }
+  } catch (error) {
+    // An `EEXIST` means the exclusive create found a file it did not make: not ours to remove.
+    if (errorCode(error) !== "EEXIST") {
+      runtime.unlinkSync(temporary);
+    }
+    throw error;
+  }
+}
+
+/**
  * Stage `bytes` at `target` with `mode`, atomically. Staged artifacts and provider settings files
  * (through `writeSettingsFile` in `src/install/settingsIo.ts`) are both replaced this way.
  *
  * A target already holding exactly these bytes is left alone, whatever its mode: the mode is not
- * drift, and an unchanged mtime is how a rerun shows it wrote nothing. Otherwise the bytes go to a
- * uniquely named temporary file beside the target, created exclusively with the mode, which is
- * then renamed over the target. The rename is what makes this safe while a provider is executing
- * the old copy: the running process keeps the file it opened, and the name points at the new one.
- * The target is then read back, and a mismatch is an error.
- *
- * The temporary file is removed on any failure after it was created, so none is left behind unless
- * that removal itself fails (`unlinkSync` swallows a failed removal). Throws on failure.
+ * drift, and an unchanged mtime is how a rerun shows it wrote nothing. Otherwise the bytes are
+ * written through {@link writeBytesAtomically}. Throws on failure.
  */
 export function stageBytes(
   runtime: PlatformRuntime,
@@ -144,25 +185,7 @@ export function stageBytes(
   if (holdsBytes(runtime, target, bytes)) {
     return "already current";
   }
-  const directory = path.dirname(target);
-  // Deliberately no mode: `~/.local/share` and Antigravity's plugin tree are shared with other
-  // tools, and `mkdirSync` chmods a directory that already exists when given one (as in
-  // `writeSettings` in `src/install/settingsIo.ts`).
-  runtime.mkdirSync(directory, { recursive: true });
-  const temporary = path.join(directory, `${STAGE_TEMPORARY_PREFIX}${crypto.randomUUID()}`);
-  try {
-    runtime.writeFileBytesSync(temporary, bytes, { mode, flag: "wx" });
-    runtime.renameSync(temporary, target);
-    if (!holdsBytes(runtime, target, bytes)) {
-      throw new Error(`${target} does not hold the bytes just staged`);
-    }
-  } catch (error) {
-    // An `EEXIST` means the exclusive create found a file it did not make: not ours to remove.
-    if (errorCode(error) !== "EEXIST") {
-      runtime.unlinkSync(temporary);
-    }
-    throw error;
-  }
+  writeBytesAtomically(runtime, target, bytes, mode);
   return "staged";
 }
 
@@ -260,10 +283,185 @@ function leftReason(stat: FileStat): LeftInPlaceReason {
 }
 
 /**
- * Unlink each of `files` that is a file or a link (a link by its own path, never followed), then
- * remove the directories between them and `boundary`, deepest first and `boundary` last, each only
- * while it is empty. No directory above `boundary` is removed, and a directory still holding
- * anything stays. A file is left alone when it is a directory, when the runtime cannot tell a link
+ * An adapter's legacy plugin directory when it is distinct from the current plugin directory, or
+ * `null` when the adapter has none or both resolve to the same path.
+ */
+export function legacyPluginDirectory<Options extends InstallOptions>(
+  plugin: PluginFiles<Options>,
+  runtime: PlatformRuntime,
+  currentDirectory: string | null = plugin.directory(runtime),
+): string | null {
+  const legacy = plugin.legacyDirectory?.(runtime) ?? null;
+  return legacy !== null && legacy !== currentDirectory ? legacy : null;
+}
+
+/** One non-removable entry encountered while walking a legacy plugin directory. */
+interface LegacyObstacle {
+  readonly phrase: string;
+  readonly byHand: string;
+}
+
+/**
+ * Result of walking a legacy plugin directory top-down with `lstatSync` (never following links).
+ *
+ * `removable` lists the known staged paths that are regular files under real directories (safe
+ * for `setup`, `doctor --fix`, and `uninstall` to unlink). `obstacles` lists any non-removable
+ * entry at the legacy root, an intermediate subdirectory, or a known file path (symbolic links,
+ * directories at file paths, non-directory intermediates, or uninspectable entries), which
+ * `doctor` reports as a non-fixable `fail` with a by-hand remedy.
+ */
+export interface LegacyPluginInspection {
+  readonly removable: ReadonlyArray<string>;
+  readonly obstacles: ReadonlyArray<LegacyObstacle>;
+}
+
+/**
+ * Inspect `legacyDirectory` top-down with `lstatSync` for any of `files`, never following a
+ * symbolic link at the root, at an intermediate directory, or at a file path.
+ */
+export function inspectLegacyPluginDir(
+  runtime: PlatformRuntime,
+  legacyDirectory: string,
+  files: ReadonlyArray<EmbeddedFile>,
+): LegacyPluginInspection {
+  const root = stagedEntry(runtime, legacyDirectory);
+  if (root === null) {
+    return { removable: [], obstacles: [] };
+  }
+  if (root instanceof Error) {
+    return {
+      removable: [],
+      obstacles: [
+        {
+          phrase: `legacy plugin directory ${legacyDirectory} cannot be inspected: ${root.message}`,
+          byHand: `check the permissions of ${legacyDirectory}`,
+        },
+      ],
+    };
+  }
+  if (root.isSymbolicLink()) {
+    return {
+      removable: [],
+      obstacles: [
+        {
+          phrase: `legacy plugin path ${legacyDirectory} is a symbolic link`,
+          byHand: `remove ${legacyDirectory}`,
+        },
+      ],
+    };
+  }
+  if (!root.isDirectory()) {
+    return {
+      removable: [],
+      obstacles: [
+        {
+          phrase: `legacy plugin path ${legacyDirectory} is not a directory`,
+          byHand: `remove ${legacyDirectory}`,
+        },
+      ],
+    };
+  }
+
+  const removable: Array<string> = [];
+  const obstacles: Array<LegacyObstacle> = [];
+  const seenObstacles = new Set<string>();
+  const addObstacle = (key: string, obstacle: LegacyObstacle): void => {
+    if (seenObstacles.has(key)) {
+      return;
+    }
+    seenObstacles.add(key);
+    obstacles.push(obstacle);
+  };
+
+  for (const file of files) {
+    const subdirs: Array<string> = [];
+    let parent = legacyDirectory;
+    for (const part of path.dirname(file.path).split("/")) {
+      if (part !== ".") {
+        parent = path.join(parent, part);
+        subdirs.push(parent);
+      }
+    }
+    let blocked = false;
+    for (const subdir of subdirs) {
+      const entry = stagedEntry(runtime, subdir);
+      if (entry === null) {
+        blocked = true;
+        break;
+      }
+      if (entry instanceof Error) {
+        addObstacle(subdir, {
+          phrase: `legacy path ${subdir} cannot be inspected: ${entry.message}`,
+          byHand: `check the permissions of ${legacyDirectory}`,
+        });
+        blocked = true;
+        break;
+      }
+      if (entry.isSymbolicLink()) {
+        addObstacle(subdir, {
+          phrase: `legacy path ${subdir} is a symbolic link`,
+          byHand: `remove ${subdir}`,
+        });
+        blocked = true;
+        break;
+      }
+      if (!entry.isDirectory()) {
+        addObstacle(subdir, {
+          phrase: `legacy path ${subdir} is not a directory`,
+          byHand: `remove ${subdir}`,
+        });
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
+      continue;
+    }
+    const target = path.join(legacyDirectory, file.path);
+    const entry = stagedEntry(runtime, target);
+    if (entry === null) {
+      continue;
+    }
+    if (entry instanceof Error) {
+      addObstacle(target, {
+        phrase: `legacy path ${target} cannot be inspected: ${entry.message}`,
+        byHand: `check the permissions of ${legacyDirectory}`,
+      });
+      continue;
+    }
+    if (entry.isSymbolicLink()) {
+      addObstacle(target, {
+        phrase: `legacy path ${target} is a symbolic link`,
+        byHand: `remove ${target}`,
+      });
+      continue;
+    }
+    if (entry.isDirectory()) {
+      addObstacle(target, {
+        phrase: `legacy path ${target} is a directory`,
+        byHand: `remove ${target}`,
+      });
+      continue;
+    }
+    if (!entry.isFile()) {
+      addObstacle(target, {
+        phrase: `legacy path ${target} is not a regular file`,
+        byHand: `remove ${target}`,
+      });
+      continue;
+    }
+    removable.push(target);
+  }
+
+  return { removable, obstacles };
+}
+
+/**
+ * Unlink each of `files` that is a file (or a link when `unlinkSymlinks` is true, unlinked by its
+ * own path and never followed), then remove the directories between them and `boundary`, deepest
+ * first and `boundary` last, each only while it is empty. No directory above `boundary` is
+ * removed, and a directory still holding anything stays. A file is left alone when it is a
+ * directory, when it is a link and `unlinkSymlinks` is false, when the runtime cannot tell a link
  * from a file, or when `boundary` or a directory below it on the way to the file is not a real
  * directory: the walk never goes through a link.
  *
@@ -273,7 +471,9 @@ export function removeStagedFiles(
   runtime: PlatformRuntime,
   boundary: string,
   files: ReadonlyArray<string>,
+  options: { readonly unlinkSymlinks?: boolean } = {},
 ): StagedRemoval {
+  const unlinkSymlinks = options.unlinkSymlinks ?? true;
   const removed: Array<string> = [];
   const failed: Array<string> = [];
   const directories = new Set<string>();
@@ -296,7 +496,7 @@ export function removeStagedFiles(
     if (stat === null) {
       continue;
     }
-    if (!stat.isSymbolicLink() && stat.isDirectory()) {
+    if (stat.isSymbolicLink() ? !unlinkSymlinks : !stat.isFile()) {
       continue;
     }
     runtime.unlinkSync(file);
@@ -330,18 +530,40 @@ export function removeStagedFiles(
 /**
  * Remove an adapter's staged plugin files, exactly the paths `setup` stages, and the directories
  * under its plugin directory that this leaves empty. A plugin directory still holding anything
- * else is left in place. The paths do not depend on the binary path, so an empty one is passed.
+ * else is left in place. Legacy plugin directories only remove regular files (never links).
+ * The paths do not depend on the binary path, so an empty one is passed.
  */
 export async function removePluginFiles<Options extends InstallOptions>(
   plugin: PluginFiles<Options>,
   runtime: PlatformRuntime,
 ): Promise<StagedRemoval> {
   const directory = plugin.directory(runtime);
-  if (directory === null) {
+  const legacyDirectory = legacyPluginDirectory(plugin, runtime, directory);
+  if (directory === null && legacyDirectory === null) {
     return { removed: [], failed: [] };
   }
-  const files = (await plugin.files("")).map((file) => path.join(directory, file.path));
-  return removeStagedFiles(runtime, directory, files);
+  const embedded = await plugin.files("");
+  const primary =
+    directory !== null
+      ? removeStagedFiles(
+          runtime,
+          directory,
+          embedded.map((file) => path.join(directory, file.path)),
+        )
+      : { removed: [], failed: [] };
+  if (legacyDirectory === null) {
+    return primary;
+  }
+  const legacy = removeStagedFiles(
+    runtime,
+    legacyDirectory,
+    embedded.map((file) => path.join(legacyDirectory, file.path)),
+    { unlinkSymlinks: false },
+  );
+  const removed = [...primary.removed, ...legacy.removed];
+  const failed = [...primary.failed, ...legacy.failed];
+  const leftInPlace = primary.leftInPlace ?? legacy.leftInPlace;
+  return leftInPlace ? { removed, failed, leftInPlace } : { removed, failed };
 }
 
 /**
@@ -372,11 +594,29 @@ export async function stagePluginFiles<Options extends InstallOptions>(
   binaryPath: string,
 ): Promise<StagedArtifact> {
   let wrote = false;
-  for (const file of await plugin.files(binaryPath)) {
+  const embedded = await plugin.files(binaryPath);
+  for (const file of embedded) {
     const target = path.join(directory, file.path);
     const bytes = Buffer.from(file.text, "utf8");
     if (stageBytes(runtime, target, bytes, PLUGIN_FILE_MODE) === "staged") {
       wrote = true;
+    }
+  }
+  const legacyDirectory = legacyPluginDirectory(plugin, runtime, directory);
+  if (legacyDirectory !== null) {
+    const legacy = inspectLegacyPluginDir(runtime, legacyDirectory, embedded);
+    if (legacy.removable.length > 0) {
+      const cleanup = removeStagedFiles(runtime, legacyDirectory, legacy.removable, {
+        unlinkSymlinks: false,
+      });
+      if (cleanup.failed.length > 0) {
+        throw new Error(
+          `could not remove legacy plugin files in ${legacyDirectory}: ${cleanup.failed.join(", ")}`,
+        );
+      }
+      if (cleanup.removed.length > 0) {
+        wrote = true;
+      }
     }
   }
   return { label: plugin.label, path: directory, outcome: wrote ? "staged" : "already current" };
@@ -400,11 +640,16 @@ export function setupOrFixRemedy(agent: AgentType): string {
  * - A directory at the file's path, a component above it that is not a directory and does not
  *   link to one, or a component that cannot be inspected: a `fail`, never fixable, with a
  *   by-hand remedy, because staging cannot replace it.
+ * - Legacy plugin files under `legacyDirectory` are walked top-down with `lstatSync`
+ *   ({@link inspectLegacyPluginDir}): regular files under real directories are a fixable `warn`,
+ *   whereas symbolic links (at any level) or directories at file paths are a non-fixable `fail`
+ *   with a by-hand remedy.
  *
- * `ok` when every file is current. Otherwise the details name the directory and each file at
- * fault; any `fail` makes the check `fail`, its remedy the distinct by-hand steps in file order
- * in the form `byHandRemedy` (`src/install/engine.ts`) gives, and else it is the fixable `warn`.
- * `null` without a home directory, where there is no plugin directory to check.
+ * `ok` when every file is current and no legacy files or obstacles remain. Otherwise the details
+ * name the directory and each file at fault; any `fail` makes the check `fail`, its remedy the
+ * distinct by-hand steps in order in the form `byHandRemedy` (`src/install/engine.ts`) gives, and
+ * else it is the fixable `warn`. `null` without a home directory, where there is no plugin
+ * directory to check.
  */
 export async function inspectPluginFiles<Options extends InstallOptions>(
   agent: AgentType,
@@ -419,7 +664,8 @@ export async function inspectPluginFiles<Options extends InstallOptions>(
   const faults: Array<string> = [];
   // The by-hand steps the `fail` rows need, in order and once each.
   const byHand = new Set<string>();
-  for (const file of await plugin.files(binaryPath)) {
+  const embedded = await plugin.files(binaryPath);
+  for (const file of embedded) {
     const fault = pluginFileFault(runtime, directory, file);
     if (fault === null) {
       continue;
@@ -429,15 +675,34 @@ export async function inspectPluginFiles<Options extends InstallOptions>(
       byHand.add(fault.byHand);
     }
   }
+  const legacyDirectory = legacyPluginDirectory(plugin, runtime, directory);
+  const legacy =
+    legacyDirectory !== null
+      ? inspectLegacyPluginDir(runtime, legacyDirectory, embedded)
+      : { removable: [], obstacles: [] };
+  const legacyRemovable = legacy.removable.length > 0;
+  for (const obstacle of legacy.obstacles) {
+    byHand.add(obstacle.byHand);
+  }
   const name = plugin.checkName;
-  if (faults.length === 0) {
+  if (faults.length === 0 && !legacyRemovable && legacy.obstacles.length === 0) {
     return {
       name,
       status: "ok",
       details: `${directory} holds this agent-statusbar's plugin files`,
     };
   }
-  const details = `In ${directory}, ${faults.join(" and ")}`;
+  const parts: Array<string> = [];
+  if (faults.length > 0) {
+    parts.push(`In ${directory}, ${faults.join(" and ")}`);
+  }
+  if (legacyRemovable && legacyDirectory !== null) {
+    parts.push(`legacy plugin files remain in ${legacyDirectory}`);
+  }
+  for (const obstacle of legacy.obstacles) {
+    parts.push(obstacle.phrase);
+  }
+  const details = parts.join("; ");
   if (byHand.size > 0) {
     const steps = [...byHand].join(" and ");
     const remedy = `${steps.charAt(0).toUpperCase()}${steps.slice(1)} by hand, then rerun 'agent-statusbar doctor'`;

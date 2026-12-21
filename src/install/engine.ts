@@ -25,9 +25,12 @@ import {
 } from "./settingsIo";
 import {
   anyStagedFilePresent,
+  inspectLegacyPluginDir,
   inspectPluginFiles,
+  legacyPluginDirectory,
   removePluginFiles,
   removeStagedFiles,
+  resolveStagedBinary,
   setupOrFixRemedy,
   stagePluginFiles,
   stagedBinaryPath,
@@ -264,8 +267,10 @@ async function configureWith<Options extends InstallOptions>(
  * The same plan says whether the provider runs the staged binary: whether any entry on disk is
  * agent-statusbar's own. The adapter's own {@link AdapterDefinition.checks} then attach its hints, add
  * its other checks, and can report something else that runs the staged binary (a staged
- * AgentPanelMod). When the provider runs agent-statusbar's own command and stages plugin files, their check
- * ({@link inspectPluginFiles}) comes last; a provider without agent-statusbar's own command gets none.
+ * AgentPanelMod). When the provider is set up (`runsOwnCommand` or staged/legacy plugin files on
+ * disk), has no foreign managed entry in settings, and stages plugin files, their check
+ * ({@link inspectPluginFiles}) comes last; a provider running a foreign status line or not set up
+ * at all gets none.
  */
 async function diagnoseWith<Options extends InstallOptions>(
   definition: AdapterDefinition<Options>,
@@ -284,13 +289,21 @@ async function diagnoseWith<Options extends InstallOptions>(
     checks: [settings],
     runsStagedBinary: false,
   };
+  const hasForeign = entries.some(({ existing }) => existing.kind === "foreign");
+  const binaryForPlugin =
+    planned.kind === "planned"
+      ? planned.binaryPath
+      : (() => {
+          const resolved = resolveStagedBinary(runtime);
+          return "path" in resolved ? resolved.path : null;
+        })();
   const plugin =
-    runsOwnCommand && planned.kind === "planned" && definition.artifact?.kind === "pluginFiles"
+    setUp && !hasForeign && binaryForPlugin !== null && definition.artifact?.kind === "pluginFiles"
       ? await inspectPluginFiles(
           definition.agent,
           definition.artifact.files,
           runtime,
-          planned.binaryPath,
+          binaryForPlugin,
         )
       : null;
   const checks = [...own.checks, ...(plugin ? [plugin] : [])];
@@ -313,11 +326,23 @@ async function stagedFilesPresent<Options extends InstallOptions>(
   runtime: PlatformRuntime,
 ): Promise<boolean> {
   const plugin = definition.artifact?.files;
-  const directory = plugin?.directory(runtime) ?? null;
-  if (plugin === undefined || directory === null) {
+  if (plugin === undefined) {
     return false;
   }
-  return anyStagedFilePresent(runtime, directory, await plugin.files(""));
+  const directory = plugin.directory(runtime);
+  const legacyDirectory = legacyPluginDirectory(plugin, runtime, directory);
+  if (directory === null && legacyDirectory === null) {
+    return false;
+  }
+  const embedded = await plugin.files("");
+  if (directory !== null && anyStagedFilePresent(runtime, directory, embedded)) {
+    return true;
+  }
+  if (legacyDirectory !== null) {
+    const legacy = inspectLegacyPluginDir(runtime, legacyDirectory, embedded);
+    return legacy.removable.length > 0 || legacy.obstacles.length > 0;
+  }
+  return false;
 }
 
 /**
@@ -434,6 +459,18 @@ function settingsCheck<Options extends InstallOptions>(
           details,
           remedy: takeoverRemedy(definition, target, foreign),
         };
+      }
+      if (changes.length > 0) {
+        try {
+          resolveSettingsDestination(planned.runtime, target);
+        } catch (error) {
+          return {
+            name,
+            status: "fail",
+            details: errorMessage(error),
+            remedy: byHandRemedy(target.settingsPath),
+          };
+        }
       }
       if (changes.length > 0 && !setUp) {
         return {

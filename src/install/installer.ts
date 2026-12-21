@@ -79,12 +79,13 @@ const DIAGNOSIS_FACTS = new WeakMap<InstallationDiagnosis, DiagnosisFacts>();
 
 /**
  * Diagnose the whole installation, writing nothing. The checks come in the engine's order: each
- * adapter's checks (Antigravity's settings check, then its plugin-files check when its settings
- * hold agent-statusbar's own command; Claude's status-line check with its hints, then its
- * shadowed-status-line check, its mod check and its hooks check when there are any), then the
- * staged-binary check when some adapter's dry run found agent-statusbar's own command in its settings or
- * Claude's staged AgentPanelMod. A binary nothing runs is never checked. Beside the checks it names
- * the agents agent-statusbar is set up for.
+ * adapter's checks (Antigravity's settings check, then its plugin-files check when Antigravity is
+ * set up — own command or staged/legacy plugin files — and does not point at a foreign status line;
+ * Claude's status-line check with its hints, then its shadowed-status-line check, its mod check and
+ * its hooks check when there are any), then the staged-binary check when some adapter's dry run
+ * found agent-statusbar's own command in its settings or Claude's staged AgentPanelMod. A binary
+ * nothing runs is never checked. Beside the checks it names the agents agent-statusbar is set up
+ * for.
  */
 export async function diagnoseInstallation(
   runtime: PlatformRuntime = getDefaultPlatformRuntime(),

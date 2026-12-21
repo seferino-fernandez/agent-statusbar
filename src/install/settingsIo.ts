@@ -15,7 +15,13 @@ import path from "node:path";
 import { errorMessage, isPlainObject, stripBom } from "../platform/primitives";
 import { POSIX_PERMISSIONS, getDefaultPlatformRuntime } from "../platform/platformRuntime";
 import type { FileStat, PlatformRuntime } from "../platform/platformRuntime";
-import { readFileBytes, resolveStagedBinary, sameBytes, stageBytes } from "./staging";
+import {
+  readFileBytes,
+  resolveStagedBinary,
+  sameBytes,
+  stageBytes,
+  writeBytesAtomically,
+} from "./staging";
 import { NO_HOME_ERROR } from "./types";
 import type {
   AdapterDefinition,
@@ -50,23 +56,46 @@ export function sameJson(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * Stat `settingsPath` for reading or re-checking before a write.
+ *
+ * Returns `null` when nothing is at `settingsPath` or when it is a dangling symbolic link.
+ * Throws when `lstatSync` found a non-link entry that `statSync` still could not stat, so a
+ * stat failure on a real file never masquerades as an absent settings file.
+ */
+function statSettingsFile(runtime: PlatformRuntime, settingsPath: string): FileStat | null {
+  const lstat = runtime.lstatSync(settingsPath);
+  if (lstat === null) {
+    return null;
+  }
+  const stat = runtime.statSync(settingsPath);
+  if (stat === null) {
+    if (lstat.isSymbolicLink()) {
+      return null;
+    }
+    throw new Error(`Could not stat ${settingsPath}`);
+  }
+  return stat;
+}
+
+/**
  * Read the provider settings file as the object the merge starts from.
  *
- * An absent file is an empty root with no `original`, which is what later tells the write step
+ * An absent file (or a dangling symbolic link, which {@link resolveSettingsDestination} refuses
+ * before any write) is an empty root with no `original`, which is what later tells the write step
  * there is nothing to back up. `original` is the file's exact bytes, a leading UTF-8 BOM included,
  * so a backup restores what was there, and the JSON is parsed from those same bytes, read once,
  * with one leading BOM dropped as `readFileSync` drops it. One read is what lets the write step
  * re-check the file against `original`: the plan was made from exactly those bytes. Content that
  * is not a JSON object is returned as an error rather than thrown, because overwriting it would
- * destroy settings this tool does not own. A failure to read a file the stat found is left to
- * propagate: it is not a refusal, and the caller reports it without claiming the file is unchanged.
- * A path that cannot even be stat'd reads as absent (`statSync` returns `null` on any error).
+ * destroy settings this tool does not own. A failure to stat a non-link entry or to read a file
+ * the stat found is left to propagate: it is not a refusal, and the caller reports it without
+ * claiming the file is absent or unchanged.
  */
 function readSettings(
   runtime: PlatformRuntime,
   settingsPath: string,
 ): { existing: JsonObject; original?: Uint8Array } | { error: string } {
-  const stat = runtime.statSync(settingsPath);
+  const stat = statSettingsFile(runtime, settingsPath);
   if (stat === null) {
     return { existing: {} };
   }
@@ -100,9 +129,15 @@ function readOriginalBytes(
   settingsPath: string,
   stat: FileStat,
 ): Uint8Array {
+  if (!stat.isFile()) {
+    if (stat.isDirectory()) {
+      runtime.readFileSync(settingsPath);
+    }
+    throw new Error(`${settingsPath} is not a regular file`);
+  }
   const { size } = stat;
   const bytes = runtime.readFileRangeBytes(settingsPath, 0, size);
-  if (!stat.isFile() || size === 0 || bytes.length !== size) {
+  if (size === 0 || bytes.length !== size) {
     runtime.readFileSync(settingsPath);
   }
   if (bytes.length !== size) {
@@ -135,11 +170,15 @@ function applyEntryPlan(next: JsonObject, key: string, plan: EntryPlan, log: Mer
   }
 }
 
-export function classifyEntry(value: unknown, own: string): ExistingEntry {
+export function classifyEntry(value: unknown, own: string | ReadonlyArray<string>): ExistingEntry {
   if (!isObject(value) || !value.command) {
     return { kind: "none" };
   }
-  return value.command === own ? { kind: "own", entry: value } : { kind: "foreign", entry: value };
+  const matches =
+    typeof own === "string"
+      ? value.command === own
+      : typeof value.command === "string" && own.includes(value.command);
+  return matches ? { kind: "own", entry: value } : { kind: "foreign", entry: value };
 }
 
 /**
@@ -286,18 +325,16 @@ export class SettingsChangedError extends Error {
  * the plan was made from, or is still absent when `original` is `undefined`. Another tool (Claude
  * Code, Antigravity, a dotfile manager) may have written it since the plan read it, and replacing
  * it now would lose that write. A change made after this check and before the rename is not caught.
- * A failure to read the file once it is found propagates as it is; one that stops even the stat
- * reads as the file being gone.
+ * A failure to stat a non-link entry or to read the file once it is found propagates as it is; a
+ * missing path or dangling symbolic link reads as the file being gone.
  */
 export function assertSettingsUnchanged(
   runtime: PlatformRuntime,
   target: SettingsTarget,
   original: Uint8Array | undefined,
 ): void {
-  const current =
-    runtime.statSync(target.settingsPath) === null
-      ? undefined
-      : readFileBytes(runtime, target.settingsPath);
+  const stat = statSettingsFile(runtime, target.settingsPath);
+  const current = stat === null ? undefined : readFileBytes(runtime, target.settingsPath);
   const unchanged =
     current === undefined || original === undefined
       ? current === original
@@ -372,9 +409,11 @@ export function writeSettingsFile(
  * Only called when the merge changed something, so an idempotent rerun writes no file at all.
  * First the file is re-checked against `original` ({@link assertSettingsUnchanged}): one that
  * changed since the plan read it is refused before anything, a backup included, is written. The
- * backup is a plain write, since the original is untouched until then. The settings file itself is
- * replaced atomically by {@link writeSettingsFile}: through a sibling temporary file and a rename,
- * through a symbolic link to its target, and a dangling link is refused.
+ * backup is written atomically at mode `0600` through {@link writeBytesAtomically}, so a symlink
+ * or loosely-permissioned file at `.bak` is always replaced without following the link even when
+ * it already holds the same bytes. The settings file itself is then replaced atomically by
+ * {@link writeSettingsFile}: through a sibling temporary file and a rename, through a symbolic
+ * link to its target, and a dangling link is refused.
  */
 export function writeSettings(
   runtime: PlatformRuntime,
@@ -395,9 +434,7 @@ export function writeSettings(
   resolveSettingsDestination(runtime, target);
   const holdsOwnEntry = entries.some(({ existing }) => existing.kind === "own");
   if (original !== undefined && !holdsOwnEntry) {
-    runtime.writeFileBytesSync(target.backupPath, original, {
-      mode: POSIX_PERMISSIONS.PRIVATE_FILE_MODE,
-    });
+    writeBytesAtomically(runtime, target.backupPath, original, POSIX_PERMISSIONS.PRIVATE_FILE_MODE);
   }
   writeSettingsFile(runtime, target, next);
 }

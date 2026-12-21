@@ -250,9 +250,9 @@ describe("setup says how to run the staged binary by name when PATH does not rea
   const STAGED = `${HOME}/.local/share/agent-statusbar/bin/agent-statusbar`;
   const REPORT =
     `Successfully configured statusLine in ${HOME}/.gemini/antigravity-cli/settings.json\n` +
-    `Command: '${STAGED}' statusline\n` +
+    `Command: '${STAGED}' statusline antigravity\n` +
     `Binary: ${STAGED} (staged)\n` +
-    `Plugin files: ${HOME}/.gemini/antigravity-cli/plugins/agent-statusbar (staged)\n`;
+    `Plugin files: ${HOME}/.gemini/config/plugins/agent-statusbar (staged)\n`;
   const HINT = `Not on PATH: call '${STAGED}' directly, or add ${HOME}/.local/share/agent-statusbar/bin to PATH to run it as agent-statusbar.\n`;
 
   /**

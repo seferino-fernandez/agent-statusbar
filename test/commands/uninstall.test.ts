@@ -107,7 +107,7 @@ describe("uninstall on a real filesystem", () => {
     fs.mkdirSync(home, { recursive: true });
     claudeSettings = path.join(home, ".claude", "settings.json");
     agySettings = path.join(home, ".gemini", "antigravity-cli", "settings.json");
-    pluginDir = path.join(home, ".gemini", "antigravity-cli", "plugins", "agent-statusbar");
+    pluginDir = path.join(home, ".gemini", "config", "plugins", "agent-statusbar");
     staged = path.join(home, ".local", "share", "agent-statusbar", "bin", "agent-statusbar");
   }
 

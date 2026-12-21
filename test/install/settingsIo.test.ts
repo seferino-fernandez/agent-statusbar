@@ -32,7 +32,7 @@ describe("settings files are replaced atomically", () => {
   const SETTINGS_DIR = path.dirname(SETTINGS);
   const DOTFILES = "/test-home/dotfiles";
   const LINKED = `${DOTFILES}/antigravity-settings.json`;
-  const OWN = { type: "command", command: `'${STAGED}' statusline`, enabled: true };
+  const OWN = { type: "command", command: `'${STAGED}' statusline antigravity`, enabled: true };
   const STAGE_PREFIX = ".agent-statusbar.stage-";
 
   /** Records every path written or renamed onto, so a test can say where bytes went. */
@@ -192,7 +192,7 @@ describe("settings files are replaced atomically", () => {
         model: "linked",
         statusLine: OWN,
       });
-      expect(runtime.renamedOnto).toEqual([LINKED]);
+      expect(runtime.renamedOnto).toEqual([`${SETTINGS}.bak`, LINKED]);
 
       const uninstalled = await uninstallOf(antigravityInstall, runtime);
 
@@ -201,11 +201,11 @@ describe("settings files are replaced atomically", () => {
       expect(runtime.lstatSync(SETTINGS)?.isSymbolicLink()).toBe(true);
       expect(runtime.realpathSync(SETTINGS)).toBe(LINKED);
       expect(JSON.parse(runtime.readFileSync(LINKED))).toEqual({ model: "linked" });
-      expect(runtime.renamedOnto).toEqual([LINKED, LINKED]);
+      expect(runtime.renamedOnto).toEqual([`${SETTINGS}.bak`, LINKED, LINKED]);
     });
   }
 
-  test("a link into another directory never gets a temporary file in the link's own directory", async () => {
+  test("a link into another directory stages settings temporaries beside the link target, not the link", async () => {
     const runtime = await staged(new Recording());
     writeJson(runtime, LINKED, { model: "linked" });
     runtime.symlinkSync(LINKED, SETTINGS);
@@ -216,10 +216,55 @@ describe("settings files are replaced atomically", () => {
     const temporaryWrites = runtime.written.filter((p) =>
       path.basename(p).startsWith(STAGE_PREFIX),
     );
-    expect(temporaryWrites).toHaveLength(2);
-    expect(temporaryWrites.filter((p) => path.dirname(p) === SETTINGS_DIR)).toEqual([]);
-    expect(temporaryWrites.every((p) => path.dirname(p) === DOTFILES)).toBe(true);
+    // One atomic backup in SETTINGS_DIR + two atomic writes of LINKED in DOTFILES.
+    expect(temporaryWrites).toHaveLength(3);
+    expect(temporaryWrites.filter((p) => path.dirname(p) === DOTFILES)).toHaveLength(2);
+    expect(temporaryWrites.filter((p) => path.dirname(p) === SETTINGS_DIR)).toHaveLength(1);
     expect(temporaries(runtime, DOTFILES)).toEqual([]);
+    expect(temporaries(runtime, SETTINGS_DIR)).toEqual([]);
+  });
+
+  test("writing .bak atomically replaces a symlinked .bak without modifying its target", async () => {
+    const runtime = await staged(new Recording());
+    const victim = `${DOTFILES}/victim.txt`;
+    runtime.writeFileSync(victim, "untouched victim\n", { mode: 0o644 });
+    writeJson(runtime, SETTINGS, { model: "keep me" });
+    runtime.symlinkSync(victim, `${SETTINGS}.bak`);
+
+    const configured = await antigravityInstall.setup({}, runtime);
+
+    expect(configured.success).toBe(true);
+    expect(runtime.readFileSync(victim)).toBe("untouched victim\n");
+    expect(runtime.statSync(victim)?.mode).toBe(0o644);
+    expect(runtime.lstatSync(`${SETTINGS}.bak`)?.isSymbolicLink()).toBe(false);
+  });
+
+  test("writing .bak replaces a .bak symlink pointing to settings.json (identical bytes) so the backup is not lost", async () => {
+    const runtime = await staged(new Recording());
+    const original = `${JSON.stringify({ model: "keep me" }, null, 2)}\n`;
+    runtime.writeFileSync(SETTINGS, original, { mode: 0o600 });
+    runtime.symlinkSync(SETTINGS, `${SETTINGS}.bak`);
+
+    const configured = await antigravityInstall.setup({}, runtime);
+
+    expect(configured.success).toBe(true);
+    expect(runtime.lstatSync(`${SETTINGS}.bak`)?.isSymbolicLink()).toBe(false);
+    expect(runtime.readFileSync(`${SETTINGS}.bak`)).toBe(original);
+    expect(runtime.statSync(`${SETTINGS}.bak`)?.mode).toBe(0o600);
+    expect(runtime.readFileSync(SETTINGS)).not.toBe(original);
+  });
+
+  test("writing .bak tightens mode to 0600 even when an existing .bak already holds identical bytes", async () => {
+    const runtime = await staged(new Recording());
+    const original = `${JSON.stringify({ model: "keep me" }, null, 2)}\n`;
+    runtime.writeFileSync(SETTINGS, original, { mode: 0o600 });
+    runtime.writeFileSync(`${SETTINGS}.bak`, original, { mode: 0o644 });
+
+    const configured = await antigravityInstall.setup({}, runtime);
+
+    expect(configured.success).toBe(true);
+    expect(runtime.readFileSync(`${SETTINGS}.bak`)).toBe(original);
+    expect(runtime.statSync(`${SETTINGS}.bak`)?.mode).toBe(0o600);
   });
 
   for (const adapter of [antigravityInstall, claudeInstall]) {
@@ -243,11 +288,11 @@ describe("settings files are replaced atomically", () => {
         expect(runtime.readFileSync(`${settings}.bak`)).toBe(previous);
         expect(runtime.statSync(`${settings}.bak`)?.mode).toBe(0o600);
         expect(runtime.readFileSync(settings)).not.toBe(previous);
-        const backupWrite = runtime.operations.indexOf(`write:${settings}.bak`);
+        const backupReplace = runtime.operations.indexOf(`rename:${settings}.bak`);
         const settingsReplace = runtime.operations.indexOf(`rename:${settings}`);
-        expect(backupWrite).toBeGreaterThanOrEqual(0);
+        expect(backupReplace).toBeGreaterThanOrEqual(0);
         expect(settingsReplace).toBeGreaterThanOrEqual(0);
-        expect(backupWrite).toBeLessThan(settingsReplace);
+        expect(backupReplace).toBeLessThan(settingsReplace);
       });
     }
 
