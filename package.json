@@ -1,6 +1,6 @@
 {
   "name": "agent-statusbar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Status-line HUD for Claude Code and Antigravity CLI",
   "keywords": [
@@ -62,12 +62,12 @@
     "fallow:coverage": "bun run test:coverage && bun scripts/lcov-to-istanbul.ts && sh -c 'bunx fallow health --coverage coverage/coverage-final.json || { status=$?; [ \"$status\" -eq 1 ] || exit \"$status\"; }'"
   },
   "devDependencies": {
-    "@cloudflare/oxlint-config": "^0.2.0",
+    "@cloudflare/oxlint-config": "^0.3.0",
     "@j178/prek": "^0.6.1",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "fallow": "^3.59.0",
-    "oxfmt": "^0.81.0",
+    "fallow": "^3.59.1",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.1.2000",
     "typescript": "^7.1.2"
