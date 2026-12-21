@@ -27,7 +27,7 @@ function runClaude(args: ReadonlyArray<string>, env: Record<string, string | und
     stdout: "inherit",
     stderr: "inherit",
   });
-  return result.exitCode;
+  return result.exitCode ?? 1;
 }
 
 function main(): number {

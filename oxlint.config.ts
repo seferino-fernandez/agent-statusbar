@@ -36,6 +36,7 @@ export default defineConfig({
   plugins: ["typescript", "unicorn", "oxc", "import", "jsdoc"],
   options: {
     typeAware: false,
+    typeCheck: false,
     respectEslintDisableDirectives: true,
   },
   categories: {

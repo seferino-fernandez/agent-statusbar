@@ -20,7 +20,7 @@ const mainRuntime = getDefaultPlatformRuntime();
 const mainArgv = mainRuntime.argv();
 
 if (isBunMain) {
-  // oxlint-disable-next-line unicorn/prefer-top-level-await -- a top-level await in the entry module would hold its evaluation open for the whole command
+  // Keep evaluation non-async so importing/booting the entry module never stalls on top-level await.
   void runCli(mainArgv.slice(2), { runtime: mainRuntime }).then((code) => {
     process.exitCode = code;
   });
