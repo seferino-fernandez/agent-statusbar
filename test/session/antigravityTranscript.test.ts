@@ -24,6 +24,7 @@ import {
   scanAntigravityTranscript,
 } from "../../src/session/antigravityTranscript";
 import { foldTranscriptRecords } from "../../src/session/transcriptInterpreter";
+import { emptySessionInfo } from "../../src/session/types";
 import type { ToolEntry } from "../../src/session/types";
 import { testdata } from "../helpers/fixtures";
 
@@ -290,13 +291,72 @@ describe("the chosen pairing rules, on records built inline", () => {
     expect(tool(tools, "1:1").status).toBe("completed");
   });
 
-  test("any other GENERIC status completes the call, and content is never read for an exit code", () => {
+  test("GENERIC ERROR, CANCELED, and non-zero exit_code mark calls as error while content alone does not", () => {
     const tools = fold([
-      response(1, 0, [command("false"), command("echo b")]),
+      response(1, 0, [
+        command("false"),
+        command("echo b"),
+        command("echo c"),
+        command("exit 2"),
+        command("echo ok"),
+      ]),
       result(2, 1, "DONE", "Command exited with code 1."),
       result(3, 2, "CANCELED"),
+      result(4, 3, "ERROR", "Tool failed"),
+      JSON.stringify({
+        step_index: 5,
+        type: "GENERIC",
+        status: "DONE",
+        exit_code: 2,
+        created_at: at(4),
+        content: "failed",
+      }),
+      JSON.stringify({
+        step_index: 6,
+        type: "GENERIC",
+        status: "DONE",
+        exit_code: 0,
+        created_at: at(5),
+        content: "ok",
+      }),
     ]);
-    expect(tools.map((entry) => entry.status)).toEqual(["completed", "completed"]);
+    expect(tools.map((entry) => entry.status)).toEqual([
+      "completed",
+      "error",
+      "error",
+      "error",
+      "completed",
+    ]);
+  });
+
+  test("background task SYSTEM_MESSAGE detects non-zero exit codes, trailing zero exit after noisy output, and cancellations", () => {
+    const failedId = `${CONVERSATION}/task-fail`;
+    const noisySuccessId = `${CONVERSATION}/task-noisy-ok`;
+    const canceledId = `${CONVERSATION}/task-cancel`;
+    const tools = fold([
+      response(1, 0, [command("npm test"), command("echo noisy"), command("sleep 60")]),
+      result(2, 1, "RUNNING", backgrounded(failedId)),
+      result(3, 1, "RUNNING", backgrounded(noisySuccessId)),
+      result(4, 1, "RUNNING", backgrounded(canceledId)),
+      systemMessage(
+        5,
+        5,
+        `Task id "${failedId}" finished with result:\nCommand exited with code 1.`,
+      ),
+      systemMessage(
+        6,
+        6,
+        `Task id "${noisySuccessId}" finished with result:\nCommand exited with code 1.\nThe command exited with code 0.`,
+      ),
+      systemMessage(
+        7,
+        7,
+        `Task id "${canceledId}" was canceled with result:\nTool execution was canceled`,
+      ),
+    ]);
+    expect(tool(tools, "1:1")).toMatchObject({ status: "error", endTime: new Date(at(5)) });
+    expect(tool(tools, "1:2")).toMatchObject({ status: "completed", endTime: new Date(at(6)) });
+    expect(tool(tools, "1:3")).toMatchObject({ status: "error", endTime: new Date(at(7)) });
   });
 
   test("a call entry with no string name holds its position but makes no tool", () => {
@@ -386,15 +446,110 @@ describe("tool entry fields", () => {
     expect(entry!.target).toBe(claude.activity.tools[0]!.target);
   });
 
-  test("a CommandLine that does not decode to a string, and every other tool, carry no target", () => {
+  test("extracts targets for file, search, subagent, MCP, and task tools while rejecting malformed args", () => {
     const tools = fold([
       response(1, 0, [
         { name: "run_command", args: { CommandLine: '"cut off' } },
         { name: "run_command", args: { CommandLine: "42" } },
-        { name: "view_file", args: { AbsolutePath: JSON.stringify("/a/b") } },
+        { name: "read_file", args: { Path: JSON.stringify("/a/b.ts") } },
+        { name: "edit_file", args: { Path: JSON.stringify("src/app.ts") } },
+        { name: "search_web", args: { query: JSON.stringify("bun 1.5") } },
+        {
+          name: "invoke_subagent",
+          args: { Role: JSON.stringify("Auditor"), TypeName: '"research"' },
+        },
+        { name: "call_mcp_tool", args: { ServerName: '"hindsight"', ToolName: '"recall"' } },
+        { name: "manage_task", args: { Action: '"status"' } },
+        { name: "unknown_tool", args: { foo: '"bar"' } },
       ]),
     ]);
-    expect(tools.map((entry) => entry.target)).toEqual([undefined, undefined, undefined]);
+    expect(tools.map((entry) => entry.target)).toEqual([
+      undefined,
+      undefined,
+      "/a/b.ts",
+      "src/app.ts",
+      "bun 1.5",
+      "Auditor",
+      "hindsight/recall",
+      "status",
+      undefined,
+    ]);
+  });
+
+  test("extracts todos, skills, MCP servers/errors, compactions, and session tokens", () => {
+    const reading = foldTranscriptRecords(
+      antigravityTranscriptInterpreter(),
+      [
+        JSON.stringify({
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          created_at: at(0),
+          input_tokens: 1000,
+          output_tokens: 200,
+          cache_read_tokens: 4000,
+          tool_calls: [
+            {
+              name: "update_steps",
+              args: {
+                steps: JSON.stringify([
+                  { title: "Step 1", status: "done" },
+                  { title: "Step 2", status: "in_progress" },
+                  { title: "Step 3", status: "pending" },
+                ]),
+              },
+            },
+            {
+              name: "read_file",
+              args: { Path: JSON.stringify("/home/u/.agents/skills/tdd/SKILL.md") },
+            },
+            { name: "call_mcp_tool", args: { ServerName: '"srvA"', ToolName: '"op1"' } },
+            { name: "call_mcp_tool", args: { ServerName: '"srvB"', ToolName: '"op2"' } },
+            { name: "call_mcp_tool", args: { ServerName: '"srvC"', ToolName: '"op3"' } },
+          ],
+        }),
+        result(2, 1, "DONE"),
+        result(3, 1, "DONE"),
+        result(4, 1, "ERROR", "boom"),
+        result(5, 1, "DONE"),
+        result(6, 1, "ERROR", "still broken"),
+        JSON.stringify({
+          step_index: 7,
+          type: "CHECKPOINT",
+          created_at: at(2),
+          content: "# Resuming from a compaction",
+        }),
+        JSON.stringify({
+          step_index: 8,
+          type: "PLANNER_RESPONSE",
+          created_at: at(3),
+          input_tokens: 500,
+          output_tokens: 100,
+          cache_read_tokens: 1000,
+          tool_calls: [
+            { name: "call_mcp_tool", args: { ServerName: '"srvA"', ToolName: '"op1"' } },
+          ],
+        }),
+        result(9, 4, "DONE"),
+      ],
+      NOW,
+    );
+
+    expect(reading.todos).toEqual([
+      { content: "Step 1", status: "completed" },
+      { content: "Step 2", status: "in_progress" },
+      { content: "Step 3", status: "pending" },
+    ]);
+    expect(reading.session.skills).toEqual(["tdd"]);
+    expect(reading.session.mcpServers).toEqual(["srvA", "srvB", "srvC"]);
+    // srvA recovered on its second call, while srvC remained failed.
+    expect(reading.session.mcpErrors).toEqual(["srvC"]);
+    expect(reading.session.compactions).toBe(1);
+    expect(reading.session.tokens).toEqual({
+      inputTokens: 1500,
+      outputTokens: 300,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 5000,
+    });
   });
 
   test("a tool name is sanitized for the terminal", () => {
@@ -462,11 +617,15 @@ describe("persistence", () => {
     for (const record of FIXTURE.slice(through(13).length)) {
       interpreter.apply(revived!, record, NOW);
     }
-    expect(interpreter.finalize(revived!)).toEqual({ tools: fold(FIXTURE) });
+    expect(interpreter.finalize(revived!)).toEqual(
+      foldTranscriptRecords(antigravityTranscriptInterpreter(), FIXTURE, NOW),
+    );
 
     expect(interpreter.revive(null)).toBeNull();
     expect(interpreter.revive({ ...raw, pairing: [1, 2] })).toBeNull();
     expect(interpreter.revive({ ...raw, calls: [{ id: "1:1" }] })).toBeNull();
+    expect(interpreter.revive({ ...raw, compactions: -1 })).toBeNull();
+    expect(interpreter.revive({ ...raw, todos: [{ content: "x", status: "bogus" }] })).toBeNull();
     expect(
       interpreter.revive({
         ...raw,
@@ -484,10 +643,14 @@ describe("persistence", () => {
     const options = { runtime, now: NOW, readingStore: memoizeReadingStore(runtime, NOW) };
     expect(scanAntigravityTranscript({ conversationId: "" }, options)).toEqual({
       tools: [],
+      todos: [],
+      session: emptySessionInfo(),
       caughtUp: true,
     });
     expect(scanAntigravityTranscript({ conversationId: CONVERSATION }, options)).toEqual({
       tools: [],
+      todos: [],
+      session: emptySessionInfo(),
       caughtUp: true,
     });
   });
@@ -503,8 +666,14 @@ describe("persistence", () => {
       );
     const half = through(9).length;
     runtime.writeFileSync(transcriptPath, `${FIXTURE.slice(0, half).join("\n")}\n`);
-    expect(scan()).toEqual({ tools: fold(FIXTURE.slice(0, half)), caughtUp: true });
+    expect(scan()).toEqual({
+      ...foldTranscriptRecords(antigravityTranscriptInterpreter(), FIXTURE.slice(0, half), NOW),
+      caughtUp: true,
+    });
     runtime.writeFileSync(transcriptPath, `${FIXTURE.join("\n")}\n`);
-    expect(scan()).toEqual({ tools: fold(FIXTURE), caughtUp: true });
+    expect(scan()).toEqual({
+      ...foldTranscriptRecords(antigravityTranscriptInterpreter(), FIXTURE, NOW),
+      caughtUp: true,
+    });
   });
 });

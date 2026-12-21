@@ -1,9 +1,33 @@
+import { subagentStatusKey } from "../text/format";
+
 /**
  * Lifecycle summary attached to activity entries by the transcript scanners and the Antigravity
  * activity collector. Widgets use it to distinguish in-flight work from terminal
  * outcomes; agent entries use only the non-error outcomes.
  */
 export type ActivityStatus = "running" | "completed" | "error";
+
+/**
+ * Lifecycle summary for subagent entries. Claude Code emits `running` and `completed`; Antigravity
+ * also emits `waiting` (awaiting approval), `failed`, and `killed`/`stopped`.
+ */
+export type AgentStatus = "running" | "waiting" | "completed" | "failed" | "killed";
+
+/**
+ * Normalize a raw subagent status spelling through `SUBAGENT_STATUSES`, or `null` when unknown.
+ */
+export function normalizeAgentStatus(raw: string | undefined): AgentStatus | null {
+  const key = subagentStatusKey(raw);
+  if (key === null) {
+    return null;
+  }
+  return key === "done" ? "completed" : key;
+}
+
+/** Whether a subagent status represents in-flight work (`running` or `waiting`). */
+export function isActiveAgentStatus(status: AgentStatus | undefined): boolean {
+  return status === "running" || status === "waiting";
+}
 
 /**
  * Summary of one transcript tool invocation, published by Claude's or Antigravity's transcript
@@ -32,7 +56,7 @@ export interface AgentEntry {
   type: string;
   model?: string;
   description?: string;
-  status: Exclude<ActivityStatus, "error">;
+  status: AgentStatus;
   startTime?: Date;
   endTime?: Date;
   /** Background agents keep running past their tool_result, so they complete separately. */
@@ -56,8 +80,8 @@ export interface TodoItem {
 
 /**
  * Provider-neutral recent-work summary published by the activity collector for tools, agents,
- * and todos widgets. Claude supplies a transcript scan; Antigravity supplies tools from its own
- * transcript scan, agents from the payload's verified `subagents[]`, and no todos.
+ * and todos widgets. Claude supplies a transcript scan; Antigravity supplies tools and todos from
+ * its own transcript scan and agents from the payload's verified `subagents[]`.
  */
 export interface Activity {
   /** Most recent tool calls, oldest first. Bounded when the provider has that history. */
@@ -81,9 +105,9 @@ export interface SessionTokenUsage {
 }
 
 /**
- * Transcript-derived session summary published by the Claude session collector from its shared
- * scanner. It collects skill and MCP activity, compactions, token use, naming, and permission-mode
- * facts; no Antigravity session collector publishes this reading.
+ * Transcript-derived session summary published by the session collector from each provider's
+ * shared transcript scanner. Claude populates all fields; Antigravity populates skills, MCP
+ * servers/errors, compactions, and cumulative token usage from `transcript.jsonl`.
  */
 export interface SessionInfo {
   /** Distinct skills invoked this session. */
@@ -107,6 +131,17 @@ export interface SessionInfo {
    */
   permissionMode?: string;
 }
+
+/**
+ * Transcript-derived session metadata supplied by the `sessionMeta` collector (`outputTokensPerSec`,
+ * `sessionName`, `permissionMode`). Only Claude Code's transcript carries these fields; keeping
+ * them on a separate reading lets Antigravity skip transcript scans when a layout asks for
+ * `execution_mode`, `session_name`, or `token_speed` alone.
+ */
+export type SessionMeta = Pick<
+  SessionInfo,
+  "outputTokensPerSec" | "sessionName" | "permissionMode"
+>;
 
 /**
  * Creates the no-transcript session summary used when the Claude scanner has no readable source.

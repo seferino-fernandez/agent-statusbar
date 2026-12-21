@@ -685,6 +685,7 @@ function countingCollectors(log: Array<string>): CollectorTable {
   return {
     activity: wrap("activity"),
     session: wrap("session"),
+    sessionMeta: wrap("sessionMeta"),
     workspace: wrap("workspace"),
     gitBranch: wrap("gitBranch"),
     gitStatus: wrap("gitStatus"),
@@ -766,15 +767,15 @@ describe("the default HUD on a narrow terminal, through the real provider path",
    * The documented payloads, rendered with no configuration at all.
    *
    * At these widths the default HUD's identity row has nothing narrow enough to keep. Dropping
-   * every cell and omitting the marker-only row would blank the whole HUD on Antigravity at 22
+   * every cell and omitting the marker-only row would blank the whole HUD on Antigravity at 19
    * columns and below and on Claude at 14 and below, so the highest-priority cell is cut with an
    * ellipsis instead and the first row always says something.
    */
   const antigravityPayload = documentedPayload("antigravity");
   const claudePayload = documentedPayload("claude");
 
-  test("cuts Antigravity's first row instead of blanking it at 22 columns and below", async () => {
-    for (const width of [10, 22]) {
+  test("cuts Antigravity's first row instead of blanking it at 19 columns and below", async () => {
+    for (const width of [10, 19]) {
       const line = await firstLine("antigravity", { ...antigravityPayload, terminal_width: width });
       expectCutAndMarked(line, width, `antigravity at ${width}`);
     }

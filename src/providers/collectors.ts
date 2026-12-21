@@ -11,8 +11,9 @@ import type { PlatformRuntime } from "../platform/platformRuntime";
 import type { ReadingStore } from "../readings/registry";
 import type { ChosenRepository } from "../workspace/repository";
 import { sanitizeDisplayText } from "../text/sanitize";
+import type { AntigravityTranscriptScan } from "../session/antigravityTranscript";
 import type { ClaudeTranscriptScan } from "../session/claudeTranscript";
-import { emptyActivity, emptySessionInfo } from "../session/types";
+import { emptyActivity, emptySessionInfo, normalizeAgentStatus } from "../session/types";
 import type { Activity } from "../session/types";
 import type { HudSnapshot } from "./snapshot";
 import { WIDGET_DATA_NEEDS } from "../widgets/define";
@@ -69,6 +70,10 @@ interface Collector<K extends WidgetDataNeed> {
 }
 
 const claudeTranscriptScans = new WeakMap<CollectorContext, Promise<ClaudeTranscriptScan>>();
+const antigravityTranscriptScans = new WeakMap<
+  CollectorContext,
+  Promise<AntigravityTranscriptScan>
+>();
 
 /**
  * Share one transcript scan between the two Claude collectors in a collection pass.
@@ -98,20 +103,37 @@ function claudeTranscriptScan(context: CollectorContext): Promise<ClaudeTranscri
   return pending;
 }
 
+function antigravityTranscriptScan(context: CollectorContext): Promise<AntigravityTranscriptScan> {
+  const cached = antigravityTranscriptScans.get(context);
+  if (cached) {
+    return cached;
+  }
+  const pending = import("../session/antigravityTranscript").then(({ scanAntigravityTranscript }) =>
+    scanAntigravityTranscript(context.snapshot, {
+      runtime: context.runtime,
+      now: context.now,
+      readingStore: context.readingStore,
+    }),
+  );
+  antigravityTranscriptScans.set(context, pending);
+  return pending;
+}
+
 /**
- * Antigravity's activity: agents from the payload, tools from the transcript, and no todos.
+ * Antigravity's activity: agents from the payload, tools and todos from the shared transcript
+ * scan.
  *
- * Agents adapt only the documented `subagents[]` shape (`name`, `role`, `status`). The docs give a
- * `task_count` but no task entries, so no task list is rendered. The shared display sanitizer
- * strips ANSI, terminal controls, and bidi controls before payload text can reach a widget. Agents
- * render from the first frame; only the transcript-derived tools wait for the scan to catch up, as
- * Claude's readings do. Antigravity has no todo list: its `manage_task` tool only manages
- * background commands.
+ * Agents adapt the documented `subagents[]` shape (`name`, `role`, `status`) and normalize every
+ * observed lifecycle state through {@link normalizeAgentStatus} (`SUBAGENT_STATUSES`). The shared
+ * display sanitizer strips ANSI, terminal controls, and bidi controls before payload text can
+ * reach a widget. Agents render from the first frame; transcript-derived tools and todos wait for
+ * the scan to catch up, as Claude's readings do.
  */
 async function antigravityActivity(context: CollectorContext): Promise<Activity> {
   const agents: Activity["agents"] = [];
   for (const [index, subagent] of (context.snapshot.subagents ?? []).entries()) {
-    if (subagent.status !== "running" && subagent.status !== "completed") {
+    const status = normalizeAgentStatus(subagent.status);
+    if (status === null) {
       continue;
     }
     const type = sanitizeDisplayText(subagent.name ?? "", { mode: "strip" });
@@ -123,22 +145,19 @@ async function antigravityActivity(context: CollectorContext): Promise<Activity>
       id: `subagent:${index}`,
       type,
       ...(description ? { description } : {}),
-      status: subagent.status,
+      status,
     });
   }
   let tools: Activity["tools"] = [];
+  let todos: Activity["todos"] = [];
   if (context.snapshot.transcriptPath || context.snapshot.conversationId) {
-    const { scanAntigravityTranscript } = await import("../session/antigravityTranscript");
-    const scan = scanAntigravityTranscript(context.snapshot, {
-      runtime: context.runtime,
-      now: context.now,
-      readingStore: context.readingStore,
-    });
+    const scan = await antigravityTranscriptScan(context);
     if (scan.caughtUp) {
       tools = scan.tools;
+      todos = scan.todos;
     }
   }
-  return { tools, agents, todos: [] };
+  return { tools, agents, todos };
 }
 
 const activity: Collector<"activity"> = {
@@ -160,12 +179,37 @@ const activity: Collector<"activity"> = {
 const session: Collector<"session"> = {
   need: "session",
   deferred: false,
-  // The transcript is Claude Code's, and there is nothing to scan without a path to one.
+  available: (context) =>
+    (context.provider === "claude" && Boolean(context.snapshot.transcriptPath)) ||
+    (context.provider === "antigravity" &&
+      Boolean(context.snapshot.transcriptPath || context.snapshot.conversationId)),
+  onFailure: undefined,
+  async collect(context) {
+    if (context.provider === "antigravity") {
+      const scan = await antigravityTranscriptScan(context);
+      return scan.caughtUp ? scan.session : emptySessionInfo();
+    }
+    const scan = await claudeTranscriptScan(context);
+    return scan.caughtUp ? scan.session : emptySessionInfo();
+  },
+};
+
+const sessionMeta: Collector<"sessionMeta"> = {
+  need: "sessionMeta",
+  deferred: false,
   available: (context) => context.provider === "claude" && Boolean(context.snapshot.transcriptPath),
   onFailure: undefined,
   async collect(context) {
     const scan = await claudeTranscriptScan(context);
-    return scan.caughtUp ? scan.session : emptySessionInfo();
+    if (!scan.caughtUp) {
+      return {};
+    }
+    const { outputTokensPerSec, sessionName, permissionMode } = scan.session;
+    return {
+      ...(outputTokensPerSec === undefined ? {} : { outputTokensPerSec }),
+      ...(sessionName === undefined ? {} : { sessionName }),
+      ...(permissionMode === undefined ? {} : { permissionMode }),
+    };
   },
 };
 
@@ -238,6 +282,7 @@ export type CollectorTable = { readonly [K in WidgetDataNeed]: Collector<K> };
 export const COLLECTORS: CollectorTable = Object.freeze({
   activity,
   session,
+  sessionMeta,
   workspace,
   gitBranch,
   gitStatus,

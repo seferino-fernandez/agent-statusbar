@@ -27,8 +27,10 @@ export function stringArray(value: unknown): ReadonlyArray<string> | undefined {
   return value.filter((entry): entry is string => typeof entry === "string");
 }
 
-/** Half a point: what rounding to a whole percentage can move a ratio by. */
+/** Half a point: what rounding to a whole percentage (Claude) can move a ratio by. */
 const WHOLE_PERCENT_ROUNDING = 0.5;
+/** Tighter tolerance for fractional percentages (Antigravity sends unrounded/2-decimal floats). */
+const FLOAT_PERCENT_ROUNDING = 0.05;
 
 /**
  * True when `usedPercentage` counts against a window other than `contextWindowSize`.
@@ -36,9 +38,11 @@ const WHOLE_PERCENT_ROUNDING = 0.5;
  * Both Claude Code (since 2.1.336) and Antigravity CLI (observed in 1.5.30) can count
  * `used_percentage` against a smaller auto-compact / effective window that the payload does not
  * carry, while `context_window_size` stays the model's full window. Both compute the percentage
- * from `total_input_tokens` over that window (clamped to 0-100; whole-rounded on Claude), so the
- * two windows are the same one exactly when `usedPercentage` is within rounding of
- * `totalInputTokens / contextWindowSize`. A payload missing any of the three makes no claim.
+ * from `total_input_tokens` over that window (clamped to 0-100; whole-rounded on Claude,
+ * fractional on Antigravity), so the two windows are the same one when `usedPercentage` is within
+ * rounding of `totalInputTokens / contextWindowSize`. Using a tighter tolerance for non-integer
+ * percentages avoids an early-session `/1M` flicker on Antigravity's 512K / custom compaction
+ * ceilings. A payload missing any of the three makes no claim.
  */
 function isPercentageWindowUnstated(
   totalInputTokens: number | undefined,
@@ -54,7 +58,10 @@ function isPercentageWindowUnstated(
     return false;
   }
   const ofFullWindow = Math.min(100, Math.max(0, (totalInputTokens / contextWindowSize) * 100));
-  return Math.abs(usedPercentage - ofFullWindow) > WHOLE_PERCENT_ROUNDING;
+  const tolerance = Number.isInteger(usedPercentage)
+    ? WHOLE_PERCENT_ROUNDING
+    : FLOAT_PERCENT_ROUNDING;
+  return Math.abs(usedPercentage - ofFullWindow) > tolerance;
 }
 
 function normalizeContextWindow(value: unknown): HudSnapshot["contextWindow"] {

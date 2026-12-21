@@ -34,7 +34,7 @@ const EXPECTED_WIDGETS = {
   context: [],
   usage: [],
   agent_state: [],
-  execution_mode: ["session"],
+  execution_mode: ["sessionMeta"],
   sandbox: [],
   tool_confirmation: [],
   counters: ["workspace"],
@@ -44,7 +44,7 @@ const EXPECTED_WIDGETS = {
   todos: ["activity"],
   skills: ["session"],
   mcp: ["session"],
-  session_name: ["session"],
+  session_name: ["sessionMeta"],
   auth: ["account"],
   version: [],
   output_style: [],
@@ -58,7 +58,7 @@ const EXPECTED_WIDGETS = {
   lines_changed: [],
   flags: [],
   vim: [],
-  token_speed: ["session"],
+  token_speed: ["sessionMeta"],
   compactions: ["session"],
   // A template naming no field costs no reading, which is what a bare descriptor names.
   text: [],
@@ -95,7 +95,7 @@ test("preset layouts declare the data their widgets need", () => {
     "activity",
     "gitBranch",
     "gitStatus",
-    "session",
+    "sessionMeta",
   ]);
   expect(sortedNeeds(layoutDataNeeds(minimalLines))).toEqual(["gitBranch", "gitStatus"]);
 });
@@ -106,7 +106,7 @@ test("session_name resolves transcript collection from the normalized snapshot",
 
   expect(sortedNeeds(layoutDataNeeds([[{ type: "session_name" }]], namedSnapshot))).toEqual([]);
   expect(sortedNeeds(layoutDataNeeds([[{ type: "session_name" }]], unnamedSnapshot))).toEqual([
-    "session",
+    "sessionMeta",
   ]);
 });
 
@@ -117,7 +117,9 @@ test("execution_mode falls back to the transcript only when the payload has no m
   const claude: HudSnapshot = {};
 
   expect(sortedNeeds(layoutDataNeeds([[{ type: "execution_mode" }]], antigravity))).toEqual([]);
-  expect(sortedNeeds(layoutDataNeeds([[{ type: "execution_mode" }]], claude))).toEqual(["session"]);
+  expect(sortedNeeds(layoutDataNeeds([[{ type: "execution_mode" }]], claude))).toEqual([
+    "sessionMeta",
+  ]);
 });
 
 test("cache collects the transcript only for explicit session scope", () => {
@@ -201,5 +203,5 @@ test("descriptor options are the only thing that can retire a collector", () => 
         {},
       ),
     ),
-  ).toEqual(["gitBranch", "gitStatus", "session", "workspace"]);
+  ).toEqual(["gitBranch", "gitStatus", "session", "sessionMeta", "workspace"]);
 });

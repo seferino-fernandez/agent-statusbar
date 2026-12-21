@@ -513,10 +513,10 @@ const ANTIGRAVITY_CARRIED: ReadonlyArray<CarriedRow> = [
   { wire: "conversation_title", snapshot: "sessionName", expect: "Explain the factorial function" },
   { wire: "email", snapshot: "account.email", expect: "developer@example.com" },
   { wire: "plan_tier", snapshot: "account.planTier", expect: "Pro" },
-  { wire: "version", snapshot: "version", expect: "1.4.5" },
+  { wire: "version", snapshot: "version", expect: "1.6.1" },
   { wire: "terminal_width", snapshot: "terminalWidth", expect: 111 },
-  { wire: "model.id", snapshot: "model.id", expect: "Gemini 4 Argon (Medium)" },
-  { wire: "model.display_name", snapshot: "model.displayName", expect: "Gemini 4 Argon (Medium)" },
+  { wire: "model.id", snapshot: "model.id", expect: "Gemini Neon (Medium)" },
+  { wire: "model.display_name", snapshot: "model.displayName", expect: "Gemini Neon (Medium)" },
   // Carried onto the same field Claude fills from its own `effort.level`. The badge does not show
   // it; `normalizeAntigravity` in `src/providers/antigravity.ts` says why.
   { wire: "model.effort", snapshot: "effort.level", expect: "medium" },
@@ -809,7 +809,7 @@ describe("Antigravity CLI wire conformance", () => {
         value: "Pro",
       });
       expect(await badge(antigravityPayload, "antigravity")).toBe(
-        `${icons.model}4 Argon Med · ${icons.pro}Pro`,
+        `${icons.model}Neon Med · ${icons.pro}Pro`,
       );
     });
 
@@ -818,12 +818,12 @@ describe("Antigravity CLI wire conformance", () => {
       const payload = antigravityWith({ plan_tier: undefined, model: modelWithoutEffort });
 
       expect((await normalized(antigravityProvider, payload)).modelQualifier).toBeUndefined();
-      expect(await badge(payload, "antigravity")).toBe(`${icons.model}4 Argon Med`);
+      expect(await badge(payload, "antigravity")).toBe(`${icons.model}Neon Med`);
     });
 
     test("an Antigravity tier other than Pro gets no Pro icon", async () => {
       expect(await badge(antigravityWith({ plan_tier: "Enterprise" }), "antigravity")).toBe(
-        `${icons.model}4 Argon Med · Enterprise`,
+        `${icons.model}Neon Med · Enterprise`,
       );
     });
 

@@ -1,3 +1,4 @@
+import { isActiveAgentStatus, normalizeAgentStatus } from "../../session/types";
 import type { Color } from "../../text/color";
 import { quotedList } from "../../text/format";
 import { concat, text } from "../../text/styled";
@@ -90,6 +91,12 @@ export default defineWidget({
       parts.push(text(`${ctx.glyph("memory")}${info.memoryFile}`, ctx.tone(theme.counter_memory)));
     }
 
+    const activeSubagentCount = (snapshot.subagents ?? []).filter((subagent) =>
+      subagent.status === undefined
+        ? true
+        : isActiveAgentStatus(normalizeAgentStatus(subagent.status) ?? undefined),
+    ).length;
+
     const entries: ReadonlyArray<
       readonly [
         name: CounterName,
@@ -102,13 +109,7 @@ export default defineWidget({
       ["rules", info.rulesCount, "rules", theme.counter_rules, (n) => `${n} rules`],
       ["mcp", info.mcpCount, "mcps", theme.counter_mcps, (n) => `${n} MCPs`],
       ["hooks", info.hooksCount, "hooks", theme.counter_hooks, (n) => `${n} hooks`],
-      [
-        "subagents",
-        snapshot.subagents?.length ?? 0,
-        "subagents",
-        theme.counter_subagents,
-        (n) => `Subs:${n}`,
-      ],
+      ["subagents", activeSubagentCount, "subagents", theme.counter_subagents, (n) => `Subs:${n}`],
       // The count, and nothing standing in for it. Neither provider documents `background_tasks`
       // or `artifacts` arrays, so this row and the `artifacts` row have no `.length` fallback: a
       // payload with entries but no count renders no counter, which is the honest answer.

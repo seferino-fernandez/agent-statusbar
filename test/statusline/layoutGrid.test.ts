@@ -368,7 +368,12 @@ describe("LayoutEngine with Declarative Grid and Flex Spacers", () => {
           contextPercent: 46.9,
         },
         config,
-        readings: { gitBranch: "main", activity: scan.activity, session: scan.session },
+        readings: {
+          gitBranch: "main",
+          activity: scan.activity,
+          session: scan.session,
+          sessionMeta: scan.session,
+        },
         cwd: repo,
         now: new Date("2026-09-01T21:00:00.000Z"),
       }),

@@ -187,6 +187,7 @@ function hudContext(overrides: Partial<WidgetRenderContext> = {}): WidgetRenderC
     readings: {
       activity,
       session,
+      sessionMeta: session,
       workspace: { memoryFile: "CLAUDE.md", rulesCount: 2, mcpCount: 3, hooksCount: 1 },
       gitBranch: "feat-293",
       gitStatus: {
