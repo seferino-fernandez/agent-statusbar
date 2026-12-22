@@ -22,7 +22,7 @@ import { TRANSCRIPT_SCAN_BUDGET_BYTES } from "../../src/session/transcriptCursor
 import { foldTranscriptRecords } from "../../src/session/transcriptInterpreter";
 import { getDefaultPlatformRuntime } from "../../src/platform/platformRuntime";
 import { createReadingStore } from "../../src/readings/store";
-import { resolveTerminalWidth } from "../../src/platform/terminalWidth";
+import { resolveRenderWidth } from "../../src/platform/terminalWidth";
 import { WorkspaceContextEngine } from "../../src/workspace/workspaceContext";
 import { buildBenchTranscript } from "./bench-transcript";
 import { median } from "./performance-comparison";
@@ -214,7 +214,7 @@ async function main(): Promise<void> {
     rows.push({
       component: "width resolution",
       timing: await time(() => {
-        resolveTerminalWidth();
+        resolveRenderWidth();
       }),
     });
 

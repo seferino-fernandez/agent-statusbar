@@ -43,7 +43,7 @@ export const PREVIEW_ANTIGRAVITY_TRANSCRIPT_MTIME_MS = Date.parse("2026-08-10T11
 /**
  * The status-line payload an Antigravity session would have written, at `width` columns.
  *
- * `terminal_width` forces the row's width, first in `resolveTerminalWidth`'s resolution order, so
+ * `terminal_width` forces the row's width, first in `resolveRenderWidth`'s resolution order, so
  * `preview --agent=antigravity --width=N` renders at exactly N.
  */
 export function antigravityPreviewPayload(

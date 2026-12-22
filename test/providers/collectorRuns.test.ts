@@ -90,7 +90,7 @@ async function render(
   const runtime = options.runtime ?? new MockPlatformRuntime();
   const agent = options.agent ?? "claude";
   const width = options.width ?? 200;
-  // Only an Antigravity payload carries its width; `resolveTerminalWidth`
+  // Only an Antigravity payload carries its width; `resolveRenderWidth`
   // (`src/platform/terminalWidth.ts`) takes a Claude render's from the runtime.
   if (agent === "claude") {
     runtime.setEnv("AGENT_STATUSBAR_COLUMNS", String(width));
@@ -367,7 +367,7 @@ async function renderPayload(
   runtime: MockPlatformRuntime,
   lines: Array<Array<unknown>> | null = [[{ type: "auth" }]],
 ): Promise<string> {
-  // Only an Antigravity payload carries its width; `resolveTerminalWidth`
+  // Only an Antigravity payload carries its width; `resolveRenderWidth`
   // (`src/platform/terminalWidth.ts`) takes a Claude render's from the runtime.
   if (agent === "claude") {
     runtime.setEnv("AGENT_STATUSBAR_COLUMNS", "200");

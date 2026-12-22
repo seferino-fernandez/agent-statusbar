@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveTerminalWidth } from "../../src/platform/terminalWidth";
+import { CLAUDE_COLUMNS_INSET, resolveRenderWidth } from "../../src/platform/terminalWidth";
 import { strip, truncateToWidth, visibleLen } from "../../src/text/ansi";
 import { resolvedConfig, tomlSource } from "../helpers/config";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
@@ -18,22 +18,77 @@ function runtimeAtWidth(
 
 const noTty = runtimeAtWidth(undefined);
 
+/** The terminal's own width, which every step of the resolution order answers. */
+function terminalWidthOf(payloadWidth: number | undefined, runtime: MockPlatformRuntime) {
+  return resolveRenderWidth(payloadWidth, runtime).terminal;
+}
+
+/** Both widths of a Claude render. */
+function claudeWidths(payloadWidth: number | undefined, runtime: MockPlatformRuntime) {
+  return resolveRenderWidth(payloadWidth, runtime, CLAUDE_COLUMNS_INSET);
+}
+
+test("only a width read from COLUMNS gives up the columns its agent keeps", () => {
+  const columns = { COLUMNS: "120" };
+  expect(claudeWidths(undefined, runtimeAtWidth(213, columns))).toEqual({
+    terminal: 120,
+    drawable: 116,
+  });
+  expect(claudeWidths(100, runtimeAtWidth(213, columns))).toEqual({ terminal: 100, drawable: 100 });
+  expect(
+    claudeWidths(undefined, runtimeAtWidth(213, { ...columns, AGENT_STATUSBAR_COLUMNS: "90" })),
+  ).toEqual({ terminal: 90, drawable: 90 });
+  expect(claudeWidths(undefined, runtimeAtWidth(141))).toEqual({ terminal: 141, drawable: 141 });
+  expect(claudeWidths(undefined, runtimeAtWidth(undefined))).toEqual({
+    terminal: 80,
+    drawable: 80,
+  });
+  // Too narrow to give anything up: one column is still a width a row can be cut to.
+  expect(claudeWidths(undefined, runtimeAtWidth(undefined, { COLUMNS: "3" }))).toEqual({
+    terminal: 3,
+    drawable: 1,
+  });
+});
+
+test("a Claude row fits inside COLUMNS less the inset, on the layout COLUMNS itself selects", async () => {
+  const input = JSON.stringify(documentedPayload("claude"));
+  const config = tomlSource(`color = false
+[powerline]
+enabled = false
+[layout]
+lines = [[{ type = "text", template = "narrow" }]]
+[[layout.breakpoints]]
+min_width = 80
+lines = [["model", "spacer", { type = "text", template = "end" }]]
+`);
+  const rowAt = async (agent: "claude" | "antigravity", payload: string) =>
+    strip(
+      await new ProviderRegistry({
+        runtime: runtimeAtWidth(undefined, { COLUMNS: "80" }),
+      }).render({ input: payload, agent, configSource: config }),
+    );
+  const row = await rowAt("claude", input);
+  expect(row).toEndWith("end");
+  expect(visibleLen(row)).toBe(80 - CLAUDE_COLUMNS_INSET);
+
+  // Antigravity states no such margin, so its row fills the width it was given.
+  const { terminal_width: _width, ...antigravity } = documentedPayload("antigravity");
+  expect(visibleLen(await rowAt("antigravity", JSON.stringify(antigravity)))).toBe(80);
+});
+
 test("payload width wins over everything else", () => {
   expect(
-    resolveTerminalWidth(
-      150,
-      runtimeAtWidth(213, { COLUMNS: "80", AGENT_STATUSBAR_COLUMNS: "90" }),
-    ),
+    terminalWidthOf(150, runtimeAtWidth(213, { COLUMNS: "80", AGENT_STATUSBAR_COLUMNS: "90" })),
   ).toBe(150);
 });
 
 test("AGENT_STATUSBAR_COLUMNS overrides COLUMNS", () => {
   const runtime = runtimeAtWidth(213, { COLUMNS: "80", AGENT_STATUSBAR_COLUMNS: "200" });
-  expect(resolveTerminalWidth(undefined, runtime)).toBe(200);
+  expect(terminalWidthOf(undefined, runtime)).toBe(200);
 });
 
 test("COLUMNS is used when no payload width is present", () => {
-  expect(resolveTerminalWidth(undefined, runtimeAtWidth(213, { COLUMNS: "132" }))).toBe(132);
+  expect(terminalWidthOf(undefined, runtimeAtWidth(213, { COLUMNS: "132" }))).toBe(132);
 });
 
 test("resolving a width never spawns a shell, with a terminal or without one", () => {
@@ -41,31 +96,29 @@ test("resolving a width never spawns a shell, with a terminal or without one", (
   // every render with no terminal, so it is the second half below that goes red if one is added.
   // Both runtimes are sealed, so the width path is the only thing that could put a call here.
   const answering = runtimeAtWidth(118);
-  expect(resolveTerminalWidth(undefined, answering)).toBe(118);
+  expect(terminalWidthOf(undefined, answering)).toBe(118);
   expect(answering.getExecCalls()).toEqual([]);
 
   const silent = runtimeAtWidth(undefined);
-  expect(resolveTerminalWidth(undefined, silent)).toBe(80);
+  expect(terminalWidthOf(undefined, silent)).toBe(80);
   expect(silent.getExecCalls()).toEqual([]);
 });
 
 test("rejects nonsense widths rather than propagating them", () => {
-  expect(resolveTerminalWidth(0, noTty)).toBe(80);
-  expect(resolveTerminalWidth(-10, noTty)).toBe(80);
-  expect(resolveTerminalWidth(Number.NaN, noTty)).toBe(80);
-  expect(
-    resolveTerminalWidth(undefined, runtimeAtWidth(undefined, { COLUMNS: "not-a-number" })),
-  ).toBe(80);
-  expect(resolveTerminalWidth(undefined, runtimeAtWidth(undefined, { COLUMNS: "999999" }))).toBe(
+  expect(terminalWidthOf(0, noTty)).toBe(80);
+  expect(terminalWidthOf(-10, noTty)).toBe(80);
+  expect(terminalWidthOf(Number.NaN, noTty)).toBe(80);
+  expect(terminalWidthOf(undefined, runtimeAtWidth(undefined, { COLUMNS: "not-a-number" }))).toBe(
     80,
   );
+  expect(terminalWidthOf(undefined, runtimeAtWidth(undefined, { COLUMNS: "999999" }))).toBe(80);
 });
 
 test("the attached stdout answers after COLUMNS and before the 80-column fallback", () => {
   // Step 4 is a hand-run: stdout is the terminal, so the runtime reports its columns. A width the
   // terminal cannot render at is no answer, and the order falls through to 80.
-  expect(resolveTerminalWidth(undefined, runtimeAtWidth(141))).toBe(141);
-  expect(resolveTerminalWidth(undefined, runtimeAtWidth(0))).toBe(80);
+  expect(terminalWidthOf(undefined, runtimeAtWidth(141))).toBe(141);
+  expect(terminalWidthOf(undefined, runtimeAtWidth(0))).toBe(80);
 });
 
 test("the stdout columns are asked on every render, not remembered between them", () => {
@@ -76,8 +129,8 @@ test("the stdout columns are asked on every render, not remembered between them"
     return asked === 1 ? 137 : 92;
   };
 
-  expect(resolveTerminalWidth(undefined, runtime)).toBe(137);
-  expect(resolveTerminalWidth(undefined, runtime)).toBe(92);
+  expect(terminalWidthOf(undefined, runtime)).toBe(137);
+  expect(terminalWidthOf(undefined, runtime)).toBe(92);
   expect(asked).toBe(2);
 });
 
@@ -232,16 +285,16 @@ test("the rejected-config fallback never draws a row wider than the terminal, on
 });
 
 test("rejects non-integer or trailing-garbage COLUMNS and AGENT_STATUSBAR_COLUMNS values", () => {
+  expect(terminalWidthOf(undefined, new MockPlatformRuntime({ env: { COLUMNS: "80px" } }))).toBe(
+    80,
+  );
   expect(
-    resolveTerminalWidth(undefined, new MockPlatformRuntime({ env: { COLUMNS: "80px" } })),
-  ).toBe(80);
-  expect(
-    resolveTerminalWidth(
+    terminalWidthOf(
       undefined,
       new MockPlatformRuntime({ env: { AGENT_STATUSBAR_COLUMNS: "120px", COLUMNS: "95" } }),
     ),
   ).toBe(95);
-  expect(
-    resolveTerminalWidth(undefined, new MockPlatformRuntime({ env: { COLUMNS: "120.5" } })),
-  ).toBe(80);
+  expect(terminalWidthOf(undefined, new MockPlatformRuntime({ env: { COLUMNS: "120.5" } }))).toBe(
+    80,
+  );
 });

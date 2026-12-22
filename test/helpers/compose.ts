@@ -5,7 +5,7 @@
  * compositor's exported surface stays the four calls production makes.
  *
  * The width fallback is a convenience of this helper too: a non-positive width becomes the
- * standard terminal width. No production caller can reach that case (`resolveTerminalWidth`
+ * standard terminal width. No production caller can reach that case (`resolveRenderWidth`
  * always answers a positive width, and a task row's width is Claude's validated `columns`), and
  * the task path forbids it.
  */

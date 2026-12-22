@@ -162,7 +162,7 @@ Split into cohesive modules under `src/config/`:
 - **Sanitizer** (`src/text/sanitize.ts`): strips control/ANSI/bidi sequences from untrusted text (`sanitizeDisplayText`), filters `raw = true` command output to safe SGR + OSC 8 hyperlinks (`sanitizeRawText`), and formats visible `\uXXXX` escapes for diagnostics and CLI reports (`visibleControlEscapes` in `src/text/escape.ts`, re-exported from `src/text/sanitize.ts`).
 - **Format & ClosestName** (`src/text/format.ts`, `src/text/closestName.ts`): shared display formatting for counts, durations, countdowns, model names, plan tiers, subagent statuses, USD figures, diagnostic lists, and Levenshtein near-match suggestions.
   - _Avoid_: widget formatter, theme colour, display helper.
-- **TerminalWidthResolver** (`src/platform/terminalWidth.ts`): resolves render width in order: an Antigravity payload's `terminal_width` → `AGENT_STATUSBAR_COLUMNS` → `COLUMNS` → stdout TTY columns → 80.
+- **RenderWidth** (`src/platform/terminalWidth.ts`): the `terminal` width, which selects a LayoutBreakpoint, and the `drawable` width a row may fill. `resolveRenderWidth` answers in order: an Antigravity payload's `terminal_width` → `AGENT_STATUSBAR_COLUMNS` → `COLUMNS` → stdout TTY columns → 80. The two differ only on a Claude render that read `COLUMNS`, where Claude Code keeps `CLAUDE_COLUMNS_INSET` columns for its own spacing.
 
 ---
 
