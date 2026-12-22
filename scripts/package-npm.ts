@@ -76,23 +76,27 @@ export interface RootPackageManifest {
   readonly author?: string;
   readonly repository?: { readonly type: string; readonly url: string };
   readonly engines?: { readonly bun?: string; readonly node?: string };
+  readonly scripts: { readonly build: string };
 }
 
-/** Shared compile flags matching `package.json`'s `scripts.build`. */
-const COMPILE_FLAGS = [
-  "build",
-  "src/main.ts",
-  "--compile",
-  "--minify",
-  "--format=esm",
-  "--splitting",
-  "--compile-jit-policy=64",
-  "--no-compile-autoload-dotenv",
-  "--no-compile-autoload-bunfig",
-  "--aot",
-  "--trim",
-  "--disallow-code-generation-from-strings=strict",
-] as const;
+const BUILD_OUTFILE = "--outfile=dist/agent-statusbar";
+
+/**
+ * The compile command a release binary is built with: `package.json`'s own `scripts.build` up to its
+ * first `&&`, writing to `outfile` instead. The published binary is then the one `bun run build`
+ * makes and the tests and benchmarks run. The script's codesign step names the local output, so
+ * {@link buildTargetBinary} signs for itself.
+ */
+export function releaseBuildCommand(script: string, outfile: string): Array<string> {
+  const [compile = ""] = script.split(" && ", 1);
+  const words = compile.split(" ");
+  if (words[0] !== "bun" || words[1] !== "build" || !words.includes(BUILD_OUTFILE)) {
+    throw new Error(
+      `package.json scripts.build must begin with \`bun build\` and name ${BUILD_OUTFILE}; found ${JSON.stringify(script)}`,
+    );
+  }
+  return words.map((word) => (word === BUILD_OUTFILE ? `--outfile=${outfile}` : word));
+}
 
 export function targetById(id: string): PlatformTarget {
   const match = PLATFORM_TARGETS.find((target) => target.id === id);
@@ -221,7 +225,8 @@ export function buildTargetBinary(
     );
   }
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
-  const build = Bun.spawnSync(["bun", ...COMPILE_FLAGS, `--outfile=${outfile}`], {
+  const command = releaseBuildCommand(readRootManifest(repoRoot).scripts.build, outfile);
+  const build = Bun.spawnSync(command, {
     cwd: repoRoot,
     stdin: "inherit",
     stdout: "inherit",
