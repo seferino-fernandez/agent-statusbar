@@ -212,10 +212,10 @@ COLUMNS=120 hyperfine "${render_flags[@]}" \
 echo "==> Running Scenario H (Claude Code Subagent Batch)..."
 # The agent-panel row's path: Claude Code's mod lists the agents once, runs this
 # command once for the whole batch through `$.process.run`, and draws every row from what it
-# printed. The batch is 20 agents, the default number that may run at once
-# (CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS): twelve rows at 116 columns and eight at 112, each with
-# its own `columns`, so the per-task width override is exercised. The mod waits 150 ms to fold changes into one run, so each
-# sample waits that long first, and the runtime floor takes the same gap. The mod never waits on
+# printed. The batch is 20 agents, well under the 64 that may run at once by default
+# (CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS) and more than most sessions have: twelve rows at 116 columns
+# and eight at 112, each with its own `columns`, so the per-task width override is exercised. The mod
+# waits 150 ms to fold changes into one run, so each sample waits that long first, and the runtime floor takes the same gap. The mod never waits on
 # this command to draw a row (its render hook answers from a cache), so the figure is how stale a
 # row can be after a change, not a render cost; Claude Code's own first-answer window for a row is
 # 300 ms. What `$.process.run` adds inside Claude Code's hooks worker is not measured here.

@@ -575,7 +575,7 @@ test("the subagent batch times one 20-agent run against the floor, each after th
   expect(batch).toEqual(
     JSON.parse(fs.readFileSync(testdata("bench", "subagent-batch.json"), "utf8")),
   );
-  // The default concurrency limit, at two widths so the per-task `columns` override is exercised.
+  // Two widths, so the per-task `columns` override is exercised.
   expect(batch.tasks).toHaveLength(20);
   expect(new Set(batch.tasks.map((task) => task.columns))).toEqual(new Set([116, 112]));
 });
