@@ -390,15 +390,16 @@ function sameLocation(runtime: PlatformRuntime, left: string, right: string): bo
 }
 
 /**
- * Warn when Claude Code's `disableAllHooks` is `true` after settings precedence, which stops it
- * running agent-statusbar's status line; otherwise return no check.
+ * Warn when Claude Code's settings files leave `disableAllHooks` `true`, which stops it running
+ * agent-statusbar's status line; otherwise return no check.
  *
- * Claude "reads the value left after settings precedence applies, so a `"disableAllHooks": false`
- * in a project's `.claude/settings.json` overrides a `true` in your user settings"
- * (https://code.claude.com/docs/en/hooks, "Disable or remove hooks"). Among the layers doctor can
- * read, {@link claudeSettingsLayers}, the first that sets the key to a boolean therefore decides
- * it, and the warning names that layer and file; that function says which files Claude Code may
- * read that doctor does not. With `true` outside managed settings, Claude runs only a
+ * This key does not follow ordinary precedence. Since 2.1.353 a `true` in user settings wins over a
+ * project's `.claude/settings.json`, but not over `settings.local.json` (Claude Code's changelog;
+ * the hooks page still says a project's `false` overrides it). Observed on 2.1.354, a user `false`
+ * does not win the same way: a project's `true` still turns hooks off. So among the layers doctor
+ * can read, {@link claudeSettingsLayers}, a project-local boolean decides it, and without one a
+ * `true` in either other layer does. The warning names that layer and file; that function says
+ * which files Claude Code may read that doctor does not. With `true` outside managed settings, Claude runs only a
  * managed `statusLine`, "and with no managed `statusLine` the status line is disabled"
  * (https://code.claude.com/docs/en/statusline, "Troubleshooting").
  *
@@ -418,7 +419,7 @@ function sameLocation(runtime: PlatformRuntime, left: string, right: string): bo
  * shadowed-status-line check ({@link inspectClaudeShadowedStatusLine}).
  *
  * A missing file, a file that will not parse, and a non-boolean value leave the decision to the
- * next layer: the user file's own parse failure is already reported by {@link claudeDefinition}'s
+ * other layers: the user file's own parse failure is already reported by {@link claudeDefinition}'s
  * check, and this check reports only what Claude would act on. The check
  * has its own name so that `doctor --fix`, which rewrites `statusLine`, never takes it for a
  * status-line fault: removing the key is the user's edit to make, not agent-statusbar's.
@@ -444,7 +445,10 @@ function inspectClaudeHooksSetting(
       continue;
     }
     if (!parsed.disableAllHooks) {
-      return null;
+      if (layer === "project-local") {
+        return null;
+      }
+      continue;
     }
     return {
       name: "Claude Code Hooks",

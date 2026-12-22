@@ -123,23 +123,28 @@ describe("Claude's hooks check", () => {
     expect(await hooksCheckOf(runtime)).toBeNull();
   });
 
-  test("a false in a higher layer overrides a true in a lower one", async () => {
-    expect(
-      await hooksCheckOf(
-        projectRuntime({
-          [CLAUDE_SETTINGS]: { disableAllHooks: true },
-          [PROJECT]: { disableAllHooks: false },
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      await hooksCheckOf(
-        projectRuntime({
-          [PROJECT]: { disableAllHooks: true },
-          [PROJECT_LOCAL]: { disableAllHooks: false },
-        }),
-      ),
-    ).toBeNull();
+  test("a project-local false overrides a true in user or project settings", async () => {
+    for (const file of [CLAUDE_SETTINGS, PROJECT]) {
+      const runtime = projectRuntime({
+        [file]: { disableAllHooks: true },
+        [PROJECT_LOCAL]: { disableAllHooks: false },
+      });
+      expect(await hooksCheckOf(runtime), file).toBeNull();
+    }
+  });
+
+  // Observed on Claude Code 2.1.354: neither file's false brings hooks back past the other's true.
+  test("between user and project settings a true wins, whichever of the two holds it", async () => {
+    for (const [layer, on, off] of [
+      ["user", CLAUDE_SETTINGS, PROJECT],
+      ["project", PROJECT, CLAUDE_SETTINGS],
+    ] as const) {
+      const runtime = projectRuntime({
+        [on]: { disableAllHooks: true },
+        [off]: { disableAllHooks: false },
+      });
+      expect((await hooksCheckOf(runtime))?.details).toContain(`${layer} settings (${on})`);
+    }
   });
 
   test("a true in a higher layer is named over a false in a lower one", async () => {
