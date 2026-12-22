@@ -42,6 +42,8 @@ export interface TranscriptLine {
     };
   };
   toolUseResult?: {
+    /** An Agent call's result: `true` when the agent was launched in the background. */
+    isAsync?: unknown;
     resolvedModel?: unknown;
     /** TaskCreate's result: the id Claude Code assigned, which every later TaskUpdate names. */
     task?: { id?: unknown };

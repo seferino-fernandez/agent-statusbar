@@ -99,7 +99,7 @@ function foldBoundedTranscriptPrefix(
   }
   const complete = prefix.subarray(0, prefix.lastIndexOf(0x0a, bytesRead - 1) + 1);
   const records = complete.toString("utf8").split("\n").slice(0, -1);
-  foldTranscriptRecords(claudeTranscriptInterpreter(apiDurationMs), records, now);
+  foldTranscriptRecords(claudeTranscriptInterpreter(now, apiDurationMs), records, now);
 }
 
 interface Timing {

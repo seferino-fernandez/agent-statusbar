@@ -191,7 +191,7 @@ export function isTranscriptFullyScanned(
   transcriptPath: string,
   transcriptBytes: number,
   runtime: PlatformRuntime,
-  reading: TranscriptReadingIdentity = claudeTranscriptInterpreter().reading,
+  reading: TranscriptReadingIdentity = claudeTranscriptInterpreter(new Date(0)).reading,
 ): boolean {
   let entry: { offset?: number; partialRecord?: string; size?: number };
   try {

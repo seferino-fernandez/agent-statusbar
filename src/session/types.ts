@@ -8,8 +8,8 @@ import { subagentStatusKey } from "../text/format";
 export type ActivityStatus = "running" | "completed" | "error";
 
 /**
- * Lifecycle summary for subagent entries. Claude Code emits `running` and `completed`; Antigravity
- * also emits `waiting` (awaiting approval), `failed`, and `killed`/`stopped`.
+ * Lifecycle summary for subagent entries. Both agents report `running`, `completed`, `failed` and
+ * `killed` (`stopped`); only Antigravity also reports `waiting` (awaiting approval).
  */
 export type AgentStatus = "running" | "waiting" | "completed" | "failed" | "killed";
 
