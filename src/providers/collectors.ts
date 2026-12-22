@@ -110,6 +110,7 @@ function antigravityTranscriptScan(context: CollectorContext): Promise<Antigravi
   }
   const pending = import("../session/antigravityTranscript").then(({ scanAntigravityTranscript }) =>
     scanAntigravityTranscript(context.snapshot, {
+      cwd: context.cwd,
       runtime: context.runtime,
       now: context.now,
       readingStore: context.readingStore,

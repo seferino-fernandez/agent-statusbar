@@ -1,19 +1,17 @@
 /**
  * `WorkspaceContextEngine`: what the working directory says about itself, in one bounded pass.
  *
- * The MCP config read is this module's own, so no process-global memo shared with other subsystems
- * sits between the workspace scan and its data. Every directory listing is capped at
+ * Every directory listing is capped at
  * `WORKSPACE_SCAN.MAX_ENTRIES_PER_LISTING`, so one pathological directory cannot cost a status
  * line an unbounded number of syscalls.
  */
 
 import path from "node:path";
-import { antigravityConfigDir } from "../providers/antigravityAppDataDir";
 import { safeStat } from "../platform/fsHelpers";
-import { isPlainObject } from "../platform/primitives";
 import { getDefaultPlatformRuntime } from "../platform/platformRuntime";
 import type { PlatformRuntime } from "../platform/platformRuntime";
 import type { AgentType } from "../providers/types";
+import { antigravityMcpServers } from "./antigravityMcp";
 import { discoverRepository, resolveDirectory } from "./repository";
 import type { RepositoryIdentity } from "./repository";
 
@@ -302,34 +300,8 @@ export class WorkspaceContextEngine {
       return 0;
     }
 
-    const servers = new Map<string, boolean>();
-    const readServers = (configPath: string) => {
-      try {
-        // Antigravity accepts comments and trailing commas here.
-        const parsed: unknown = Bun.JSONC.parse(this.runtime.readFileSync(configPath));
-        const mcps = isPlainObject(parsed) ? parsed.mcpServers : undefined;
-        if (!isPlainObject(mcps)) {
-          return;
-        }
-        for (const [name, entry] of Object.entries(mcps)) {
-          const disabled = isPlainObject(entry) && entry.disabled === true;
-          servers.set(name, !disabled);
-        }
-      } catch {
-        // Missing or unreadable config contributes no servers.
-      }
-    };
-
-    const configDir = antigravityConfigDir(this.runtime);
-    if (configDir) {
-      readServers(path.join(configDir, "mcp_config.json"));
-    }
-    if (cwd) {
-      readServers(path.join(cwd, ".agents", "mcp_config.json"));
-    }
-
     let enabled = 0;
-    for (const isEnabled of servers.values()) {
+    for (const isEnabled of antigravityMcpServers(cwd, this.runtime).values()) {
       if (isEnabled) {
         enabled += 1;
       }

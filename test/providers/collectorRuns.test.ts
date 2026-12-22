@@ -384,6 +384,31 @@ async function renderPayload(
   return strip(output);
 }
 
+test("an eager Antigravity MCP call names a server only the workspace's config holds", async () => {
+  const runtime = new CountingRuntime({
+    env: { AGENT_STATUSBAR_CACHE_DIR: "/cache", NO_COLOR: "1" },
+  });
+  runtime.writeFileSync("/work/.agents/mcp_config.json", '{"mcpServers":{"search":{}}}');
+  runtime.writeFileSync(
+    "/transcript.jsonl",
+    `${JSON.stringify({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      created_at: "2026-01-01T00:00:00Z",
+      tool_calls: [{ name: "mcp_search_query", args: {} }],
+    })}\n`,
+  );
+  const payload = {
+    ...documentedPayload("antigravity"),
+    transcript_path: "/transcript.jsonl",
+    cwd: "/work",
+    workspace: { current_dir: "/work", project_dir: "/work" },
+  };
+  expect(await renderPayload("antigravity", payload, runtime, [[{ type: "mcp" }]])).toContain(
+    "search",
+  );
+});
+
 describe("the account reading follows the rendering provider", () => {
   /** The documented payload carries `email: developer@example.com` and `plan_tier: Pro`. */
   const antigravityPayload = documentedPayload("antigravity");

@@ -1,7 +1,7 @@
 /**
  * Antigravity CLI transcript reader: tools, todos (`update_steps`), skills (`SKILL.md` reads),
- * MCP activity (`call_mcp_tool`), compactions (`CHECKPOINT`), and cumulative token usage folded
- * from Antigravity's compact `transcript.jsonl` as a transcript-cursor interpreter.
+ * MCP activity (`call_mcp_tool` and eager calls), compactions (`CHECKPOINT`), and cumulative token
+ * usage folded from Antigravity's compact `transcript.jsonl` as a transcript-cursor interpreter.
  *
  * Antigravity writes one step per line to `brain/<conversation>/.system_generated/logs/
  * transcript.jsonl`. Only that compact file is read, never `transcript_full.jsonl`. This module
@@ -34,6 +34,11 @@
  *   - A `tool_calls` entry that is not an object with a string `name` holds its position, so
  *     the results after it still pair, but makes no tool.
  *
+ * MCP. A lazily loaded tool is called through `call_mcp_tool`, which names its server. An eager one is
+ * called as `mcp_<server>_<tool>` (https://antigravity.google/docs/mcp, "Eager loading"), where both
+ * parts may hold underscores, so the server is the longest configured name that fits. A server
+ * no config file names, such as a plugin's, is not guessed at: the call counts as a tool only.
+ *
  * Status. A call is `running` until its result. `INVALID`, `ERROR`, and `CANCELED` make it
  * `error`. `DONE` makes it `error` when a finite non-zero `exit_code` is present, and `completed`
  * otherwise. `RUNNING` keeps it `running` as a background task; its content holds
@@ -62,6 +67,7 @@ import {
 import { scanTranscript } from "./transcriptCursor";
 import type { TranscriptCursorOptions } from "./transcriptCursor";
 import type { TranscriptInterpreter } from "./transcriptInterpreter";
+import { antigravityMcpServers } from "../workspace/antigravityMcp";
 import { emptySessionInfo } from "./types";
 import type {
   ActivityStatus,
@@ -106,7 +112,7 @@ interface AntigravityScanState {
   todos: Array<TodoItem>;
   /** Distinct skill names read from `.../skills/<name>/SKILL.md`, bounded to `SESSION_LIST_MAX`. */
   skills: Array<string>;
-  /** Distinct MCP server names invoked via `call_mcp_tool`, bounded to `SESSION_LIST_MAX`. */
+  /** Distinct names of the MCP servers called, bounded to `SESSION_LIST_MAX`. */
   mcpServers: Array<string>;
   /** MCP servers whose most recent call failed, bounded to `SESSION_LIST_MAX`. */
   mcpErrors: Array<string>;
@@ -192,11 +198,35 @@ interface AntigravityToolCallFacts {
   readonly mcpServer?: string;
 }
 
+const EAGER_MCP_PREFIX = "mcp_";
+
+/** The longest of `servers` that an eager tool's name spells, or undefined when none fits. */
+function eagerMcpServer(toolName: string, servers: Iterable<string>): string | undefined {
+  let match: string | undefined;
+  for (const server of servers) {
+    if (
+      toolName.startsWith(`${EAGER_MCP_PREFIX}${server}_`) &&
+      server.length > (match?.length ?? 0)
+    ) {
+      match = server;
+    }
+  }
+  return match;
+}
+
 /**
  * Extract display target and session-level metadata (todos, skills, MCP server) for one
  * Antigravity tool call, decoding each JSON-encoded argument at most once.
  */
-function inspectAntigravityToolCall(name: string, args: unknown): AntigravityToolCallFacts {
+function inspectAntigravityToolCall(
+  name: string,
+  args: unknown,
+  mcpServerNames: () => Iterable<string>,
+): AntigravityToolCallFacts {
+  if (name.startsWith(EAGER_MCP_PREFIX)) {
+    const mcpServer = normalizeActivityName(eagerMcpServer(name, mcpServerNames()));
+    return mcpServer === undefined ? {} : { mcpServer };
+  }
   switch (name) {
     case "run_command": {
       const commandLine = decodeArgString(args, "CommandLine");
@@ -388,6 +418,7 @@ function applyPlannerResponse(
   state: AntigravityScanState,
   record: TranscriptRecord,
   at: Date,
+  mcpServerNames: () => Iterable<string>,
 ): void {
   accumulateTokens(state.tokens, record);
   const toolCalls = record.tool_calls ?? [];
@@ -409,7 +440,11 @@ function applyPlannerResponse(
     if (typeof name !== "string") {
       continue;
     }
-    const { target, todos, skillName, mcpServer } = inspectAntigravityToolCall(name, args);
+    const { target, todos, skillName, mcpServer } = inspectAntigravityToolCall(
+      name,
+      args,
+      mcpServerNames,
+    );
     if (todos !== undefined) {
       state.todos = todos;
     }
@@ -502,7 +537,12 @@ function applySystemMessage(state: AntigravityScanState, record: TranscriptRecor
   }
 }
 
-function applyRecord(state: AntigravityScanState, line: string | null, now: Date): void {
+function applyRecord(
+  state: AntigravityScanState,
+  line: string | null,
+  now: Date,
+  mcpServerNames: () => Iterable<string>,
+): void {
   if (line === null) {
     closeUnanswered(state, new Date(now.getTime()));
     state.pairing = null;
@@ -514,7 +554,7 @@ function applyRecord(state: AntigravityScanState, line: string | null, now: Date
   }
   switch (record.type) {
     case "PLANNER_RESPONSE":
-      applyPlannerResponse(state, record, recordTime(record, now));
+      applyPlannerResponse(state, record, recordTime(record, now), mcpServerNames);
       return;
     case "GENERIC":
       applyResult(state, record, recordTime(record, now));
@@ -760,16 +800,19 @@ export interface AntigravityTranscriptScan extends AntigravityTranscriptReading 
  * `antigravity-transcript-scan` reading. Its rules, observed and chosen, are stated in this
  * module's header. Bump the version when the cursor's fields or `SerializedState` change, or when
  * a fold fix leaves persisted state wrong (a bump clears the cache, nothing migrates).
+ *
+ * `mcpServerNames` is called for each eager MCP call the fold meets, and never without one.
  */
-export function antigravityTranscriptInterpreter(): TranscriptInterpreter<
-  AntigravityScanState,
-  AntigravityTranscriptReading
-> {
+export function antigravityTranscriptInterpreter(
+  mcpServerNames: () => Iterable<string> = () => [],
+): TranscriptInterpreter<AntigravityScanState, AntigravityTranscriptReading> {
   const { name, ownerTtlMs } = READINGS.antigravityTranscriptScan;
   return {
     reading: { name, ownerTtlMs, version: 3 },
     initial: freshState,
-    apply: applyRecord,
+    apply: (state, line, now) => {
+      applyRecord(state, line, now, mcpServerNames);
+    },
     beforePublish: () => {},
     serialize: serializeState,
     revive: reviveState,
@@ -825,16 +868,21 @@ function appDataTranscriptPath(
  *
  * The transcript is the payload's `transcript_path` when that is a file. Otherwise it is the app
  * data copy named by `conversation_id`, at {@link appDataTranscriptPath}. With neither, nothing is
- * scanned.
+ * scanned. The MCP config files, the workspace's being the one under `options.cwd`, are read once,
+ * and only when new records hold an eager MCP call.
  */
 export function scanAntigravityTranscript(
   snapshot: Pick<HudSnapshot, "transcriptPath" | "conversationId">,
-  options: TranscriptCursorOptions,
+  options: TranscriptCursorOptions & { readonly cwd: string },
 ): AntigravityTranscriptScan {
-  const interpreter = antigravityTranscriptInterpreter();
+  const runtime = options.runtime ?? getDefaultPlatformRuntime();
+  let servers: ReadonlyMap<string, boolean> | undefined;
+  const interpreter = antigravityTranscriptInterpreter(() => {
+    servers ??= antigravityMcpServers(options.cwd, runtime);
+    return servers.keys();
+  });
   let scan = scanTranscript(interpreter, snapshot.transcriptPath, options);
   if (!scan) {
-    const runtime = options.runtime ?? getDefaultPlatformRuntime();
     const fallback = appDataTranscriptPath(antigravityAppDataDir(runtime), snapshot.conversationId);
     if (fallback) {
       scan = scanTranscript(interpreter, fallback, options);
