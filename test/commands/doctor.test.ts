@@ -618,12 +618,12 @@ lines = [["vim", "cwd"]]
     expect(custom).not.toContain("Claude Code Hooks");
   });
 
-  test("a project disableAllHooks: false over a user true gives no warning", async () => {
+  test("a project-local disableAllHooks: false over a user true gives no warning", async () => {
     const runtime = await healthyRuntime();
     runtime.setCwd("/work/project");
     disableClaudeHooks(runtime, CLAUDE_SETTINGS_PATH);
     runtime.writeFileSync(
-      "/work/project/.claude/settings.json",
+      "/work/project/.claude/settings.local.json",
       JSON.stringify({ disableAllHooks: false }),
     );
 
