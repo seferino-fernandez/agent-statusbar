@@ -233,6 +233,20 @@ COLUMNS=120 hyperfine "${render_flags[@]}" --runs 30 \
   -n batch_20 "./dist/agent-statusbar agent-panel claude" \
   -n runtime_floor "'$floor_binary'"
 
+echo "==> Running Scenario I (Claude Code Stale Git Status)..."
+# What a render pays to hand Git status to a refresh child. Scenario C renders back to back inside the
+# reading's 1 s lifetime, so almost none of its samples start one, while Claude's idle tick is 10 s
+# apart and starts one almost every time. The arms differ only in that lifetime: `fresh` outlives the
+# run, and at 1 ms `stale` finds the last status too old in every sample, draws it, and starts a child.
+# Each sample first waits out the previous child, so no render shares the machine with one.
+COLUMNS=120 hyperfine "${render_flags[@]}" --runs 30 \
+  --input "$claude_payload" \
+  --export-markdown .perf/stale_git_results.md \
+  --export-json .perf/stale_git_results.json \
+  --prepare "$wait_for_refresh" \
+  -n fresh "env AGENT_STATUSBAR_GIT_CACHE_TTL_MS=600000 ./dist/agent-statusbar statusline" \
+  -n stale "env AGENT_STATUSBAR_GIT_CACHE_TTL_MS=1 ./dist/agent-statusbar statusline"
+
 echo "==> Generating CPU Profile..."
 # Profile the shipped binary (bytecode, minified) rather than `bun src/main.ts`, because the source run
 # mostly measured module loading. 100 µs gives a usable sample count where the 1 ms default gave a handful.
@@ -258,7 +272,8 @@ bun scripts/perf/benchmark-summary.ts .perf/warm_cache_results.json \
   .perf/startup_floor_results.json \
   .perf/cadence_results.json \
   .perf/authored_config_results.json \
-  .perf/subagent_batch_results.json
+  .perf/subagent_batch_results.json \
+  .perf/stale_git_results.json
 
 echo "==> Benchmarks complete!"
 echo "Warm Cache results saved to .perf/warm_cache_results.md"
@@ -269,4 +284,5 @@ echo "Startup floor results saved to .perf/startup_floor_results.md"
 echo "Real-cadence results saved to .perf/cadence_results.md"
 echo "Authored config results saved to .perf/authored_config_results.md"
 echo "Subagent batch results saved to .perf/subagent_batch_results.md"
+echo "Stale Git status results saved to .perf/stale_git_results.md"
 echo "CPU profile saved to .perf/cpu_profile.md"

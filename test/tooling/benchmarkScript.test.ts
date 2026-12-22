@@ -397,6 +397,7 @@ test("every Claude scenario and render sees COLUMNS=120 and no AGENT_STATUSBAR_C
     ["cadence_results.json", "120", null],
     ["authored_config_results.json", "120", null],
     ["subagent_batch_results.json", "120", null],
+    ["stale_git_results.json", "120", null],
   ]);
   // Scenario G's authored seed is a Claude render too.
   const seed = log.find(
@@ -577,6 +578,19 @@ test("the subagent batch times one 20-agent run against the floor, each after th
   // The default concurrency limit, at two widths so the per-task `columns` override is exercised.
   expect(batch.tasks).toHaveLength(20);
   expect(new Set(batch.tasks.map((task) => task.columns))).toEqual(new Set([116, 112]));
+});
+
+test("the stale-Git arms differ only in how long a status stays fresh, each after the last refresh ends", () => {
+  const harness = createHarness();
+  const result = runBenchmark(harness, { BENCH_TEST_LIVE_REFRESH: "1" });
+  expect(result.status).toBe(0);
+
+  const run = hyperfineRun(entries(harness), "stale_git_results.json");
+  expect(run.commands).toEqual([
+    ["fresh", "env AGENT_STATUSBAR_GIT_CACHE_TTL_MS=600000 ./dist/agent-statusbar statusline"],
+    ["stale", "env AGENT_STATUSBAR_GIT_CACHE_TTL_MS=1 ./dist/agent-statusbar statusline"],
+  ]);
+  expect(run.prepared).toEqual([{ tool: "sleep", args: ["0.01"] }]);
 });
 
 test("the summary is printed from every JSON export, in the order the scenarios ran", () => {
