@@ -1,11 +1,12 @@
 /**
- * Deterministically generate a representative ~120 KiB Claude session transcript JSONL for local
- * performance benchmarks (`benchmark.sh`, `perf-compare.sh`, `perf-breakdown.ts`).
+ * Deterministically generate a representative session transcript JSONL for local performance
+ * benchmarks (`benchmark.sh`, `perf-compare.sh`, `perf-breakdown.ts`): ~120 KiB as Claude Code logs
+ * it, or with `--antigravity` ~96 KiB as Antigravity's compact transcript does.
  *
- * Exceeds `TRANSCRIPT_SCAN_BUDGET_BYTES` (64 KiB) so cold renders exercise the bounded scanner.
- * It is generated on demand, so the repository carries no fixture of that size.
+ * Both exceed `TRANSCRIPT_SCAN_BUDGET_BYTES` (64 KiB) so cold renders exercise the bounded scanner.
+ * They are generated on demand, so the repository carries no fixture of that size.
  *
- * Usage: `bun scripts/perf/bench-transcript.ts [output path]`
+ * Usage: `bun scripts/perf/bench-transcript.ts [--antigravity] [output path]`
  */
 
 import fs from "node:fs";
@@ -403,13 +404,87 @@ export function buildBenchTranscript(): string {
   return session.transcript();
 }
 
+/** Steps of the Antigravity session: each is one planner response and its calls' results. */
+const ANTIGRAVITY_STEPS = 130;
+
+/** A `tool_calls` entry: Antigravity JSON-encodes every argument value. */
+function antigravityCall(name: string, args: Record<string, unknown>) {
+  return {
+    name,
+    args: Object.fromEntries(Object.entries(args).map(([key, arg]) => [key, JSON.stringify(arg)])),
+  };
+}
+
+/**
+ * Build the Antigravity transcript JSONL (~96 KiB): the same bytes on every call. Records take the
+ * shapes the header of `src/session/antigravityTranscript.ts` lists, with every argument value
+ * JSON-encoded, and among them are each kind the fold reads: files, searches, commands, a failing
+ * MCP server, a skill read, the step checklist, and a compaction halfway.
+ */
+export function buildAntigravityBenchTranscript(): string {
+  const lines: Array<string> = [];
+  const record = (type: string, fields: Record<string, unknown>): void => {
+    const index = lines.length + 1;
+    const created = new Date(BASE_MS + index * 1000).toISOString();
+    lines.push(JSON.stringify({ step_index: index, type, created_at: created, ...fields }));
+  };
+  record("USER_INPUT", { content: "Review the status line and fix what you find." });
+  for (let step = 1; step <= ANTIGRAVITY_STEPS; step++) {
+    const filePath = `${SESSION_ROOT}/${SAMPLE_FILES[step % SAMPLE_FILES.length]}`;
+    const calls = [antigravityCall("read_file", { Path: filePath })];
+    if (step === 1) {
+      calls.push(
+        antigravityCall("read_file", { Path: `${SESSION_ROOT}/.agents/skills/tdd/SKILL.md` }),
+      );
+    }
+    if (step % 2 === 0) {
+      calls.push(
+        antigravityCall("grep_search", { Query: "resolveRenderWidth", SearchPath: SESSION_ROOT }),
+      );
+    }
+    if (step % 3 === 0) {
+      calls.push(antigravityCall("run_command", { CommandLine: "bun test test/statusline" }));
+    }
+    if (step % 10 === 0) {
+      calls.push(
+        antigravityCall("call_mcp_tool", { ServerName: "filesystem", ToolName: "stat" }),
+        antigravityCall("update_steps", {
+          steps: ["Read", "Fix", "Verify"].map((title, position) => ({
+            title,
+            status: step / 45 > position + 1 ? "done" : "in_progress",
+          })),
+        }),
+      );
+    }
+    record("PLANNER_RESPONSE", {
+      model: "gemini-4-neon-medium",
+      input_tokens: 1200,
+      cache_read_tokens: 48_000,
+      output_tokens: 180,
+      tool_calls: calls,
+    });
+    for (const { name } of calls) {
+      record("GENERIC", {
+        status: name === "call_mcp_tool" ? "ERROR" : "DONE",
+        content: `Output of ${name}, cut short as the compact transcript keeps it.`,
+      });
+    }
+    if (step === ANTIGRAVITY_STEPS / 2) {
+      record("CHECKPOINT", { content: "# Resuming from a compaction" });
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 if (import.meta.main) {
-  const [outputPath, ...rest] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const antigravity = args[0] === "--antigravity";
+  const [outputPath, ...rest] = antigravity ? args.slice(1) : args;
   if (rest.length > 0) {
-    console.error("Usage: bun scripts/perf/bench-transcript.ts [output path]");
+    console.error("Usage: bun scripts/perf/bench-transcript.ts [--antigravity] [output path]");
     process.exit(2);
   }
-  const content = buildBenchTranscript();
+  const content = antigravity ? buildAntigravityBenchTranscript() : buildBenchTranscript();
   if (outputPath) {
     fs.writeFileSync(outputPath, content);
   } else {

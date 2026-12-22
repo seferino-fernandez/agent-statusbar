@@ -3,7 +3,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildBenchTranscript } from "../../scripts/perf/bench-transcript";
+import {
+  buildAntigravityBenchTranscript,
+  buildBenchTranscript,
+} from "../../scripts/perf/bench-transcript";
+import { antigravityTranscriptInterpreter } from "../../src/session/antigravityTranscript";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { memoizeReadingStore } from "../../src/readings/store";
 import {
@@ -120,6 +124,28 @@ test("the scanner folds every kind of state out of it, not only tool rows", () =
   });
 });
 
+test("the Antigravity transcript exceeds the scan budget and folds to every kind of state", () => {
+  const transcript = buildAntigravityBenchTranscript();
+  expect(buildAntigravityBenchTranscript()).toBe(transcript);
+  expect(Buffer.byteLength(transcript, "utf8")).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES);
+  // The second render, the one perf-compare times as warm, is the one that catches up.
+  expect(Buffer.byteLength(transcript, "utf8")).toBeLessThan(2 * TRANSCRIPT_SCAN_BUDGET_BYTES);
+
+  const { tools, todos, session } = foldTranscriptRecords(
+    antigravityTranscriptInterpreter(),
+    transcript.trimEnd().split("\n"),
+    new Date(0),
+  );
+  expect(tools.length).toBeGreaterThan(0);
+  expect(tools.every((tool) => tool.status !== "running")).toBe(true);
+  expect(todos.map((todo) => todo.status)).toEqual(["completed", "completed", "in_progress"]);
+  expect(session.compactions).toBe(1);
+  expect(session.skills).toEqual(["tdd"]);
+  expect(session.mcpServers).toEqual(["filesystem"]);
+  expect(session.mcpErrors).toEqual(["filesystem"]);
+  expect(session.tokens?.outputTokens).toBe(130 * 180);
+});
+
 test("a cold render's one budget holds the tasks, a compaction and the failed MCP call; the next render catches up", () => {
   const transcriptPath = "/session/transcript.jsonl";
   const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/session/cache" } });
@@ -165,7 +191,14 @@ test("run directly, it takes no checkout: the same bytes to stdout from any dire
     // A second argument is refused: the generator takes nothing that could vary its bytes.
     const extra = spawnSync(process.execPath, [script, directory, output], { encoding: "utf8" });
     expect(extra.status).toBe(2);
-    expect(extra.stderr).toContain("Usage: bun scripts/perf/bench-transcript.ts [output path]");
+    expect(extra.stderr).toContain(
+      "Usage: bun scripts/perf/bench-transcript.ts [--antigravity] [output path]",
+    );
+
+    const antigravity = spawnSync(process.execPath, [script, "--antigravity"], {
+      encoding: "utf8",
+    });
+    expect(antigravity.stdout).toBe(buildAntigravityBenchTranscript());
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

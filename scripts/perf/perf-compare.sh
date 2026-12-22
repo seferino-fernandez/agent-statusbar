@@ -193,19 +193,18 @@ if [[ ! -f "$engine" ]]; then
   echo "Missing typed performance comparison engine: $engine" >&2
   exit 2
 fi
-fixture_transcript_args=()
+fixture_transcript="$temporary_root/$provider-transcript.jsonl"
+fixture="$temporary_root/$provider-payload.json"
 if [[ $provider == claude ]]; then
-  claude_transcript="$temporary_root/claude-transcript.jsonl"
-  fixture_transcript_args=(--fixture-transcript "$claude_transcript")
-  "$bun_bin" "$repo_root/scripts/perf/bench-transcript.ts" "$claude_transcript"
-  fixture="$temporary_root/claude-payload.json"
+  "$bun_bin" "$repo_root/scripts/perf/bench-transcript.ts" "$fixture_transcript"
   "$bun_bin" "$repo_root/scripts/perf/fill-placeholders.ts" "$fixture_source" \
     --repo="$repo_root" \
-    --transcript="$claude_transcript" > "$fixture"
+    --transcript="$fixture_transcript" > "$fixture"
 else
-  fixture="$temporary_root/antigravity-payload.json"
+  "$bun_bin" "$repo_root/scripts/perf/bench-transcript.ts" --antigravity "$fixture_transcript"
   "$bun_bin" "$repo_root/scripts/perf/fill-placeholders.ts" "$fixture_source" \
-    --cwd="$scenario_workspace" > "$fixture"
+    --cwd="$scenario_workspace" \
+    --transcript="$fixture_transcript" > "$fixture"
 fi
 
 # Checked on both axes: even when the Bun axis builds its tip from a detached worktree, the checkout
@@ -350,7 +349,7 @@ fi
   ${config_file_args[@]+"${config_file_args[@]}"} \
   --fixture "$fixture" \
   --fixture-source "$fixture_source" \
-  ${fixture_transcript_args[@]+"${fixture_transcript_args[@]}"} \
+  --fixture-transcript "$fixture_transcript" \
   --fixture-width "$fixture_width" \
   --warmup-count "$warmup_count" \
   --run-count "$run_count" \

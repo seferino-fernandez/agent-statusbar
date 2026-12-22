@@ -26,9 +26,13 @@ bun scripts/perf/fill-placeholders.ts "testdata/bench/claude-payload.json" \
   --repo="$repo_root" \
   --transcript="$claude_transcript" > "$claude_payload"
 
+antigravity_transcript="$payload_tmpdir/antigravity-transcript.jsonl"
+bun scripts/perf/bench-transcript.ts --antigravity "$antigravity_transcript"
+
 antigravity_payload="$payload_tmpdir/antigravity-payload.json"
 bun scripts/perf/fill-placeholders.ts "testdata/bench/antigravity-payload.json" \
-  --cwd="$repo_root" > "$antigravity_payload"
+  --cwd="$repo_root" \
+  --transcript="$antigravity_transcript" > "$antigravity_payload"
 
 # Robust cleanup trap
 cleanup() {

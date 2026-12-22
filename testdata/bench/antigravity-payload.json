@@ -2,7 +2,7 @@
   "cwd": "{{CWD}}",
   "session_id": "",
   "conversation_id": "",
-  "transcript_path": "redacted-transcript.jsonl",
+  "transcript_path": "{{TRANSCRIPT}}",
   "model": {
     "id": "gemini-4-neon-medium",
     "display_name": "Gemini Neon (Medium)"
