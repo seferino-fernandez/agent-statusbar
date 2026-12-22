@@ -8,6 +8,7 @@ import {
   buildMainManifest,
   buildPlatformManifest,
   currentPlatformTarget,
+  releaseBuildCommand,
   stageNpmPackages,
   targetById,
 } from "../../scripts/package-npm";
@@ -32,6 +33,25 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("release build command", () => {
+  test("is package.json's build command with only the output changed", () => {
+    const command = releaseBuildCommand(ROOT_PKG.scripts.build, "/out dir/bin");
+    expect(command.slice(0, 3)).toEqual(["bun", "build", "src/main.ts"]);
+    expect(command).toContain("--aot");
+    expect(command.at(-1)).toBe("--outfile=/out dir/bin");
+    expect(ROOT_PKG.scripts.build).toStartWith(
+      `${command.join(" ").replace("/out dir/bin", "dist/agent-statusbar")} && `,
+    );
+  });
+
+  test.each(["tsc && bun build x", "bun build src/main.ts --compile"])(
+    "refuses a script it cannot redirect: %s",
+    (script) => {
+      expect(() => releaseBuildCommand(script, "out")).toThrow("scripts.build must begin with");
+    },
+  );
 });
 
 describe("npm packaging manifests", () => {
