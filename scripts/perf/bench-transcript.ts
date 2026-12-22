@@ -96,9 +96,9 @@ class SessionRecorder {
     return { id: `tool_${String(this.#calls).padStart(3, "0")}`, name, input };
   }
 
-  /** The session's generated name. */
-  summary(slug: string): void {
-    this.#record("summary", { slug });
+  /** The session's name, as `/rename` records it. */
+  title(customTitle: string): void {
+    this.#record("custom-title", { customTitle });
   }
 
   /** What the user typed: string content, with no blocks for the scanner to walk. */
@@ -221,7 +221,7 @@ class SessionRecorder {
  * call left running.
  */
 function recordOpening(session: SessionRecorder): void {
-  session.summary("benchmark-session");
+  session.title("benchmark-session");
   session.prompt(
     "Audit the statusline render path and the transcript scanner for cold-start latency.",
   );

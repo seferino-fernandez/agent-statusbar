@@ -492,12 +492,16 @@ describe("transcript extraction", () => {
     expect(fold(records).permissionMode).toBeUndefined();
   });
 
-  test("prefers a /rename title over the generated slug", () => {
-    const records = [
-      { type: "summary", slug: "auto-generated-slug", timestamp: at(1) },
-      { type: "custom-title", customTitle: "my session", timestamp: at(2) },
-    ];
-    expect(fold(records).sessionName).toBe("my session");
+  test("names the session by its /rename title alone, never the random slug on its records", () => {
+    const slugged = { type: "user", slug: "auto-generated-slug", timestamp: at(1) };
+    expect(fold([slugged]).sessionName).toBeUndefined();
+    expect(
+      fold([
+        slugged,
+        { type: "custom-title", customTitle: "my session", timestamp: at(2) },
+        slugged,
+      ]).sessionName,
+    ).toBe("my session");
   });
 
   test("resolves a relative transcript path against the runtime's cwd", () => {

@@ -308,15 +308,14 @@ function processContentBlock(
 /**
  * Session naming and permission mode.
  *
- * An explicit /rename beats the generated slug. Claude Code omits the permission mode from the
+ * Only a /rename names the session. The slug on ordinary records is random words Claude Code also uses
+ * for plan files, so it is not read. Claude Code omits the permission mode from the
  * status-line payload, so these records are the only source for it; they are a change log, so the
  * most recent one is the current mode.
  */
 function applySessionMetadata(state: ScanState, entry: TranscriptLine): void {
   if (entry.type === "custom-title" && typeof entry.customTitle === "string") {
     state.customTitle = normalizeActivityName(entry.customTitle);
-  } else if (typeof entry.slug === "string") {
-    state.slug = normalizeActivityName(entry.slug);
   }
 
   if (entry.type === "permission-mode" && typeof entry.permissionMode === "string") {

@@ -1238,7 +1238,6 @@ function createSyntheticFixture(scratchDir: string): SyntheticFixture {
     new Date(nowMs - offsetSeconds * 1000).toISOString();
   const transcriptPath = path.join(scratchDir, "claude-session.jsonl");
   const transcriptLines = [
-    JSON.stringify({ type: "summary", slug: "hud-gallery-session", timestamp: ts(510) }),
     JSON.stringify({ type: "custom-title", customTitle: "HUD Gallery", timestamp: ts(508) }),
     JSON.stringify({ type: "permission-mode", permissionMode: "acceptEdits", timestamp: ts(506) }),
     JSON.stringify({

@@ -48,7 +48,6 @@ export const PREVIEW_CLAUDE_TRANSCRIPT_PATH =
  * blocks feed `cache` and `token_speed`.
  */
 const PREVIEW_CLAUDE_TRANSCRIPT_LINES: ReadonlyArray<string> = [
-  '{"type":"summary","slug":"preview-fixture-session","timestamp":"2026-08-10T11:52:00.000Z"}',
   '{"type":"custom-title","customTitle":"Preview Session","timestamp":"2026-08-10T11:52:01.000Z"}',
   '{"type":"permission-mode","permissionMode":"acceptEdits","timestamp":"2026-08-10T11:52:02.000Z"}',
   '{"type":"user","timestamp":"2026-08-10T11:52:03.000Z","message":{"content":"Render a Claude row in preview."}}',

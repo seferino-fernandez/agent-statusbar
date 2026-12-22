@@ -58,7 +58,7 @@ test("the record mix is a long working session's: prompts, usage-bearing replies
     }
   }
   expect(tally).toEqual({
-    summary: 1,
+    "custom-title": 1,
     prompt: 49,
     text: 56,
     usage: 56,
