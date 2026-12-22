@@ -120,7 +120,8 @@ config file and reading the committed
 [`testdata/bench/authored-config.toml`](testdata/bench/authored-config.toml), and a subagent-batch
 scenario times one `agent-panel` run for a 20-agent panel,
 [`testdata/bench/subagent-batch.json`](testdata/bench/subagent-batch.json), as the agent-panel mod
-runs it. It ends by printing every command's median wall time, instructions and CPU cycles.
+runs it. A stale-Git scenario times a render that starts a Git refresh child beside one that does not.
+It ends by printing every command's median wall time, instructions and CPU cycles.
 `./scripts/perf/benchmark.sh` does not record comparable history. `bun scripts/perf/perf-breakdown.ts [payload]` times isolated Claude status-line components for one payload, `testdata/bench/claude-payload.json` by default. `scripts/perf/oversized-transcript.ts` generates oversized-record transcripts in a throwaway directory (never committed) for timing that breakdown.
 
 Use `./scripts/perf/perf-compare.sh --repeat=3 <ref>` for the local compiled-binary cold-and-warm comparison. It requires an
