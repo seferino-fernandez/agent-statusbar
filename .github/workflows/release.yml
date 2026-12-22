@@ -54,7 +54,7 @@ jobs:
       - name: Set up Claude Code
         shell: bash
         run: |
-          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.331
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.354
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Verify
