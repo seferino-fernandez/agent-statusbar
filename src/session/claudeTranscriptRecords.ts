@@ -26,7 +26,6 @@ export interface TranscriptLine {
   subtype?: string;
   operation?: string;
   content?: string;
-  slug?: string;
   customTitle?: string;
   permissionMode?: string;
   message?: {

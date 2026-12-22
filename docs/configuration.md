@@ -23,7 +23,7 @@
 | `todos`             | Current todo progress.                                                                                                                             | ✅          | ✅          |
 | `skills`            | Invoked skills from the session transcript.                                                                                                        | ✅          | ✅          |
 | `mcp`               | MCP servers and errors from the session transcript.                                                                                                | ✅          | ✅          |
-| `session_name`      | Status-line session name or transcript slug/title; on Antigravity, the conversation title (for example from `/rename`).                            | ✅          | ✅          |
+| `session_name`      | Status-line session name, or the transcript's `/rename` title; on Antigravity, the conversation title (for example from `/rename`).                | ✅          | ✅          |
 | `agent_name`        | The payload's `agent.name`, when the session runs with an agent definition.                                                                        | ✅          | ✅          |
 | `cache`             | Request or transcript-session cache read/write tokens and hit rate; `format = "state"` shows Claude's prompt-cache warmth and the last miss cause. | ✅          | ✅          |
 | `auth`              | Account plan and identity.                                                                                                                         | ✅          | ✅          |

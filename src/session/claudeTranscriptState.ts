@@ -75,10 +75,8 @@ export interface ScanState {
   usageByMessageId: Map<string, SessionTokenUsage>;
   /** Fingerprint of the previous record's usage, for the no-message-id dedup fallback. */
   lastUsageKey?: string;
-  /** Title set explicitly via /rename. Wins over the generated slug. */
+  /** Title set explicitly via /rename. */
   customTitle?: string;
-  /** Slug the harness generated for the session. */
-  slug?: string;
   /** Most recent permission mode logged by the harness. Absent from the status-line payload. */
   permissionMode?: string;
 }
@@ -183,7 +181,6 @@ interface SerializedScanState {
   usageByMessageId: Array<SerializedMessageUsage>;
   lastUsageKey?: string;
   customTitle?: string;
-  slug?: string;
   permissionMode?: string;
 }
 
@@ -265,7 +262,6 @@ export function serializeScanState(state: ScanState): SerializedScanState {
     ]),
     lastUsageKey: state.lastUsageKey,
     customTitle: state.customTitle,
-    slug: state.slug,
     permissionMode: state.permissionMode,
   };
 }
@@ -442,7 +438,6 @@ export function deserializeScanState(raw: unknown): ScanState | null {
     }
     state.lastUsageKey = raw.lastUsageKey;
     state.customTitle = raw.customTitle;
-    state.slug = raw.slug;
     state.permissionMode = raw.permissionMode;
 
     return state;

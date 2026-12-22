@@ -115,7 +115,7 @@ function finalize(state: ScanState, now: Date, apiDurationMs?: number): ClaudeTr
       compactions: state.compactions,
       tokens,
       outputTokensPerSec,
-      sessionName: state.customTitle ?? state.slug,
+      sessionName: state.customTitle,
       permissionMode: state.permissionMode,
     },
   };

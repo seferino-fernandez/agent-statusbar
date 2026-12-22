@@ -122,7 +122,7 @@ export interface SessionInfo {
   tokens: SessionTokenUsage;
   /** Output tokens per second, when it can be derived. */
   outputTokensPerSec?: number;
-  /** Session slug or user-set title. Claude Code also sends this on stdin. */
+  /** The user-set title. Claude Code also sends this on stdin. */
   sessionName?: string;
   /**
    * Claude's current permission mode: `plan`, `acceptEdits`, `bypassPermissions`, `auto` or
