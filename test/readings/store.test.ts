@@ -1324,6 +1324,47 @@ describe("ReadingStore detached refresh", () => {
     expect(namesEndingWith(runtime, ".claim")).toEqual(["3.claim"]);
   }, 5000);
 
+  // chmod does not deny root anything, so the container would be listable.
+  test.skipIf(process.getuid?.() === 0)(
+    "acquireClaim gives up on a container it may write but not list, instead of retrying forever",
+    () => {
+      // Its listing reads as empty, so every pass offers generation 1 against the claim already
+      // there. The write limit is what ends a regression: it would otherwise never return.
+      class LimitedWritesRuntime extends BunRuntimeAdapter {
+        writes = 0;
+
+        override writeFileSync(
+          filePath: string,
+          data: string,
+          options?: WriteFileSyncOptions,
+        ): void {
+          if (++this.writes > 20) {
+            throw new Error("too many writes");
+          }
+          super.writeFileSync(filePath, data, options);
+        }
+      }
+
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-unlistable-"));
+      const container = path.join(root, "container");
+      const runtime = new LimitedWritesRuntime();
+      const clock = { nowMs: Date.now(), ownerTtlMs: OWNER_TTL_MS };
+      try {
+        fs.mkdirSync(container);
+        fs.writeFileSync(path.join(container, "1.claim"), "");
+        fs.chmodSync(container, 0o300);
+        expect(acquireClaim(container, runtime, clock)).toBeNull();
+        // One owner and one refused claim.
+        expect(runtime.writes).toBe(2);
+        fs.chmodSync(container, 0o700);
+        expect(fs.readdirSync(container)).toEqual(["1.claim"]);
+      } finally {
+        fs.chmodSync(container, 0o700);
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   /**
    * A clock step back (an NTP correction, a corrected date, a resumed VM) leaves every file written
    * before it with an mtime in the future. Read as a plain `now - mtime`, a crashed owner's age is

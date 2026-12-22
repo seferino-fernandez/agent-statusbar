@@ -115,6 +115,7 @@ export function acquireClaim(
     }
   }
 
+  let taken = 0n;
   while (true) {
     const current = currentGenerationFile(containerPath, ".claim", runtime);
     if (current && ownerIsFresh(containerPath, current, runtime, clock)) {
@@ -122,6 +123,11 @@ export function acquireClaim(
     }
 
     const generation = (current?.generation ?? 0n) + 1n;
+    // A listing that still offers a generation already found taken cannot see the claims that are
+    // there: a container this user may write but not read lists as empty. No retry gets past it.
+    if (generation <= taken) {
+      return null;
+    }
     const generationText = generation.toString();
     const owner = crypto.randomUUID();
     const ownerName = `${generationText}.${owner}.owner`;
@@ -147,6 +153,7 @@ export function acquireClaim(
       safeUnlink(ownerPath, runtime);
       // Another contender wrote this generation's claim first; retry against its successor.
       if (isAlreadyExists(error)) {
+        taken = generation;
         continue;
       }
       return null;
