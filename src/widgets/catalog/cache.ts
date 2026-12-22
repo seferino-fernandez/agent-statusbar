@@ -39,24 +39,27 @@ function lastEventWasMiss(promptCache: PromptCache): boolean {
 }
 
 /**
- * agent-statusbar's short label for one of Claude's miss-cause names, or `undefined` for a name it does
- * not know. An unknown name is hidden rather than echoed: the enum is Claude's and open-ended, and
- * the badge only promises words it chose.
+ * The causes a user can recognise as something they or Claude did, by the names Claude Code's mod
+ * types give them (`PromptCacheMissCause`). The rest of that union (`betas_changed`,
+ * `extra_body_changed` and the like) is the harness's own request plumbing, and stays hidden.
+ */
+const MISS_CAUSE_LABELS: ReadonlyMap<string, string> = new Map([
+  ["tools_changed", "tools"],
+  ["system_prompt_changed", "system"],
+  ["model_changed", "model"],
+  ["effort_changed", "effort"],
+  ["fast_mode_changed", "fast mode"],
+  ["messages_rewritten", "history"],
+  ["likely_server_side", "server"],
+]);
+
+/**
+ * agent-statusbar's short label for one of Claude's miss-cause names, or `undefined` for a name it has
+ * none for. Such a name is hidden rather than echoed: the enum is Claude's and open-ended, and the
+ * badge only promises words it chose.
  */
 function missCauseLabel(cause: string): string | undefined {
-  if (cause === "tools_changed") {
-    return "tools";
-  }
-  if (cause === "system_prompt_changed") {
-    return "system";
-  }
-  if (cause.startsWith("ttl_expired_")) {
-    return "ttl";
-  }
-  if (cause === "likely_server_side") {
-    return "server";
-  }
-  return undefined;
+  return cause.startsWith("ttl_expired_") ? "ttl" : MISS_CAUSE_LABELS.get(cause);
 }
 
 /**
