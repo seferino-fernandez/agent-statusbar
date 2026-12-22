@@ -600,9 +600,14 @@ describe("WidgetRegistry and renderWidget", () => {
     expect(at({ ...base, lastMissCauses: ["ttl_expired_5m"] })).toBe("HOT (3m) miss: ttl");
     expect(at({ ...base, lastMissCauses: ["ttl_expired_1h"] })).toBe("HOT (3m) miss: ttl");
     expect(at({ ...base, lastMissCauses: ["likely_server_side"] })).toBe("HOT (3m) miss: server");
+    expect(at({ ...base, lastMissCauses: ["model_changed", "effort_changed"] })).toBe(
+      "HOT (3m) miss: model+effort",
+    );
+    expect(at({ ...base, lastMissCauses: ["fast_mode_changed"] })).toBe("HOT (3m) miss: fast mode");
+    expect(at({ ...base, lastMissCauses: ["messages_rewritten"] })).toBe("HOT (3m) miss: history");
     // A cause name agent-statusbar has no label for is not shown, alone or beside a known one.
-    expect(at({ ...base, lastMissCauses: ["model_changed"] })).toBe("HOT (3m)");
-    expect(at({ ...base, lastMissCauses: ["model_changed", "tools_changed"] })).toBe(
+    expect(at({ ...base, lastMissCauses: ["betas_changed"] })).toBe("HOT (3m)");
+    expect(at({ ...base, lastMissCauses: ["betas_changed", "tools_changed"] })).toBe(
       "HOT (3m) miss: tools",
     );
 
