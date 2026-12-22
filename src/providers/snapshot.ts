@@ -74,6 +74,11 @@ export interface HudSnapshot {
      * shared wire normalization; absent, the percentage counts against `contextWindowSize`.
      */
     readonly usedPercentageWindowUnstated?: boolean;
+    /**
+     * The size of that unstated window in tokens, where the provider's percentage is precise enough
+     * to work it out. Antigravity only.
+     */
+    readonly derivedWindowSize?: number;
     readonly currentUsage?: {
       readonly inputTokens?: number;
       readonly outputTokens?: number;

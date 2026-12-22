@@ -7,9 +7,9 @@ import { defineWidget } from "../define";
 import { progressBarSpans } from "../shared";
 
 /**
- * The token count over the window, as `(812k/1M)`, or the count alone as `(335k)` when the
- * percentage counts against a window the payload does not carry: beside `84%`, `/1M` would read
- * as that percentage's denominator.
+ * The token count over the window the percentage counts against, as `(812k/1M)`. When the payload
+ * does not carry that window it is the derived size, as `(252k/512k)`, or without one the count alone,
+ * as `(335k)`: beside `84%`, `/1M` would read as that percentage's denominator.
  */
 function tokenDetail(ctx: HudSnapshot["contextWindow"]): string {
   const total = ctx?.totalInputTokens;
@@ -17,10 +17,8 @@ function tokenDetail(ctx: HudSnapshot["contextWindow"]): string {
   if (typeof total !== "number" || total <= 0 || windowSize <= 0) {
     return "";
   }
-  if (ctx?.usedPercentageWindowUnstated) {
-    return `(${tokens(total)})`;
-  }
-  return `(${tokens(total)}/${tokens(windowSize)})`;
+  const counted = ctx?.usedPercentageWindowUnstated ? ctx.derivedWindowSize : windowSize;
+  return counted === undefined ? `(${tokens(total)})` : `(${tokens(total)}/${tokens(counted)})`;
 }
 
 /**

@@ -135,6 +135,44 @@ function normalizeEntries(value: unknown): ReadonlyArray<WireObject> | undefined
   return value.map(object).filter((entry): entry is WireObject => entry !== undefined);
 }
 
+/**
+ * The first version whose `used_percentage` is `total_input_tokens` over the auto-compaction limit
+ * (its changelog). Before it, a disagreement with `context_window_size` has another cause.
+ */
+const COMPACTION_PERCENTAGE_VERSIONS = ">=1.5.30";
+
+/**
+ * Below this percentage a value sent to two decimals, as the docs' example is, moves the derived
+ * limit by enough to change the figure drawn from one render to the next.
+ */
+const MIN_PERCENTAGE_FOR_LIMIT = 10;
+
+/**
+ * Add the auto-compaction limit the percentage counts against. The payload does not state it
+ * (https://github.com/google-antigravity/antigravity-cli/issues/1586), but Antigravity sends the
+ * percentage unrounded, so the token count divided by it is the limit.
+ */
+function withCompactionLimit(
+  contextWindow: HudSnapshot["contextWindow"],
+  version: string | undefined,
+): HudSnapshot["contextWindow"] {
+  const { totalInputTokens, usedPercentage, usedPercentageWindowUnstated } = contextWindow ?? {};
+  if (
+    !usedPercentageWindowUnstated ||
+    totalInputTokens === undefined ||
+    usedPercentage === undefined ||
+    usedPercentage < MIN_PERCENTAGE_FOR_LIMIT ||
+    version === undefined ||
+    !Bun.semver.satisfies(version, COMPACTION_PERCENTAGE_VERSIONS)
+  ) {
+    return contextWindow;
+  }
+  return {
+    ...contextWindow,
+    derivedWindowSize: Math.round((totalInputTokens / usedPercentage) * 100),
+  };
+}
+
 function normalizeAntigravity(payload: AntigravityWirePayload, now: Date): HudSnapshot {
   const shared = normalizeSharedSnapshot(payload);
   // Antigravity nests the reasoning effort under `model` while Claude sends it at the top level;
@@ -190,6 +228,7 @@ function normalizeAntigravity(payload: AntigravityWirePayload, now: Date): HudSn
 
   return {
     ...shared,
+    contextWindow: withCompactionLimit(shared.contextWindow, shared.version),
     modelLabel: modelLabel(shared.model, "Gemini"),
     // The raw tier, never the effort: see the note on `effortLevel` above.
     modelQualifier: planTier === undefined ? undefined : { kind: "tier", value: planTier },
