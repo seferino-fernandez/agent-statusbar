@@ -19,7 +19,7 @@ import {
   width as styledWidth,
 } from "../text/styled";
 import type { StyledText } from "../text/styled";
-import { resolveTerminalWidth } from "../platform/terminalWidth";
+import { CLAUDE_COLUMNS_INSET, resolveRenderWidth } from "../platform/terminalWidth";
 import { createWidgetRenderContext } from "../widgets/context";
 import {
   CORE_WIDGETS,
@@ -108,11 +108,15 @@ export class ProviderRegistry {
         return FALLBACK;
       }
 
-      const width = resolveTerminalWidth(snapshot.terminalWidth, this.runtime);
+      const width = resolveRenderWidth(
+        snapshot.terminalWidth,
+        this.runtime,
+        provider.metadata.id === "claude" ? CLAUDE_COLUMNS_INSET : 0,
+      );
       const lines = selectLayout(
         config.lines ?? [],
         config.layout?.breakpoints,
-        width,
+        width.terminal,
         (breakpoint) => breakpoint.lines,
       );
       const catalog =
@@ -143,7 +147,7 @@ export class ProviderRegistry {
         config,
         catalog,
         lines,
-        width,
+        width.drawable,
         readings,
         resolution.usedFallback,
       );
@@ -224,7 +228,7 @@ export class ProviderRegistry {
       // reporting this through a widget would be circular, since the layout that would carry it is
       // the very thing that was discarded, and stderr is not a surface either agent shows the user.
       // The marker is drawn on the first row only, so only the first configured line is fitted to
-      // the width it leaves; every later line keeps the full terminal width. Breakpoints were
+      // the width it leaves; every later line keeps the full drawable width. Breakpoints were
       // already selected against the full terminal width, and no widget reads a width, so the
       // marker cannot change what any widget draws.
       marker = configFallbackMarker(config);

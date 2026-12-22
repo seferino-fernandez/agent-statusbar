@@ -2234,7 +2234,7 @@ describe("a widget renders because it is in the grid", () => {
     setEnv("AGENT_STATUSBAR_CACHE_DIR", path.join(tempRoot, "cache"));
     setEnv("AGENT_STATUSBAR_GIT_CACHE_TTL_MS", "60000");
     // The Claude renders here go through the default runtime and carry no width of their own, so
-    // `resolveTerminalWidth` (`src/platform/terminalWidth.ts`) reads theirs from here.
+    // `resolveRenderWidth` (`src/platform/terminalWidth.ts`) reads theirs from here.
     setEnv("AGENT_STATUSBAR_COLUMNS", "200");
     fs.mkdirSync(path.join(tempRoot, "cache"), { recursive: true });
   });

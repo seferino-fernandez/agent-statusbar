@@ -47,7 +47,7 @@ it runs a fixed platform battery probe (`pmset` on macOS or `/sys/class/power_su
 `batteryProbe` in `src/widgets/catalog/battery.ts`) through the same detached `cachedCommandValue`
 runner, taking no payload or transcript input. That runner is the only thing in agent-statusbar that spawns a
 shell at all. Terminal width comes only from the payload, the environment, or an attached stdout,
-and nothing opens `/dev/tty` (`resolveTerminalWidth` in `src/platform/terminalWidth.ts`). A way to
+and nothing opens `/dev/tty` (`resolveRenderWidth` in `src/platform/terminalWidth.ts`). A way to
 reach the runner from payload or transcript content instead of from configuration would be a
 security bug.
 

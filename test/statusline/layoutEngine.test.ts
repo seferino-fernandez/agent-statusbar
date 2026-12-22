@@ -783,7 +783,10 @@ describe("the default HUD on a narrow terminal, through the real provider path",
 
   test("cuts Claude's first row instead of blanking it at 14 columns and below", async () => {
     for (const width of [5, 14]) {
-      const line = await firstLine("claude", claudePayload, { COLUMNS: String(width) });
+      // The width the row may draw, stated directly: `COLUMNS` would give up Claude Code's inset.
+      const line = await firstLine("claude", claudePayload, {
+        AGENT_STATUSBAR_COLUMNS: String(width),
+      });
       expectCutAndMarked(line, width, `claude at ${width}`);
     }
   });

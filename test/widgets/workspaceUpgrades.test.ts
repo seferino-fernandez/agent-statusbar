@@ -41,7 +41,7 @@ describe("workspace widget upgrades", () => {
   test.each(["antigravity", "claude"] as const)(
     "strips terminal escapes from %s lifecycle output",
     async (agent) => {
-      // Antigravity's payload carries its width; `resolveTerminalWidth`
+      // Antigravity's payload carries its width; `resolveRenderWidth`
       // (`src/platform/terminalWidth.ts`) takes a Claude render's from the runtime.
       const marker =
         agent === "claude"

@@ -68,7 +68,7 @@ export class PreviewCommand implements CliCommand {
       out(report`${paint("=== agent-statusbar Preview ===", { bold: true })}\n\n`);
       for (const width of sizing.widths) {
         // Each width gets its own runtime, because the Claude payload carries no width of its own:
-        // `resolveTerminalWidth` (`src/platform/terminalWidth.ts`) reads the Claude row's width from
+        // `resolveRenderWidth` (`src/platform/terminalWidth.ts`) reads the Claude row's width from
         // the runtime's `AGENT_STATUSBAR_COLUMNS`.
         const runtime = createPreviewRuntime(ctx.runtime, width);
         const registry = new ProviderRegistry({ runtime });
@@ -197,7 +197,7 @@ const PREVIEW_ANTIGRAVITY_MCP_CONFIG_JSON = JSON.stringify({
  * MCP count is zero, as it is for any render.
  *
  * A fifth rule covers the row's width. Given a `width`, `env` answers `AGENT_STATUSBAR_COLUMNS` with
- * `String(width)`, second in the order of `resolveTerminalWidth` (`src/platform/terminalWidth.ts`),
+ * `String(width)`, second in the order of `resolveRenderWidth` (`src/platform/terminalWidth.ts`),
  * because a Claude payload carries no width of its own and that is how `--width` reaches the Claude
  * row. An Antigravity payload's own `terminal_width` is first in that order, so it still decides
  * the Antigravity row. Without a `width`, `AGENT_STATUSBAR_COLUMNS` is forwarded like any other name.

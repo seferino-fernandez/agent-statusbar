@@ -252,7 +252,7 @@ function recordOpening(session: SessionRecorder): void {
     "Keep the readings deterministic and do not probe the terminal from inside the scanner.",
   );
   session.grep(
-    "resolveTerminalWidth|COLUMNS",
+    "resolveRenderWidth|COLUMNS",
     "src",
     "src/platform/terminalWidth.ts\nsrc/providers/claude.ts",
   );
