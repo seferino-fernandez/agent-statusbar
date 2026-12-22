@@ -146,6 +146,21 @@ test("cache with format = 'state' asks for nothing, whatever its scope says", ()
   }
 });
 
+function sessionCacheNeeds(format: string, snapshot: HudSnapshot) {
+  return sortedNeeds(layoutDataNeeds([[{ type: "cache", format, scope: "session" }]], snapshot));
+}
+
+test("cache hit_rate at session scope scans the transcript only when the payload states no ratio", () => {
+  const stated: HudSnapshot = { promptCache: { hitRatio: 0 } };
+
+  expect(sessionCacheNeeds("hit_rate", stated)).toEqual([]);
+  expect(sessionCacheNeeds("hit_rate", { promptCache: {} })).toEqual(["session"]);
+  // These also draw token counts, which only the transcript has.
+  for (const format of ["summary", "read", "write"]) {
+    expect(sessionCacheNeeds(format, stated), format).toEqual(["session"]);
+  }
+});
+
 test("git and {git.dirty} declare gitStatus whatever the payload carries", () => {
   // Dirty state is the collected working-tree status alone: a payload `vcs` block,
   // dirty flag included, is never read, so it can never retire the reading.
