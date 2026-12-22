@@ -13,10 +13,15 @@ function contextOf(
   provider: ProviderAdapter,
   name: "claude" | "antigravity",
   context_window: Record<string, unknown>,
+  version?: string,
 ): WidgetRenderContext {
   const base = documentedPayload(name);
   const snapshot = provider.createSnapshot(
-    { ...base, context_window: { ...(base.context_window as object), ...context_window } },
+    {
+      ...base,
+      ...(version === undefined ? {} : { version }),
+      context_window: { ...(base.context_window as object), ...context_window },
+    },
     WIDGET_CTX_NOW,
   );
   if (!snapshot) {
@@ -40,7 +45,7 @@ const claude = (usedPercentage: number, totalInputTokens = 335_000) =>
 // not carry, while `context_window_size` stays the model's full window. Both compute the percentage
 // from `total_input_tokens` over that window, so the two are one window exactly when the percentage
 // is within whole-percent rounding of `total_input_tokens / context_window_size`.
-describe("unstated effective context window: drop window size when used_percentage disagrees", () => {
+describe("unstated effective context window: a size is drawn only when used_percentage agrees with it", () => {
   // 335k is 84% of a 400k auto-compact window and 34% of the 1M window: `84% (335k/1M)` printed a
   // fraction that contradicts the percentage beside it.
   test.each([
@@ -116,7 +121,8 @@ describe("unstated effective context window: drop window size when used_percenta
 
   // Observed live on Antigravity CLI 1.5.30 on Gemini 4 Neon (High): `used_percentage` is
   // `total_input_tokens / 512_000 * 100` (exact to IEEE-754 precision) while `context_window_size`
-  // remains `1_048_576`. Printing `/1M` beside the percentage contradicts the bar and percentage.
+  // remains `1_048_576`. Printing `/1M` beside the percentage contradicts the bar and percentage, so
+  // the 512k is worked back out of it, from 10% up.
   test.each([
     {
       label: "1.5.30 live sample (31k of unstated 512k window)",
@@ -150,7 +156,7 @@ describe("unstated effective context window: drop window size when used_percenta
           cache_read_input_tokens: 50_924,
         },
       },
-      expected: "Context █░░░░░░░░░ 12% (60k)",
+      expected: "Context █░░░░░░░░░ 12% (60k/512k)",
     },
     {
       label: "1.5.30 mid-session (252k of unstated 512k window)",
@@ -160,17 +166,48 @@ describe("unstated effective context window: drop window size when used_percenta
         used_percentage: 49.21875,
         remaining_percentage: 50.78125,
       },
-      expected: "Context █████░░░░░ 49% (252k)",
+      expected: "Context █████░░░░░ 49% (252k/512k)",
     },
-  ])("Antigravity $label: drops the window size beside the percentage", (observed) => {
+  ])("Antigravity $label: shows the window the percentage counts against", (observed) => {
     const antigravity = contextOf(antigravityProvider, "antigravity", observed.context_window);
     expect(renderWidget({ type: "context" }, antigravity)).toBe(observed.expected);
   });
 
+  test("a limit already passed is still the denominator", () => {
+    // 566.5k against 512k is 110.6%, drawn as a full bar.
+    const antigravity = contextOf(antigravityProvider, "antigravity", {
+      total_input_tokens: 566_500,
+      context_window_size: 1_048_576,
+      used_percentage: 110.64453125,
+    });
+    expect(renderWidget({ type: "context", style: "tokens" }, antigravity)).toBe(
+      "Context 100% (567k/512k)",
+    );
+  });
+
+  test("a version that did not count against the limit gives the count alone", () => {
+    const window = {
+      total_input_tokens: 252_000,
+      context_window_size: 1_048_576,
+      used_percentage: 49.21875,
+    };
+    for (const version of ["1.5.24", "", "unknown"]) {
+      expect(
+        renderWidget(
+          { type: "context" },
+          contextOf(antigravityProvider, "antigravity", window, version),
+        ),
+        version,
+      ).toBe("Context █████░░░░░ 49% (252k)");
+    }
+  });
+
   // The docs' example payload reads 14.24% beside 88k of 1M (`8.42%`), so its window size does not
-  // explain the percentage either and is dropped.
-  test("Antigravity's documented payload drops the window size when the ratio disagrees", () => {
+  // explain the percentage, and its two decimals are enough for a steady figure.
+  test("Antigravity's documented payload shows the window its percentage implies", () => {
     const antigravity = contextOf(antigravityProvider, "antigravity", {});
-    expect(renderWidget({ type: "context" }, antigravity)).toBe("Context █░░░░░░░░░ 14% (88k)");
+    expect(renderWidget({ type: "context" }, antigravity)).toBe(
+      "Context █░░░░░░░░░ 14% (88k/620k)",
+    );
   });
 });
