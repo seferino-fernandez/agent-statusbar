@@ -11,7 +11,7 @@ const COMPARISON_SCHEMA_VERSION = 1;
  * internally sound. Every record carries the version it was measured under, which is what keeps the
  * older rows readable instead of merely wrong.
  */
-const SCENARIO_SCHEMA_VERSION = "agent-statusbar-statusline-cold-warm/v8";
+const SCENARIO_SCHEMA_VERSION = "agent-statusbar-statusline-cold-warm/v9";
 
 /** The checkout this engine belongs to; an authored record names its config file relative to it. */
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
@@ -210,7 +210,7 @@ export interface ComparisonRecord {
     fixture: string;
     /**
      * The sha256 of what a render is fed that neither the checkout nor the run changes: the bytes
-     * of the payload template `fixture` names, then the bytes of the transcript a Claude render
+     * of the payload template `fixture` names, then the bytes of the transcript the render
      * reads. The filled payload is left out, because the paths spliced into it differ on every run.
      */
     fixtureSha256: string;
@@ -257,8 +257,8 @@ interface EngineManifest {
   configFile: string | null;
   fixture: string;
   fixtureSource: string;
-  /** The transcript the filled Claude payload names; `null` for Antigravity, which reads none. */
-  fixtureTranscript: string | null;
+  /** The transcript the filled payload names. */
+  fixtureTranscript: string;
   fixtureWidth: number | null;
   warmupCount: number;
   runCount: number;
@@ -1230,10 +1230,7 @@ function manifestFromOptions(options: Map<string, string>): EngineManifest {
       required(options, "--config") === "authored" ? required(options, "--config-file") : null,
     fixture: required(options, "--fixture"),
     fixtureSource: required(options, "--fixture-source"),
-    fixtureTranscript:
-      required(options, "--provider") === "claude"
-        ? required(options, "--fixture-transcript")
-        : null,
+    fixtureTranscript: required(options, "--fixture-transcript"),
     fixtureWidth:
       required(options, "--provider") === "antigravity"
         ? Number(required(options, "--fixture-width"))
@@ -1304,13 +1301,12 @@ function printCommitAxisSummary(record: ComparisonRecord): void {
   }
 }
 
-/** The record's `fixtureSha256`: the payload template's bytes, then the transcript's when there is one. */
+/** The record's `fixtureSha256`: the payload template's bytes, then the transcript's. */
 function fixtureDigest(manifest: EngineManifest): string {
-  const hash = createHash("sha256").update(fs.readFileSync(manifest.fixtureSource));
-  if (manifest.fixtureTranscript !== null) {
-    hash.update(fs.readFileSync(manifest.fixtureTranscript));
-  }
-  return hash.digest("hex");
+  return createHash("sha256")
+    .update(fs.readFileSync(manifest.fixtureSource))
+    .update(fs.readFileSync(manifest.fixtureTranscript))
+    .digest("hex");
 }
 
 function runEngine(manifest: EngineManifest): number {
@@ -1331,10 +1327,7 @@ function runEngine(manifest: EngineManifest): number {
   if (/\{\{(REPO|CWD|TRANSCRIPT|FIXTURE_DIR)\}\}/.test(fixtureText)) {
     throw new Error(`Fixture still contains an unsubstituted placeholder: ${manifest.fixture}`);
   }
-  if (
-    manifest.fixtureTranscript !== null &&
-    fixtureDocument.transcript_path !== manifest.fixtureTranscript
-  ) {
+  if (fixtureDocument.transcript_path !== manifest.fixtureTranscript) {
     throw new Error(
       `Fixture transcript_path must be ${manifest.fixtureTranscript}, the transcript the record's hash covers, found ${String(fixtureDocument.transcript_path)}`,
     );

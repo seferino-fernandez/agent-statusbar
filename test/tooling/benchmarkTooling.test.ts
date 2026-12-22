@@ -26,7 +26,10 @@ import type {
   ScenarioResult,
   TimingSummary,
 } from "../../scripts/perf/performance-comparison";
-import { buildBenchTranscript } from "../../scripts/perf/bench-transcript";
+import {
+  buildAntigravityBenchTranscript,
+  buildBenchTranscript,
+} from "../../scripts/perf/bench-transcript";
 import {
   AUTHORED_PERF_CONFIG,
   assertAuthoredResolves,
@@ -189,7 +192,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
   );
   fs.writeFileSync(
     path.join(repo, "testdata", "bench", "antigravity-payload.json"),
-    '{"product":"antigravity","cwd":"{{CWD}}","workspace":{"current_dir":"{{CWD}}","project_dir":"{{CWD}}"},"terminal_width":84}\n',
+    '{"product":"antigravity","cwd":"{{CWD}}","workspace":{"current_dir":"{{CWD}}","project_dir":"{{CWD}}"},"transcript_path":"{{TRANSCRIPT}}","terminal_width":84}\n',
   );
   fs.writeFileSync(
     path.join(repo, "testdata", "bench", "claude-payload.json"),
@@ -541,7 +544,7 @@ test("every Claude render is handed COLUMNS=120, as Claude Code passes it", () =
 
   const record = JSON.parse(fs.readFileSync(harness.recordOutput, "utf8"));
   expect(record.protocol.columns).toBe(CLAUDE_COLUMNS);
-  expect(record.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v8");
+  expect(record.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v9");
 });
 
 const sorted = (values: Array<number>) => [...values].sort((left, right) => left - right);
@@ -704,7 +707,7 @@ test("a record carries the Hyperfine version and per-block counters that decide 
     scenarios: Record<string, ScenarioResult>;
   };
   expect(countedResult.status).toBe(0);
-  expect(countedRecord.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v8");
+  expect(countedRecord.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v9");
   expect(countedRecord.environment.hyperfineVersion).toBe("2.0.0");
   // The fake derives its counters from the configured time: cold ref is 10 ms, cold tip 9 ms.
   for (const block of countedRecord.scenarios.cold!.blocks) {
@@ -880,6 +883,16 @@ test("the antigravity provider selects its fixture and sets terminal columns and
       "antigravity-payload.json",
     ),
   );
+  expect(antigravityRecord.protocol.fixtureSha256).toBe(
+    new Bun.CryptoHasher("sha256")
+      .update(
+        fs.readFileSync(
+          path.join(antigravityHarness.repo, "testdata", "bench", "antigravity-payload.json"),
+        ),
+      )
+      .update(buildAntigravityBenchTranscript())
+      .digest("hex"),
+  );
   expect(
     antigravityCommands.every(
       (command) =>
@@ -917,7 +930,7 @@ test("--config=authored hands both sides the committed authored-path document", 
   );
 
   expect(result.status, result.stderr).toBe(0);
-  expect(record.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v8");
+  expect(record.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v9");
   expect(record.protocol.config).toBe("authored");
   expect(record.protocol.configFile).toBe("testdata/bench/authored-config.toml");
   expect(commands).toHaveLength(4);

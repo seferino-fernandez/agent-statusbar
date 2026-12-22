@@ -4,7 +4,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildBenchTranscript } from "../../scripts/perf/bench-transcript";
+import {
+  buildAntigravityBenchTranscript,
+  buildBenchTranscript,
+} from "../../scripts/perf/bench-transcript";
 import { fillPlaceholders } from "../../scripts/perf/fill-placeholders";
 import { testdata } from "../helpers/fixtures";
 
@@ -340,11 +343,14 @@ test("every Antigravity render is handed a payload whose directories are the rep
   const expected = JSON.parse(
     fillPlaceholders(fs.readFileSync(testdata("bench", "antigravity-payload.json"), "utf8"), {
       cwd: harness.repo,
+      transcript: String(timed[0]!.payload?.transcript_path),
     }),
   ) as Record<string, unknown>;
   for (const entry of [...renders, ...timed]) {
     expect(entry.payload).toEqual(expected);
   }
+  const transcript = createHash("sha256").update(buildAntigravityBenchTranscript()).digest("hex");
+  expect(timed.map((entry) => entry.transcriptSha256)).toEqual([transcript, transcript]);
   // The profile the script keeps is the render's own.
   expect(fs.existsSync(path.join(harness.repo, ".perf", "cpu_profile.md"))).toBe(true);
 });
