@@ -1005,6 +1005,22 @@ test("a published current-generation result settles the seed", () => {
   expect(runHarness(harness).status).toBe(0);
 });
 
+test("an older result removed after it was listed does not stop a newer one from settling", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pruned-settlement-"));
+  temporaryRoots.push(root);
+  const refresh = path.join(root, "key");
+  fs.mkdirSync(refresh);
+  // A dangling link is listed but has nothing to stat, as a file removed in between has.
+  fs.symlinkSync(
+    path.join(root, "gone"),
+    path.join(refresh, "1.00000000-0000-4000-8000-000000000001.result.json"),
+  );
+  fs.writeFileSync(path.join(refresh, "2.claim"), "owner");
+  fs.writeFileSync(path.join(refresh, "2.00000000-0000-4000-8000-000000000002.result.json"), "{}");
+
+  expect(hasPublishedGitResult(root)).toBe(true);
+});
+
 test("claim/owner-only state, stale generations, directories, and timeout never settle", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "negative-settlement-"));
   temporaryRoots.push(root);

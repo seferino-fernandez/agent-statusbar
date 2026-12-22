@@ -564,7 +564,12 @@ function publishedResultInRefreshDirectory(directory: string): boolean {
     if (currentGeneration === null || generation > currentGeneration) {
       currentGeneration = generation;
     }
-    if (entry.endsWith(".result.json") && fs.statSync(path.join(directory, entry)).isFile()) {
+    // A refresh child removes the older result as it publishes a newer one, so a listed file can be
+    // gone by now.
+    if (
+      entry.endsWith(".result.json") &&
+      fs.statSync(path.join(directory, entry), { throwIfNoEntry: false })?.isFile()
+    ) {
       results.add(generation);
     }
   }
