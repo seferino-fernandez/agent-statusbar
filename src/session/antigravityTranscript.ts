@@ -75,7 +75,12 @@ import type {
 const TODOS_MAX = 64;
 const SESSION_LIST_MAX = 64;
 const BACKGROUND_TASK_MARKER = "running as a background task with task id: ";
-const SKILL_PATH_PATTERN = /(?:^|[/\\])skills[/\\]([^/\\]+)[/\\]SKILL\.md$/iu;
+/**
+ * `skills/<name>/SKILL.md`, or `skills/<name>/<version>/SKILL.md`, where the version is `stable` or a
+ * SemVer directory (https://antigravity.google/docs/skills).
+ */
+const SKILL_PATH_PATTERN =
+  /(?:^|[/\\])skills[/\\]([^/\\]+)[/\\](?:(?:stable|v?\d+\.\d+\.\d+[^/\\]*)[/\\])?SKILL\.md$/iu;
 const TASK_EXIT_CODE_PATTERN = /(?:Command|The command) exited with code (-?\d+)\./gu;
 
 /** One retained call: the published entry, optional background task id, and MCP server name. */
@@ -762,7 +767,7 @@ export function antigravityTranscriptInterpreter(): TranscriptInterpreter<
 > {
   const { name, ownerTtlMs } = READINGS.antigravityTranscriptScan;
   return {
-    reading: { name, ownerTtlMs, version: 2 },
+    reading: { name, ownerTtlMs, version: 3 },
     initial: freshState,
     apply: applyRecord,
     beforePublish: () => {},

@@ -552,6 +552,21 @@ describe("tool entry fields", () => {
     });
   });
 
+  test.each([
+    ["/home/u/.agents/skills/tdd/1.0.0/SKILL.md", ["tdd"]],
+    ["/home/u/.agents/skills/tdd/v2.1.0-rc.1/SKILL.md", ["tdd"]],
+    ["/home/u/.agents/skills/tdd/stable/SKILL.md", ["tdd"]],
+    // Not a version, so not where Antigravity looks for a skill.
+    ["/home/u/.agents/skills/tdd/examples/SKILL.md", []],
+  ])("the skill read from %s is %j", (skillPath, skills) => {
+    const reading = foldTranscriptRecords(
+      antigravityTranscriptInterpreter(),
+      [response(1, 0, [{ name: "read_file", args: { Path: JSON.stringify(skillPath) } }])],
+      NOW,
+    );
+    expect(reading.session.skills).toEqual(skills);
+  });
+
   test("a tool name is sanitized for the terminal", () => {
     const [entry] = fold([response(1, 0, [{ name: "\u001b[31mview_file", args: {} }])]);
     expect(entry!.name).toBe("view_file");
