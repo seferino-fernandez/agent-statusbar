@@ -138,10 +138,13 @@ export default defineWidget({
   /**
    * Only an explicit session scope reaches past the payload, so only that scope pays for a scan,
    * and `state` never does, whatever `scope` says, because warmth is a payload fact. A descriptor
-   * that names both is asking for a reading nothing would read.
+   * that names both is asking for a reading nothing would read. Nor does `hit_rate` when the
+   * payload states the session's ratio, which is all it draws.
    */
-  needs: (widget) =>
-    widget.format === "state" ? [] : widget.scope === "session" ? (["session"] as const) : [],
+  needs: (widget, snapshot) => {
+    const stated = widget.format === "hit_rate" && snapshot?.promptCache?.hitRatio !== undefined;
+    return widget.scope === "session" && widget.format !== "state" && !stated ? ["session"] : [];
+  },
   /**
    * The hit rate is Claude's: cache reads as a share of every input token, read, written or
    * uncached. Where Claude states that figure itself (`prompt_cache.hit_ratio`, a session total),
