@@ -48,10 +48,11 @@ let graphemeSegmenter: Intl.Segmenter | undefined;
 /**
  * The grapheme segmenter, built on first use. Constructing one costs about 0.85 ms of ICU setup,
  * which at module load every process would pay, `--version` included; only text that needs
- * cutting or per-cluster measuring reaches it.
+ * cutting or per-cluster measuring reaches it. Grapheme boundaries are the same in every locale, so it
+ * names one rather than have the process resolve the user's.
  */
 export function graphemes(input: string): Intl.Segments {
-  graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  graphemeSegmenter ??= new Intl.Segmenter("en", { granularity: "grapheme" });
   return graphemeSegmenter.segment(input);
 }
 
