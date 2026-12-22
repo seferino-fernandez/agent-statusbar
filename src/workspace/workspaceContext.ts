@@ -247,7 +247,8 @@ export class WorkspaceContextEngine {
     const servers = new Map<string, boolean>();
     const readServers = (configPath: string) => {
       try {
-        const parsed: unknown = JSON.parse(this.runtime.readFileSync(configPath));
+        // Antigravity accepts comments and trailing commas here.
+        const parsed: unknown = Bun.JSONC.parse(this.runtime.readFileSync(configPath));
         const mcps = isPlainObject(parsed) ? parsed.mcpServers : undefined;
         if (!isPlainObject(mcps)) {
           return;

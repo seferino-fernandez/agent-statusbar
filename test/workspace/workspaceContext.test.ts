@@ -294,6 +294,23 @@ test("the MCP config read merges global and workspace .agents/mcp_config.json wi
   expect(engine.inspect("", "antigravity").mcpCount).toBe(1);
 });
 
+test("an MCP config with comments and trailing commas is read, as Antigravity reads it", () => {
+  const runtime = new MockPlatformRuntime();
+  const globalPath = "/mock/home/.gemini/config/mcp_config.json";
+  runtime.writeFileSync(
+    globalPath,
+    `{
+  // the docs server
+  "mcpServers": { "docs": { "url": "https://example.com/mcp" }, /* off for now */ "db": {}, },
+}`,
+  );
+  const engine = new WorkspaceContextEngine(runtime);
+  expect(engine.inspect("", "antigravity").mcpCount).toBe(2);
+
+  runtime.writeFileSync(globalPath, "{ not a config");
+  expect(engine.inspect("", "antigravity").mcpCount).toBe(0);
+});
+
 test("one engine reports each provider's own MCP count for the same cwd", () => {
   // The registry shares one engine across both providers, and `preview` renders both through it.
   const runtime = new MockPlatformRuntime();
