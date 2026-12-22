@@ -575,7 +575,8 @@ function publishedResultInRefreshDirectory(directory: string): boolean {
  * Has any entry under the Git reading published a result for its current generation?
  *
  * A claim, an owner, or a stale generation's result is not settlement: the seed render is only
- * done when the detached child has renamed a result into place under the newest claim.
+ * done when it, or the detached child it started, has renamed a result into place under the newest
+ * claim.
  */
 export function hasPublishedGitResult(cacheRoot: string): boolean {
   let entries: Array<fs.Dirent>;

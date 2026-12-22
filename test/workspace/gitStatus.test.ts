@@ -16,7 +16,7 @@ import { collectGitStatusExactly, readGitStatus } from "../../src/workspace/gitS
 import type { GitStatus } from "../../src/workspace/gitStatus";
 import { RefreshCommand } from "../../src/commands/refresh";
 import { chooseRepository } from "../../src/workspace/repository";
-import { publishGitStatus } from "../helpers/readings";
+import { outrunInlineGit, publishGitStatus } from "../helpers/readings";
 
 const CWD = "/repo";
 
@@ -287,7 +287,8 @@ class CacheCountingRuntime extends MockPlatformRuntime {
   }
 }
 
-function cacheRuntime(ttl = "1000"): CacheCountingRuntime {
+/** A repository Git answers for at once, so a render collects its status inline. */
+function quickRuntime(ttl = "1000"): CacheCountingRuntime {
   const runtime = new CacheCountingRuntime({
     env: {
       AGENT_STATUSBAR_CACHE_DIR: "/cache",
@@ -303,6 +304,13 @@ function cacheRuntime(ttl = "1000"): CacheCountingRuntime {
   runtime.writeFileSync("/repo/.git/refs/heads/main", "a".repeat(40) + "\n");
   runtime.setExecResponse(STATUS_CMD, v2Status());
   runtime.resetEffects();
+  return runtime;
+}
+
+/** The same repository, but too slow to ask inline: a render leaves it to the detached child. */
+function cacheRuntime(ttl = "1000"): CacheCountingRuntime {
+  const runtime = quickRuntime(ttl);
+  outrunInlineGit(runtime);
   return runtime;
 }
 
@@ -720,6 +728,7 @@ describe("Git status as a reading", () => {
       "git -C /linked -c core.quotePath=false --no-optional-locks status --porcelain=v2 --branch",
       v2Status(),
     );
+    outrunInlineGit(runtime);
     runtime.resetEffects();
 
     const expected = await publishGitStatus("/linked", runtime);
@@ -851,6 +860,7 @@ describe("Git status as a reading", () => {
       runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
       runtime.writeFileSync("/repo/.git/refs/heads/main", "a".repeat(40) + "\n");
       runtime.setExecResponse(STATUS_CMD, v2Status());
+      outrunInlineGit(runtime);
       const expected = await publishGitStatus(CWD, runtime);
 
       const resultPath = latestResultPath(runtime);
@@ -878,7 +888,7 @@ describe("Git status as a reading", () => {
     ["a Jujutsu workspace", "1000"],
     ["a Jujutsu workspace", "0"],
   ])("%s at TTL %s is no status, with no store and no Git", (kind, ttl) => {
-    const runtime = cacheRuntime(ttl);
+    const runtime = quickRuntime(ttl);
     runtime.mkdirSync("/jj", { recursive: true });
     runtime.mkdirSync("/jj/.jj", { recursive: true });
     const repository = kind === "no repository" ? null : chooseRepository("/jj", runtime);
@@ -897,7 +907,7 @@ describe("Git status as a reading", () => {
   });
 
   test("TTL zero is exact, synchronous, and cache-free", () => {
-    const runtime = cacheRuntime("0");
+    const runtime = quickRuntime("0");
     const readdirCalls: Array<string> = [];
     const readdirSync = runtime.readdirSync.bind(runtime);
     runtime.readdirSync = (directoryPath) => {
@@ -952,8 +962,10 @@ describe("Git status as a reading", () => {
     expect((await publishGitStatus(CWD, runtime))?.stats.untracked).toBe(1);
     expect(runtime.execCalls).toBe(1);
     expect(runtime.statSync("/cache")).toBeNull();
-    // A render that cannot read a cache still renders, and still asks for a refresh.
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
+    // A render that cannot write a cache still shows the status it collected itself.
+    expect(
+      readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))?.stats.untracked,
+    ).toBe(1);
   });
 
   test("a reading directory that cannot be listed costs the reading, never the render", async () => {
@@ -982,11 +994,13 @@ describe("Git status as a reading", () => {
     runtime.failCacheReads = true;
 
     // Every generation decision - selecting the newest result, taking the next claim - starts
-    // with a directory listing, so a container that cannot be listed removes both. Exact
-    // collection is unaffected, and a render is left with nothing to show rather than an error.
+    // with a directory listing, so a container that cannot be listed removes both. Exact and
+    // inline collection are unaffected: the render shows a status it cannot store.
     expect((await publishGitStatus(CWD, runtime))?.stats.untracked).toBe(1);
     expect(runtime.execCalls).toBe(1);
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
+    expect(
+      readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))?.stats.untracked,
+    ).toBe(1);
     expect(runtime.getBackgroundSpawns()).toHaveLength(0);
 
     runtime.failCacheReads = false;
@@ -1045,6 +1059,208 @@ describe("Git status as a reading", () => {
       published,
     );
     expect(runtime.getBackgroundSpawns()).toHaveLength(0);
+  });
+});
+
+/**
+ * Give Git a duration: each `git status` moves the clock on by `took()` milliseconds, or by its
+ * limit when that is shorter, and is then killed as the real one would be. Returns the limits it ran
+ * under, which tell an inline run (100 ms) from a detached one (5 s).
+ */
+function timeGit(runtime: MockPlatformRuntime, took: () => number): Array<number> {
+  const limits: Array<number> = [];
+  const execFileSync = runtime.execFileSync.bind(runtime);
+  runtime.execFileSync = (command, args, options) => {
+    const limitMs = options?.timeoutMs ?? Infinity;
+    limits.push(limitMs);
+    runtime.setNow(new Date(runtime.now().getTime() + Math.min(took(), limitMs)));
+    return took() > limitMs ? null : execFileSync(command, args, options);
+  };
+  return limits;
+}
+
+/** One render's Git status, on the runtime's clock at the call. */
+function read(runtime: PlatformRuntime): GitStatus | null {
+  return readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime));
+}
+
+function at(runtime: MockPlatformRuntime, ms: number): void {
+  runtime.setNow(new Date(ms));
+}
+
+describe("Git status collected inline", () => {
+  test("a cold render draws the status it collects, and the next render reuses it", () => {
+    const runtime = quickRuntime();
+    const limits = timeGit(runtime, () => 30);
+    runtime.setExecResponse(STATUS_CMD, v2Status(["? new.ts"]));
+
+    expect(read(runtime)?.stats.untracked).toBe(1);
+    at(runtime, 10_900);
+    expect(read(runtime)?.stats.untracked).toBe(1);
+    expect(limits).toEqual([100]);
+  });
+
+  test("an expired entry is replaced before it is drawn", async () => {
+    const runtime = quickRuntime();
+    expect((await publishGitStatus(CWD, runtime))?.isDirty).toBe(false);
+    runtime.setExecResponse(STATUS_CMD, v2Status(["? new.ts"]));
+
+    at(runtime, 11_000);
+    expect(read(runtime)?.isDirty).toBe(true);
+  });
+
+  test("no claim is held while Git runs, so a killed render blocks no later refresh", () => {
+    const runtime = quickRuntime();
+    // The first render creates the container this case looks into, and starts the child that sweeps
+    // the cache. Its claim is dropped, as it would be once that child ends.
+    read(runtime);
+    const container = onlyContainerPath(runtime);
+    for (const name of runtime.readdirSync(container).filter((file) => file.endsWith(".owner"))) {
+      runtime.unlinkSync(path.join(container, name));
+    }
+    const owners: Array<Array<string>> = [];
+    const execFileSync = runtime.execFileSync.bind(runtime);
+    runtime.execFileSync = (command, args, options) => {
+      owners.push(runtime.readdirSync(container).filter((name) => name.endsWith(".owner")));
+      return execFileSync(command, args, options);
+    };
+
+    at(runtime, 11_000);
+    expect(read(runtime)).not.toBeNull();
+    expect(owners).toEqual([[]]);
+  });
+
+  test("a run over the limit draws the last status and leaves the new one to the child", async () => {
+    const runtime = quickRuntime();
+    const last = await publishGitStatus(CWD, runtime);
+    const limits = timeGit(runtime, () => 400);
+
+    at(runtime, 11_000);
+    expect(read(runtime)).toEqual(last);
+    expect(limits).toEqual([100]);
+    expect(runtime.now()).toEqual(new Date(11_100));
+    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
+  });
+
+  test("a repository the child found slow is not tried inline, even once its status is too old to draw", async () => {
+    const runtime = quickRuntime();
+    const limits = timeGit(runtime, () => 400);
+    expect(read(runtime)).toBeNull();
+    expect(await runHandoff(runtime, refreshHandoff(runtime).args)).toBe(0);
+    expect(limits).toEqual([100, 5000]);
+
+    at(runtime, 20_000);
+    expect(read(runtime)).not.toBeNull();
+    expect(await runHandoff(runtime, refreshHandoff(runtime, 1).args)).toBe(0);
+    at(runtime, 100_000);
+    expect(read(runtime)).toBeNull();
+    // Only the two children ran Git after that first attempt.
+    expect(limits).toEqual([100, 5000, 5000]);
+    expect(runtime.getBackgroundSpawns()).toHaveLength(3);
+  });
+
+  test.each([
+    [75, 100],
+    [76, 5000],
+  ])(
+    "after a collection of %d ms the next one runs under a limit of %d ms",
+    async (tookMs, limitMs) => {
+      const runtime = quickRuntime();
+      let gitMs = 400;
+      const limits = timeGit(runtime, () => gitMs);
+      read(runtime);
+      gitMs = tookMs;
+      expect(await runHandoff(runtime, refreshHandoff(runtime).args)).toBe(0);
+
+      at(runtime, 20_000);
+      limits.length = 0;
+      read(runtime);
+      if (limits.length === 0) {
+        await runHandoff(runtime, refreshHandoff(runtime, 1).args);
+      }
+      expect(limits).toEqual([limitMs]);
+    },
+  );
+
+  test("an inline run that succeeds but is slow leaves the next one to the child", async () => {
+    const runtime = quickRuntime();
+    // A swept cache, so that no child's claim holds the second attempt off by itself.
+    await publishGitStatus(CWD, runtime);
+    const limits = timeGit(runtime, () => 90);
+    at(runtime, 11_000);
+    expect(read(runtime)).not.toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
+    at(runtime, 20_000);
+    read(runtime);
+    expect(limits).toEqual([100]);
+    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
+  });
+
+  test("a change that lands while Git runs inline makes the stored status stale", async () => {
+    const runtime = quickRuntime();
+    // A swept cache, so that no child's claim stands in the way of the second attempt.
+    await publishGitStatus(CWD, runtime);
+    at(runtime, 11_000);
+    let runs = 0;
+    const execFileSync = runtime.execFileSync.bind(runtime);
+    runtime.execFileSync = (command, args, options) => {
+      runs++;
+      const output = execFileSync(command, args, options);
+      if (runs === 1) {
+        runtime.writeFileSync("/repo/.git/refs/heads/main", "b".repeat(40) + "\n");
+      }
+      return output;
+    };
+
+    read(runtime);
+    // Inside the 1 s lifetime: only the fingerprint can say the status is out of date.
+    at(runtime, 11_100);
+    read(runtime);
+    expect(runs).toBe(2);
+    read(runtime);
+    expect(runs).toBe(2);
+  });
+
+  test("a repository the child failed in is left to the child until one succeeds", async () => {
+    const runtime = quickRuntime();
+    let gitMs = 6000;
+    const limits = timeGit(runtime, () => gitMs);
+    expect(read(runtime)).toBeNull();
+    expect(await runHandoff(runtime, refreshHandoff(runtime).args)).toBe(1);
+    limits.length = 0;
+
+    // The failure first holds off every refresh, then only the inline one.
+    at(runtime, 20_000);
+    expect(read(runtime)).toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
+    at(runtime, 60_000);
+    expect(read(runtime)).toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(2);
+    expect(limits).toEqual([]);
+
+    gitMs = 30;
+    expect(await runHandoff(runtime, refreshHandoff(runtime, 1).args)).toBe(0);
+    at(runtime, 70_000);
+    expect(read(runtime)).not.toBeNull();
+    expect(limits).toEqual([5000, 100]);
+  });
+
+  test("an inline render starts the child only when the hourly sweep is due", async () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const runtime = quickRuntime();
+    // Nothing has ever swept this cache.
+    read(runtime);
+    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
+    expect(await runHandoff(runtime, refreshHandoff(runtime).args)).toBe(0);
+    expect(runtime.readdirSync(GIT_READING_DIR)).toContain(".swept");
+
+    at(runtime, 20_000);
+    expect(read(runtime)).not.toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
+
+    at(runtime, 10_000 + HOUR_MS);
+    expect(read(runtime)).not.toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(2);
   });
 });
 
@@ -1108,8 +1324,10 @@ function linkedWorktreeFixture(
   const gitDir = nodeExecFileSync("git", ["-C", linked, "rev-parse", "--absolute-git-dir"], {
     encoding: "utf8",
   }).trim();
+  const runtime = new SpawnRecordingBunRuntime(path.join(tempDir, "cache"));
+  outrunInlineGit(runtime);
   return {
-    runtime: new SpawnRecordingBunRuntime(path.join(tempDir, "cache")),
+    runtime,
     cwd: linked,
     change: () => change(gitDir, linked),
     dispose: () => fs.rmSync(tempDir, { recursive: true, force: true }),

@@ -367,7 +367,9 @@ Both providers' transcript-derived widgets read the session transcript increment
 
 ### Git status caching
 
-Working-tree status, ahead/behind counts, and file counts use a private persistent cache so repeated status-line processes do not run `git status` every time. A cold miss returns immediately without Git-derived status and starts a detached refresh; an expired or fingerprint-invalid entry may render bounded stale status while its replacement is prepared asynchronously. A valid entry is reused for 1000 ms by default, and no reading remains admissible beyond 30 seconds. Repository metadata changes can invalidate an entry sooner.
+Working-tree status, ahead/behind counts, and file counts use a private persistent cache so repeated status-line processes do not run `git status` every time. A valid entry is reused for 1000 ms by default; repository metadata changes can invalidate it sooner. After that, the render runs `git status` itself and draws the result, stopping Git after 100 ms.
+
+In a repository where the last `git status` took more than 75 ms, where Git runs out of that time, or where the last background run failed, the render does not wait: it draws the previous status, up to 30 seconds old, or none on a cold cache, and refreshes it in the background for the next render. Each background run is timed too, so a repository that was slow only once goes back to the first behaviour by itself. If a small repository stays slow, its index may be out of date: agent-statusbar never writes to the index, so run `git status` there once.
 
 Set `AGENT_STATUSBAR_GIT_CACHE_TTL_MS` to a non-negative millisecond value. `0` disables cache reads and writes and collects `git status` synchronously during every render (with its own 5 s timeout, outside the 4 s blocking widget budget); `0` is meant for debugging, not daily use. Set `AGENT_STATUSBAR_CACHE_DIR` to relocate the cache; otherwise agent-statusbar uses `$XDG_CACHE_HOME/agent-statusbar` (when absolute) or `~/.cache/agent-statusbar`. Failed Git probes are not cached.
 

@@ -25,6 +25,7 @@ import { readGitStatus } from "../../src/workspace/gitStatus";
 import { memoizeReadingStore } from "../../src/readings/store";
 import { chooseRepository } from "../../src/workspace/repository";
 import { documentedPayload } from "../helpers/fixtures";
+import { outrunInlineGit } from "../helpers/readings";
 
 const withTemporaryFile = <T>(run: (descriptor: number, filePath: string) => T): T => {
   const filePath = path.join(
@@ -471,6 +472,7 @@ describe("CliDispatcher & Command Engine", () => {
     runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
     runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
     runtime.setExecResponse("git", "# branch.oid abc\n# branch.head main\n? forged.ts\n");
+    outrunInlineGit(runtime);
     expect(
       readGitStatus(
         chooseRepository("/repo", runtime),
@@ -503,6 +505,7 @@ describe("CliDispatcher & Command Engine", () => {
     runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
     runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
     runtime.setExecResponse("git", "# branch.oid abc\n# branch.head main\n? refreshed.ts\n");
+    outrunInlineGit(runtime);
     expect(
       readGitStatus(
         chooseRepository("/repo", runtime),
@@ -562,6 +565,7 @@ describe("CliDispatcher & Command Engine", () => {
     runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
     runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
     runtime.setExecResponse("git", "# branch.oid abc\n# branch.head main\n? first.ts\n");
+    outrunInlineGit(runtime);
     expect(
       readGitStatus(
         chooseRepository("/repo", runtime),

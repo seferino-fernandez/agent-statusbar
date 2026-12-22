@@ -86,8 +86,8 @@ hyperfine "${render_flags[@]}" \
   -n binary "./dist/agent-statusbar statusline"
 
 echo "==> Running Scenario B (Antigravity Cold Cache)..."
-# A cold render hands Git status to a detached `__refresh` child that outlives it and keeps writing
-# into the cache. A bare `rm -rf` racing that child fails outright ("Directory not empty") on some
+# A cold render starts a detached `__refresh` child, for the cache's first sweep if not for Git status,
+# and the child outlives it and keeps writing into the cache. A bare `rm -rf` racing that child fails outright ("Directory not empty") on some
 # iterations, and on the rest lets the child publish into the next render, which is then not cold.
 # Poll for live `.owner` claim files inside this benchmark's own `AGENT_STATUSBAR_CACHE_DIR` (at most 2 s)
 # instead of scanning host-wide processes, so unrelated agent-statusbar sessions never stall the run.
@@ -234,11 +234,12 @@ COLUMNS=120 hyperfine "${render_flags[@]}" --runs 30 \
   -n runtime_floor "'$floor_binary'"
 
 echo "==> Running Scenario I (Claude Code Stale Git Status)..."
-# What a render pays to hand Git status to a refresh child. Scenario C renders back to back inside the
-# reading's 1 s lifetime, so almost none of its samples start one, while Claude's idle tick is 10 s
-# apart and starts one almost every time. The arms differ only in that lifetime: `fresh` outlives the
-# run, and at 1 ms `stale` finds the last status too old in every sample, draws it, and starts a child.
-# Each sample first waits out the previous child, so no render shares the machine with one.
+# What a render pays to refresh Git status. Scenario C renders back to back inside the reading's 1 s
+# lifetime, so almost none of its samples do, while Claude's idle tick is 10 s apart and does almost
+# every time. The arms differ only in that lifetime: `fresh` outlives the run, and at 1 ms `stale`
+# finds the last status too old in every sample. It then runs `git status` itself, or, in a checkout
+# where the last run was too slow for that, draws the old status and starts a refresh child.
+# Each sample first waits out any child, so no render shares the machine with one.
 COLUMNS=120 hyperfine "${render_flags[@]}" --runs 30 \
   --input "$claude_payload" \
   --export-markdown .perf/stale_git_results.md \

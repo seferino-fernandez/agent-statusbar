@@ -22,7 +22,7 @@
 import path from "node:path";
 import { safeLstat, safeRead, safeStat } from "../platform/fsHelpers";
 import { POSIX_PERMISSIONS } from "../platform/platformRuntime";
-import type { PlatformRuntime } from "../platform/platformRuntime";
+import type { FileStat, PlatformRuntime } from "../platform/platformRuntime";
 import { errorCode } from "../platform/primitives";
 
 /** A held generation claim: the caller owns `generation` until it releases or is superseded. */
@@ -255,6 +255,21 @@ export function containerHasLiveOwner(
   }
 }
 
+/**
+ * Did the current claim's owner never release it, however long ago it was taken?
+ *
+ * A worker releases its claim when it has published. So a remaining owner is one still working, one
+ * whose collection failed (`ReadingStore.runHandoff` keeps it), or one that was killed.
+ */
+export function currentClaimIsUnreleased(containerPath: string, runtime: PlatformRuntime): boolean {
+  try {
+    const current = currentGenerationFile(containerPath, ".claim", runtime);
+    return current !== null && currentOwner(containerPath, current, runtime) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** The newest published result, or null when nothing has been published yet. */
 export function latestResultPath(containerPath: string, runtime: PlatformRuntime): string | null {
   const result = currentGenerationFile(containerPath, ".result.json", runtime);
@@ -400,18 +415,27 @@ function ownerIsFresh(
   runtime: PlatformRuntime,
   clock: ClaimClock,
 ): boolean {
+  const owner = currentOwner(containerPath, claim, runtime);
+  // An owner stamped before a clock step back is infinitely old: crashed, never live.
+  return owner !== null && mtimeAgeMs(clock.nowMs, owner.mtimeMs) <= clock.ownerTtlMs;
+}
+
+/** The owner file `claim` names, or null when it names none or its owner has let go. */
+function currentOwner(
+  containerPath: string,
+  claim: GenerationFile,
+  runtime: PlatformRuntime,
+): FileStat | null {
   const ownerName = safeRead(path.join(containerPath, claim.name), runtime);
   // The claim's content is a bare file name inside the container, never a path to somewhere else.
   if (!ownerName || path.basename(ownerName) !== ownerName) {
-    return false;
+    return null;
   }
   const generation = OWNER_NAME.exec(ownerName)?.[1];
   if (generation === undefined || BigInt(generation) !== claim.generation) {
-    return false;
+    return null;
   }
-  const owner = safeStat(path.join(containerPath, ownerName), runtime);
-  // An owner stamped before a clock step back is infinitely old: crashed, never live.
-  return owner !== null && mtimeAgeMs(clock.nowMs, owner.mtimeMs) <= clock.ownerTtlMs;
+  return safeStat(path.join(containerPath, ownerName), runtime);
 }
 
 function isAlreadyExists(error: unknown): boolean {

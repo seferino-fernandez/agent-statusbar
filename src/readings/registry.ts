@@ -7,9 +7,10 @@
  *
  * A reading is either a *cursor* (no `collect`: the caller owns collection and merely publishes
  * what it learned, e.g. a transcript scan's resume point) or *fenced* (`collect` present: the store
- * owns collection, so it can hand a refresh to a detached child under a generation claim). The two
- * kinds open to two shapes: a cursor reads and publishes; a fenced reading answers with its current
- * value and starts the detached refresh itself, so no caller restates that policy.
+ * owns collection, so it can hand a refresh to a detached child under a generation claim, or run a
+ * quick one in the render when the definition has an `inline` form). The two kinds open to two
+ * shapes: a cursor reads and publishes; a fenced reading answers with its current value and
+ * arranges the refresh itself, so no caller restates that policy.
  *
  * Git status and command-widget output are fenced; each transcript interpreter's scan state is a
  * cursor. Each one contributes only its `ReadingDefinition` - what its entry is keyed on, what
@@ -30,7 +31,7 @@ export const DEFAULT_OWNER_TTL_MS = 30_000;
 interface ReadingDeclaration {
   /** Directory under the root. Renaming a reading orphans its entries rather than migrating them. */
   readonly name: string;
-  /** A fenced reading is collected by a detached child; a cursor is published by its caller. */
+  /** A fenced reading is collected by the store; a cursor is published by its caller. */
   readonly kind: "fenced" | "cursor";
   /** Owner reclaim bound for the reading's claims, and the live-owner veto its sweep applies. */
   readonly ownerTtlMs: number;
@@ -114,14 +115,31 @@ export interface ReadingDefinition<T, I = void> {
      */
     fingerprint?: (input: I) => string;
   };
-  /** Present => fenced: generation claims, a detached refresh, handoff. Absent => cursor. */
+  /** Present => fenced: generation claims, a refresh the store arranges, handoff. Absent => cursor. */
   collect?(input: I, runtime: PlatformRuntime): T | null | Promise<T | null>;
 }
 
-/** A definition the store collects itself, through a detached child under a generation claim. */
+/** A definition the store collects itself: in the render when `inline` allows, else in a detached child. */
 export interface FencedReadingDefinition<T, I = void> extends ReadingDefinition<T, I> {
   readonly name: FencedReadingName;
   collect(input: I, runtime: PlatformRuntime): T | null | Promise<T | null>;
+  /** Present => a render may collect the value itself. Absent => only a detached child ever does. */
+  readonly inline?: InlineCollection<T, I>;
+}
+
+/** How a render collects a fenced reading in its own process, and when it does not try. */
+export interface InlineCollection<T, I> {
+  /**
+   * The slowest last collection, in milliseconds, that a render still repeats inline. An entry
+   * whose last collection took longer is left to the detached child, whose own time then decides
+   * the next render. An entry with no recorded time is tried.
+   *
+   * Set it below the limit `collect` enforces. With the two equal, a source that takes about that
+   * long would keep passing the test and then running out of time.
+   */
+  readonly attemptWithinMs: number;
+  /** Collect under a limit this enforces itself. `null`, a timeout or a failure, goes to the child. */
+  collect(input: I, runtime: PlatformRuntime): T | null;
 }
 
 /** A definition whose caller collects, and publishes what it learned. */
@@ -151,9 +169,10 @@ export interface FencedReading<T, I> {
   /**
    * The value for `input`, fresh or stale, or null on a miss; the caller chooses its fallback.
    *
-   * Whenever the value is not fresh, this also hands a refresh to a detached child, unless a live
-   * owner already holds the entry's claim. It never waits for that refresh; its
-   * result lands in the store for the *next* render.
+   * When the value is not fresh and the definition allows it, this collects a new one inline and
+   * answers with that. Otherwise it hands a refresh to a detached child and never waits for it; the
+   * result lands in the store for the *next* render. It does neither while a live owner holds the
+   * entry's claim.
    */
   current(input: I): T | null;
 }
