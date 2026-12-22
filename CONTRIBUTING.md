@@ -89,7 +89,9 @@ test goes red, and restore it. A test that survives that inversion has not prove
 in-memory model. `MockPlatformRuntime` follows a recorded symbolic link when that link is the final
 component passed to an operation such as `statSync` or `readdirSync`; only `realpathSync` resolves
 links in intermediate path components. Recursive code must classify every entry with `lstatSync`
-before descending. Keep real-adapter coverage whenever behavior depends on filesystem semantics
+before descending, unless entering linked directories is its documented purpose; then it must enter
+each real path once and bound the whole walk, as `countRuleFiles` in
+`src/workspace/workspaceContext.ts` does. Keep real-adapter coverage whenever behavior depends on filesystem semantics
 outside the model, including intermediate-component link resolution.
 
 **Evidence rather than assertion.** If a change rests on a measurement, include the measurement. If

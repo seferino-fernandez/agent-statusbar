@@ -135,7 +135,7 @@ Split into cohesive modules under `src/config/`:
 - **GitResolver** (`src/workspace/gitInfo.ts`): resolves the branch from the chosen repository's `HEAD`, falling back to `AGENT_STATUSBAR_GIT_BRANCH`.
 - **GitStatus** (`src/workspace/gitStatus.ts`): reads dirty state, ahead/behind counts, and changed-file counts through a worktree-aware fenced reading (`AGENT_STATUSBAR_GIT_CACHE_TTL_MS=0` for synchronous bypass).
 - **WorkspaceContextEngine** (`src/workspace/workspaceContext.ts`): bounded directory inspection producing `WorkspaceInfo` (memory file, rules, hooks in the common Git dir, and Antigravity MCP count).
-- **WorkspaceInfo** (`src/workspace/workspaceContext.ts`): what one inspection yields: the provider's memory file (Claude: `CLAUDE.md`, then `MEMORY.md`; Antigravity: `GEMINI.md`, `AGENTS.md`, then `MEMORY.md`), and the rules, hooks and MCP counts, the MCP count on Antigravity only.
+- **WorkspaceInfo** (`src/workspace/workspaceContext.ts`): what one inspection yields: the provider's memory file (Claude: `CLAUDE.md`, then `MEMORY.md`; Antigravity: `GEMINI.md`, `AGENTS.md`, then `MEMORY.md`), and the rules, hooks and MCP counts, the MCP count on Antigravity only. Rules are the provider's own (Claude: `.claude/rules`, at any depth; Antigravity: `.agents/rules`, or the same under `.agent`, `_agents` or `_agent`), in the working directory and each parent up to the repository root.
 
 ### TranscriptCursor, RecordPruner & Transcript Collectors
 
