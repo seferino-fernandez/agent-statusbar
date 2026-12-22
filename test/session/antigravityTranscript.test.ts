@@ -567,6 +567,28 @@ describe("tool entry fields", () => {
     expect(reading.session.skills).toEqual(skills);
   });
 
+  test("an eager MCP call names the longest configured server that fits, and its outcome", () => {
+    const calls = ["mcp_git_status", "mcp_git_hub_create_issue", "mcp_acme_db_query"];
+    const reading = foldTranscriptRecords(
+      antigravityTranscriptInterpreter(() => ["git", "git_hub", "unused"]),
+      [
+        response(
+          1,
+          0,
+          calls.map((name) => ({ name, args: {} })),
+        ),
+        result(2, 1, "DONE"),
+        result(3, 1, "ERROR", "boom"),
+        result(4, 1, "DONE"),
+      ],
+      NOW,
+    );
+    // The third is a plugin's server: no config file names it, so only its tool is shown.
+    expect(reading.session.mcpServers).toEqual(["git", "git_hub"]);
+    expect(reading.session.mcpErrors).toEqual(["git_hub"]);
+    expect(reading.tools.map((entry) => entry.name)).toEqual(calls);
+  });
+
   test("a tool name is sanitized for the terminal", () => {
     const [entry] = fold([response(1, 0, [{ name: "\u001b[31mview_file", args: {} }])]);
     expect(entry!.name).toBe("view_file");
@@ -655,7 +677,12 @@ describe("persistence", () => {
       "/mock/home/.gemini/antigravity-cli/brain/.system_generated/logs/transcript.jsonl",
       `${FIXTURE.join("\n")}\n`,
     );
-    const options = { runtime, now: NOW, readingStore: memoizeReadingStore(runtime, NOW) };
+    const options = {
+      cwd: "/work",
+      runtime,
+      now: NOW,
+      readingStore: memoizeReadingStore(runtime, NOW),
+    };
     expect(scanAntigravityTranscript({ conversationId: "" }, options)).toEqual({
       tools: [],
       todos: [],
@@ -670,6 +697,34 @@ describe("persistence", () => {
     });
   });
 
+  test("the MCP config is read once for a scan's eager calls, and not for any other call", () => {
+    const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/mock/cache" } });
+    runtime.setNow(NOW);
+    const configPath = "/work/.agents/mcp_config.json";
+    runtime.writeFileSync(configPath, JSON.stringify({ mcpServers: { search: {} } }));
+    let configReads = 0;
+    const readFileSync = runtime.readFileSync.bind(runtime);
+    runtime.readFileSync = (filePath) => {
+      configReads += filePath === configPath ? 1 : 0;
+      return readFileSync(filePath);
+    };
+    const transcriptPath = "/mock/transcript.jsonl";
+    let transcript = "";
+    const scanOf = (...names: ReadonlyArray<string>) => {
+      const calls = names.map((name) => ({ name, args: {} }));
+      transcript += `${response(1, 0, calls)}\n`;
+      runtime.writeFileSync(transcriptPath, transcript);
+      return scanAntigravityTranscript(
+        { transcriptPath },
+        { cwd: "/work", runtime, now: NOW, readingStore: memoizeReadingStore(runtime, NOW) },
+      ).session.mcpServers;
+    };
+    expect(scanOf("list_dir")).toEqual([]);
+    expect(configReads).toBe(0);
+    expect(scanOf("mcp_search_query", "mcp_search_fetch")).toEqual(["search"]);
+    expect(configReads).toBe(1);
+  });
+
   test("a cursor scanning the transcript in appends reads what one fold reads", () => {
     const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/mock/cache" } });
     runtime.setNow(NOW);
@@ -677,7 +732,7 @@ describe("persistence", () => {
     const scan = () =>
       scanAntigravityTranscript(
         { transcriptPath },
-        { runtime, now: NOW, readingStore: memoizeReadingStore(runtime, NOW) },
+        { cwd: "/work", runtime, now: NOW, readingStore: memoizeReadingStore(runtime, NOW) },
       );
     const half = through(9).length;
     runtime.writeFileSync(transcriptPath, `${FIXTURE.slice(0, half).join("\n")}\n`);

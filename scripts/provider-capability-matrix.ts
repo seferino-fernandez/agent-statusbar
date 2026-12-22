@@ -377,7 +377,12 @@ function seedAntigravityTranscript(harness: ProviderHarness, fixture: ProviderFi
     const now = harness.runtime.now();
     scanAntigravityTranscript(
       { transcriptPath },
-      { runtime: harness.runtime, now, readingStore: memoizeReadingStore(harness.runtime, now) },
+      {
+        cwd: harness.runtime.cwd(),
+        runtime: harness.runtime,
+        now,
+        readingStore: memoizeReadingStore(harness.runtime, now),
+      },
     );
   }
 }
