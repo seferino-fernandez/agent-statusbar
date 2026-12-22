@@ -430,7 +430,7 @@ describe("tool entry fields", () => {
     const commandLine = "git   log\n--oneline --graph --decorate --all --color=always";
     const [entry] = fold([response(1, 0, [command(commandLine)])]);
     const claude = foldTranscriptRecords(
-      claudeTranscriptInterpreter(),
+      claudeTranscriptInterpreter(NOW),
       [
         JSON.stringify({
           type: "assistant",

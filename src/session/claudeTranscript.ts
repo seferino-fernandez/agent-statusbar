@@ -22,6 +22,7 @@ import { TOOLS_DISPLAY_MAX } from "./activityText";
 import { applyRecord, joinQueueCompletions } from "./claudeTranscriptFold";
 import {
   AGENTS_DISPLAY_MAX,
+  BACKGROUND_AGENT_MAX_MS,
   deserializeScanState,
   freshScanState,
   isStillOpen,
@@ -31,7 +32,7 @@ import type { ScanState } from "./claudeTranscriptState";
 import { scanTranscript } from "./transcriptCursor";
 import type { TranscriptInterpreter } from "./transcriptInterpreter";
 import { emptyActivity, emptySessionInfo } from "./types";
-import type { Activity, SessionInfo } from "./types";
+import type { Activity, AgentEntry, SessionInfo } from "./types";
 
 export interface ScanOptions {
   runtime?: PlatformRuntime;
@@ -76,7 +77,17 @@ function emptyClaudeTranscriptScan(): ClaudeTranscriptScan {
   return { activity: emptyActivity(), session: emptySessionInfo(), caughtUp: true };
 }
 
-function finalize(state: ScanState, apiDurationMs?: number): ClaudeTranscriptReading {
+/** Whether an open background agent is too old to still be running ({@link BACKGROUND_AGENT_MAX_MS}). */
+function isAbandoned(agent: AgentEntry, now: Date): boolean {
+  return (
+    agent.background === true &&
+    isStillOpen(agent) &&
+    agent.startTime !== undefined &&
+    now.getTime() - agent.startTime.getTime() > BACKGROUND_AGENT_MAX_MS
+  );
+}
+
+function finalize(state: ScanState, now: Date, apiDurationMs?: number): ClaudeTranscriptReading {
   for (const agent of state.agents.values()) {
     if (agent.status === "running" && !isStillOpen(agent)) {
       agent.status = "completed";
@@ -92,7 +103,9 @@ function finalize(state: ScanState, apiDurationMs?: number): ClaudeTranscriptRea
   return {
     activity: {
       tools: Array.from(state.tools.values()).slice(-TOOLS_DISPLAY_MAX),
-      agents: Array.from(state.agents.values()).slice(-AGENTS_DISPLAY_MAX),
+      agents: Array.from(state.agents.values())
+        .filter((agent) => !isAbandoned(agent, now))
+        .slice(-AGENTS_DISPLAY_MAX),
       todos: state.todos.map((todo) => ({ ...todo })),
     },
     session: {
@@ -111,24 +124,26 @@ function finalize(state: ScanState, apiDurationMs?: number): ClaudeTranscriptRea
 /**
  * Claude Code's record fold as a transcript-cursor interpreter, persisting under the
  * `transcript-scan` reading. `apiDurationMs` is `cost.total_api_duration_ms` from stdin, which
- * `finalize` divides output tokens by for throughput.
+ * `finalize` divides output tokens by for throughput; `now` is the render clock, which it judges an
+ * abandoned background agent by.
  *
  * The version covers the persisted shape of the whole cursor entry; bump it when either the
  * cursor's fields or `SerializedScanState` change, or when a fold fix leaves state already
  * persisted wrong (a bump clears the cache, nothing migrates).
  */
 export function claudeTranscriptInterpreter(
+  now: Date,
   apiDurationMs?: number,
 ): TranscriptInterpreter<ScanState, ClaudeTranscriptReading> {
   const { name, ownerTtlMs } = READINGS.transcriptScan;
   return {
-    reading: { name, ownerTtlMs, version: 6 },
+    reading: { name, ownerTtlMs, version: 8 },
     initial: freshScanState,
     apply: applyRecord,
     beforePublish: joinQueueCompletions,
     serialize: serializeScanState,
     revive: deserializeScanState,
-    finalize: (state) => finalize(state, apiDurationMs),
+    finalize: (state) => finalize(state, now, apiDurationMs),
   };
 }
 
@@ -145,7 +160,7 @@ export function scanClaudeTranscript(
   options: ScanOptions,
 ): ClaudeTranscriptScan {
   const scan = scanTranscript(
-    claudeTranscriptInterpreter(options.apiDurationMs),
+    claudeTranscriptInterpreter(options.now, options.apiDurationMs),
     transcriptPath,
     options,
   );

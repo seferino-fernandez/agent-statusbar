@@ -12,6 +12,7 @@ import type { ScanOptions } from "../../src/session/claudeTranscript";
 import {
   AGENT_MAP_MAX,
   AGENTS_DISPLAY_MAX,
+  BACKGROUND_AGENT_MAX_MS,
   NAME_SET_MAX,
   QUEUE_COMPLETIONS_MAX,
   TODO_LIST_MAX,
@@ -80,9 +81,12 @@ const FOLD_NOW = new Date(Date.UTC(2026, 0, 1));
  * Fold `records` straight through Claude's interpreter, one JSONL line each: no cursor, no reading
  * store and no filesystem, so what a test asserts is the fold's alone.
  */
-function fold(records: Array<unknown>, options: { apiDurationMs?: number } = {}): ScanInfo {
+function fold(
+  records: Array<unknown>,
+  options: { apiDurationMs?: number; now?: Date } = {},
+): ScanInfo {
   const reading = foldTranscriptRecords(
-    claudeTranscriptInterpreter(options.apiDurationMs),
+    claudeTranscriptInterpreter(options.now ?? FOLD_NOW, options.apiDurationMs),
     records.map((record) => JSON.stringify(record)),
     FOLD_NOW,
   );
@@ -133,7 +137,7 @@ type PersistedScanCursor = {
     usageByMessageId: Array<[string, ...Array<number>]>;
     tools: Array<[string, unknown]>;
     agents: Array<[string, unknown]>;
-    queueCompletions: Array<[string, string]>;
+    queueCompletions: Array<[string, string, string]>;
   };
 };
 
@@ -176,6 +180,8 @@ function scanToCompletion(runtime: MockPlatformRuntime): ScanInfo {
 /** A runtime seeded with `lines` as the transcript, ready for scanning. */
 function withTranscript(lines: Array<unknown>): MockPlatformRuntime {
   const runtime = new MockPlatformRuntime({ env: ENV });
+  // The day the records are dated, so a background agent they leave open is not judged abandoned.
+  runtime.setNow(FOLD_NOW);
   runtime.writeFileSync(TRANSCRIPT, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
   return runtime;
 }
@@ -343,6 +349,60 @@ describe("transcript extraction", () => {
     info = scanClaudeTranscript(TRANSCRIPT, { runtime });
     expect(info.agents[0]!.status).toBe("completed");
     expect(info.agents[0]!.endTime?.toISOString()).toBe(at(30));
+  });
+
+  /** An Agent call that never says it runs in the background, and the result that does. */
+  const asyncLaunch = [
+    toolUse("bg", "Agent", { subagent_type: "Explore", description: "Find auth" }, 1),
+    { ...toolResult("bg", 2), toolUseResult: { isAsync: true, status: "async_launched" } },
+  ];
+
+  test("an agent whose result says it was launched in the background stays running", () => {
+    // Agents run in the background by default, so the call itself names no `run_in_background`.
+    const info = fold(asyncLaunch);
+    expect(info.agents[0]).toMatchObject({ id: "bg", status: "running", background: true });
+    expect(info.agents[0]!.endTime).toBeUndefined();
+  });
+
+  test.each([
+    ["<status>completed</status>", "completed"],
+    ["<status>failed</status>", "failed"],
+    ["<status>killed</status>", "killed"],
+    // Neither an active status nor one this build does not know can describe an agent that ended.
+    ["<status>running</status>", "completed"],
+    ["<status>vanished</status>", "completed"],
+    ["", "completed"],
+  ])("a background agent's queue record %p ends it as %s", (statusTag, status) => {
+    const runtime = withTranscript(asyncLaunch);
+    expect(scanClaudeTranscript(TRANSCRIPT, { runtime }).agents[0]!.status).toBe("running");
+    append(runtime, [
+      {
+        type: "queue-operation",
+        operation: "enqueue",
+        timestamp: at(30),
+        content: `<tool-use-id>bg</tool-use-id>${statusTag}`,
+      },
+    ]);
+    const info = scanClaudeTranscript(TRANSCRIPT, { runtime });
+    expect(info.agents[0]).toMatchObject({ id: "bg", status });
+    expect(info.agents[0]!.endTime?.toISOString()).toBe(at(30));
+  });
+
+  test.each([true, false, undefined])(
+    "an agent whose result is an error has failed, with run_in_background %p",
+    (background) => {
+      const input = { subagent_type: "Explore", run_in_background: background };
+      const info = fold([toolUse("a", "Agent", input, 1), toolResult("a", 2, true)]);
+      expect(info.agents[0]).toMatchObject({ id: "a", status: "failed" });
+      expect(info.agents[0]!.endTime?.toISOString()).toBe(at(2));
+    },
+  );
+
+  test("a background agent with no queue record is dropped once it is too old to be running", () => {
+    const started = Date.parse(at(1));
+    const after = (ms: number) => fold(asyncLaunch, { now: new Date(started + ms) }).agents;
+    expect(after(BACKGROUND_AGENT_MAX_MS)).toHaveLength(1);
+    expect(after(BACKGROUND_AGENT_MAX_MS + 1)).toEqual([]);
   });
 
   test("a background agent ends at its enqueue, not at a later remove of the same tool-use id", () => {
@@ -1273,9 +1333,7 @@ describe("unpinned caps", () => {
     );
 
     const second = scanClaudeTranscript(TRANSCRIPT, { runtime });
-    expect(
-      scanCache(runtime).state.queueCompletions.map(([id]: [string, string]) => id),
-    ).not.toContain("bg");
+    expect(scanCache(runtime).state.queueCompletions.map(([id]) => id)).not.toContain("bg");
     expect(second.agents[0]).toMatchObject({ id: "bg", status: "completed" });
     expect(second.agents[0]!.endTime?.toISOString()).toBe(at(30));
   });
@@ -1730,6 +1788,7 @@ const later = {
 /** Scan render by render, each within the budget, until the cursor says it is caught up. */
 function scanUntilCaughtUp(records: Array<unknown>) {
   const runtime = new CountingTranscriptRuntime({ env: ENV });
+  runtime.setNow(FOLD_NOW);
   runtime.writeFileSync(
     TRANSCRIPT,
     records.map((record) => `${JSON.stringify(record)}\n`).join(""),
@@ -2087,7 +2146,7 @@ describe("an oversized assistant record that writes its type after its message",
 
 /** Claude's interpreter, recording every record a cursor or a fold hands it before folding it. */
 function capturingClaudeInterpreter(heard: Array<string | null>) {
-  const claude = claudeTranscriptInterpreter();
+  const claude = claudeTranscriptInterpreter(FOLD_NOW);
   return {
     ...claude,
     apply(state: Parameters<typeof claude.apply>[0], record: string | null, now: Date) {
@@ -2309,11 +2368,11 @@ describe("transcriptScanReading version 2", () => {
 // finalize would still show running, the displayed tail of each, and the usage window as
 // positional tuples. Each claim below is read off the persisted entry or off the scan's output.
 
-const enqueue = (toolUseId: string, sec: number) => ({
+const enqueue = (toolUseId: string, sec: number, status = "completed") => ({
   type: "queue-operation",
   operation: "enqueue",
   timestamp: at(sec),
-  content: `<tool-use-id>${toolUseId}</tool-use-id>`,
+  content: `<tool-use-id>${toolUseId}</tool-use-id><status>${status}</status>`,
 });
 
 const persistedIds = (runtime: MockPlatformRuntime, map: "tools" | "agents"): Array<string> =>
@@ -2386,15 +2445,15 @@ describe("the persisted cursor keeps only what a resumed scan needs", () => {
     );
   });
 
-  test("a completion queued before its background agent's call survives a resumed scan", () => {
+  test("an outcome queued before its background agent's call survives a resumed scan", () => {
     // Scan 1 sees the enqueue but no agent to join it to, so the completion lives only in the
     // persisted queueCompletions until the Agent call lands. Without it the resumed scan leaves
-    // the agent running, a timer ticking forever, while a full scan shows it completed.
+    // the agent running, a timer ticking forever, while a full scan shows it failed.
     // The finished tools only pad the first part past both fingerprint windows, so the byte count
     // below can tell a resumed scan from a rescan.
     const enqueued = [
       ...Array.from({ length: 10 }, (_, i) => completedTool(`p${i}`, 2 * i)).flat(),
-      enqueue("bg", 30),
+      enqueue("bg", 30, "failed"),
     ];
     const launched = [
       toolUse("bg", "Agent", { subagent_type: "Explore", run_in_background: true }, 31),
@@ -2409,7 +2468,7 @@ describe("the persisted cursor keeps only what a resumed scan needs", () => {
     expect(
       scanClaudeTranscriptParts(TRANSCRIPT, withStore({ runtime: resumed })).activity.agents,
     ).toEqual([]);
-    expect(scanCache(resumed).state.queueCompletions).toEqual([["bg", at(30)]]);
+    expect(scanCache(resumed).state.queueCompletions).toEqual([["bg", at(30), "failed"]]);
     append(resumed, launched);
 
     resumed.resetTranscriptReadCount();
@@ -2417,7 +2476,7 @@ describe("the persisted cursor keeps only what a resumed scan needs", () => {
     // It resumed: a rejected cursor would have reread the enqueue from byte 0.
     expect(resumed.requestedTranscriptBytes).toBeLessThan(Buffer.byteLength(firstPart));
     expect(scan.activity.agents).toHaveLength(1);
-    expect(scan.activity.agents[0]).toMatchObject({ id: "bg", status: "completed" });
+    expect(scan.activity.agents[0]).toMatchObject({ id: "bg", status: "failed" });
     expect(scan.activity.agents[0]!.endTime?.toISOString()).toBe(at(30));
     expect(scan).toEqual(uninterrupted);
   });

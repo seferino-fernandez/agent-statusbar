@@ -8,7 +8,8 @@
 
 import { TOOLS_DISPLAY_MAX } from "./activityText";
 import { normalizeMessageId } from "./claudeTranscriptRecords";
-import type { AgentEntry, SessionTokenUsage, TodoItem, ToolEntry } from "./types";
+import { normalizeAgentStatus } from "./types";
+import type { AgentEntry, AgentStatus, SessionTokenUsage, TodoItem, ToolEntry } from "./types";
 
 /**
  * Retained tool/agent calls. Larger than what is ever displayed because a `tool_result` can
@@ -38,8 +39,23 @@ export const NAME_SET_MAX = 64;
  * correctness failure elsewhere.
  */
 export const USAGE_BY_MESSAGE_MAX = 1024;
-/** Pending background-agent completion timestamps. */
+/** Pending background-agent completions. */
 export const QUEUE_COMPLETIONS_MAX = 200;
+
+/**
+ * How long a background agent is shown as running with no completion record.
+ *
+ * Claude Code writes that record when the agent ends, so an agent whose session exited first never
+ * gets one and would count up for the rest of a resumed session. Six hours is far longer than an
+ * agent's usual run.
+ */
+export const BACKGROUND_AGENT_MAX_MS = 6 * 60 * 60 * 1000;
+
+/** How one background agent ended, from its queue-operation record. */
+export interface QueueCompletion {
+  readonly at: Date;
+  readonly status: AgentStatus;
+}
 
 /** Subagent calls surfaced to widgets. */
 export const AGENTS_DISPLAY_MAX = 10;
@@ -52,8 +68,8 @@ export interface ScanState {
   skills: Set<string>;
   mcpServers: Set<string>;
   mcpErrors: Set<string>;
-  /** toolUseId to true completion time for background agents, from queue-operation records. */
-  queueCompletions: Map<string, Date>;
+  /** toolUseId to a background agent's true end, from queue-operation records. */
+  queueCompletions: Map<string, QueueCompletion>;
   compactions: number;
   tokens: SessionTokenUsage;
   usageByMessageId: Map<string, SessionTokenUsage>;
@@ -161,7 +177,7 @@ interface SerializedScanState {
   skills: Array<string>;
   mcpServers: Array<string>;
   mcpErrors: Array<string>;
-  queueCompletions: Array<[string, string]>;
+  queueCompletions: Array<[toolUseId: string, at: string, status: string]>;
   compactions: number;
   tokens: SessionTokenUsage;
   usageByMessageId: Array<SerializedMessageUsage>;
@@ -233,7 +249,11 @@ export function serializeScanState(state: ScanState): SerializedScanState {
     skills: Array.from(state.skills),
     mcpServers: Array.from(state.mcpServers),
     mcpErrors: Array.from(state.mcpErrors),
-    queueCompletions: Array.from(state.queueCompletions, ([id, at]) => [id, at.toISOString()]),
+    queueCompletions: Array.from(state.queueCompletions, ([id, { at, status }]) => [
+      id,
+      at.toISOString(),
+      status,
+    ]),
     compactions: state.compactions,
     tokens: { ...state.tokens },
     usageByMessageId: Array.from(state.usageByMessageId, ([id, usage]) => [
@@ -288,12 +308,13 @@ function reviveSubagents(state: ScanState, raw: SerializedScanState): void {
   }
 }
 
-/** Revive the pending background-agent completion times, skipping any unparseable timestamp. */
+/** Revive the pending background-agent completions, skipping any this build could not have written. */
 function reviveQueueCompletions(state: ScanState, raw: SerializedScanState): void {
-  for (const [id, at] of raw.queueCompletions) {
-    const date = reviveDate(at);
-    if (date) {
-      state.queueCompletions.set(id, date);
+  for (const [id, rawAt, rawStatus] of raw.queueCompletions) {
+    const at = reviveDate(rawAt);
+    const status = normalizeAgentStatus(rawStatus);
+    if (at && status) {
+      state.queueCompletions.set(id, { at, status });
     }
   }
 }

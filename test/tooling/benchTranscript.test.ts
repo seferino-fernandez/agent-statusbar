@@ -82,7 +82,7 @@ test("the record mix is a long working session's: prompts, usage-bearing replies
 test("the scanner folds every kind of state out of it, not only tool rows", () => {
   const records = buildBenchTranscript().trimEnd().split("\n");
   const { activity, session } = foldTranscriptRecords(
-    claudeTranscriptInterpreter(),
+    claudeTranscriptInterpreter(new Date(0)),
     records,
     new Date(0),
   );

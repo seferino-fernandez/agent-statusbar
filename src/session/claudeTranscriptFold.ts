@@ -32,6 +32,7 @@ import {
   USAGE_BY_MESSAGE_MAX,
 } from "./claudeTranscriptState";
 import type { ScanState } from "./claudeTranscriptState";
+import { isActiveAgentStatus, normalizeAgentStatus } from "./types";
 import type { AgentEntry, SessionTokenUsage, TodoItem, ToolEntry } from "./types";
 
 function resolveTaskIndex(
@@ -105,7 +106,12 @@ function noteToolProvenance(state: ScanState, name: string, block: ContentBlock)
   }
 }
 
-/** Open a subagent row for an Agent call; it runs until its tool_result or queue record. */
+/**
+ * Open a subagent row for an Agent call; it runs until its tool_result or queue record.
+ *
+ * The input rarely says which: agents run in the background unless told otherwise, and a call that
+ * names no `run_in_background` learns it from its result ({@link completeSubagent}).
+ */
 function startSubagent(state: ScanState, id: string, block: ContentBlock, timestamp: Date): void {
   const input = block.input ?? {};
   const agent: AgentEntry = {
@@ -238,12 +244,17 @@ function completeToolCall(
   }
 }
 
-/** Close the subagent a `tool_result` answers, unless it is a background agent. */
+/**
+ * Close the subagent a `tool_result` answers, unless that result only says the agent was launched
+ * in the background. An error is the agent's end wherever it was to run: one that never launched
+ * gets no queue record to end it later.
+ */
 function completeSubagent(
   state: ScanState,
   toolUseId: string,
   timestamp: Date,
-  resolvedModel?: unknown,
+  isError?: boolean,
+  result?: TranscriptLine["toolUseResult"],
 ): void {
   const agent = state.agents.get(toolUseId);
   if (!agent) {
@@ -251,12 +262,20 @@ function completeSubagent(
   }
   // `resolvedModel` is what the subagent actually ran on; it beats the caller's request,
   // which is often an alias and is absent entirely when the subagent inherits the session model.
-  const resolved = normalizeModel(resolvedModel);
+  const resolved = normalizeModel(result?.resolvedModel);
   if (resolved) {
     agent.model = resolved;
   }
+  if (isError) {
+    agent.status = "failed";
+    agent.endTime = timestamp;
+    return;
+  }
   // Background agents keep running past their tool_result; their real completion comes
   // from a queue-operation record instead.
+  if (result?.isAsync === true) {
+    agent.background = true;
+  }
   if (!agent.background) {
     agent.endTime = timestamp;
   }
@@ -281,7 +300,7 @@ function processContentBlock(
 
   if (block.type === "tool_result" && block.tool_use_id) {
     completeToolCall(state, block.tool_use_id, timestamp, block.is_error);
-    completeSubagent(state, block.tool_use_id, timestamp, toolUseResult?.resolvedModel);
+    completeSubagent(state, block.tool_use_id, timestamp, block.is_error, toolUseResult);
     adoptAssignedTaskId(state, block.tool_use_id, toolUseResult?.task?.id);
   }
 }
@@ -346,10 +365,11 @@ function applyUsageRecord(state: ScanState, entry: TranscriptLine): void {
 }
 
 /**
- * Record a background agent's real completion time.
+ * Record a background agent's real end: when, and how.
  *
- * Its tool_result timestamp is written at launch, not at completion; the enqueue record is what
- * carries the finish time.
+ * Its tool_result is written at launch, not at completion; the enqueue record is what carries the
+ * finish time and, in `<status>`, the outcome. A record naming no outcome this build knows still
+ * says the agent ended, so it counts as completed.
  */
 function applyQueueCompletion(
   state: ScanState,
@@ -365,7 +385,14 @@ function applyQueueCompletion(
   }
   const toolUseId = entry.content.match(/<tool-use-id>([^<]+)<\/tool-use-id>/)?.[1];
   if (toolUseId && recordedAt) {
-    setBounded(state.queueCompletions, toolUseId, recordedAt, QUEUE_COMPLETIONS_MAX);
+    const reported = normalizeAgentStatus(entry.content.match(/<status>([^<]+)<\/status>/)?.[1]);
+    const status = reported === null || isActiveAgentStatus(reported) ? "completed" : reported;
+    setBounded(
+      state.queueCompletions,
+      toolUseId,
+      { at: recordedAt, status },
+      QUEUE_COMPLETIONS_MAX,
+    );
   }
 }
 
@@ -434,15 +461,15 @@ export function applyRecord(state: ScanState, record: string | null, now: Date):
  * on every later scan. That map is a 200-entry FIFO ring: once an agent's entry ages out, the join
  * input is gone for good and the agent is frozen at `status: "running"` with no `endTime`, which
  * widgets/catalog/agents.ts renders as a timer ticking upward forever. Joining before the publish
- * makes the completed status durable in the agent itself, the way a foreground agent's endTime
+ * makes the final status durable in the agent itself, the way a foreground agent's endTime
  * already is.
  */
 export function joinQueueCompletions(state: ScanState): void {
-  for (const [toolUseId, endTime] of state.queueCompletions) {
+  for (const [toolUseId, { at, status }] of state.queueCompletions) {
     const agent = state.agents.get(toolUseId);
     if (agent?.background) {
-      agent.endTime = endTime;
-      agent.status = "completed";
+      agent.endTime = at;
+      agent.status = status;
     }
   }
 }
