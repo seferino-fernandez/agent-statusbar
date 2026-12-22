@@ -71,13 +71,15 @@ export default defineWidget({
       dirName = parts.map((p, idx) => (idx === parts.length - 1 ? p : fishSegment(p))).join("/");
     }
     const prefix = ctx.glyph("cwd");
-    const safePathForUrl = ctx.cwd.isWellFormed() && cwd === ctx.cwd && path.isAbsolute(ctx.cwd);
-    const href = safePathForUrl ? Bun.pathToFileURL(path.resolve(ctx.cwd)).href : undefined;
-    const linkedDirName =
-      widget.format === "hyperlink" && linksEnabled(ctx) && href
-        ? hyperlink(dirName, href, ["file:"])
-        : dirName;
-    const text = prefix + linkedDirName;
-    return [span(text)];
+    const linkable =
+      widget.format === "hyperlink" &&
+      linksEnabled(ctx) &&
+      ctx.cwd.isWellFormed() &&
+      cwd === ctx.cwd &&
+      path.isAbsolute(cwd);
+    if (linkable) {
+      dirName = hyperlink(dirName, Bun.pathToFileURL(path.resolve(cwd)).href, ["file:"]);
+    }
+    return [span(prefix + dirName)];
   },
 });
