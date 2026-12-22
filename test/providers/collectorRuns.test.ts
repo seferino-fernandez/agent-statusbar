@@ -200,7 +200,8 @@ describe("collection is taken once, on demand, and deferred last", () => {
 
     expect(result.runs).toEqual(["gitBranch", "gitStatus"]);
     expect(result.output).toContain("main");
-    expect(runtime.repositoryEntryStats).toBe(1);
+    // One discovery, and one stat for the fingerprint of the status collected inline.
+    expect(runtime.repositoryEntryStats).toBe(2);
   });
 
   test("each collector runs at most once however many widgets ask for it", async () => {

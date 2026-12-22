@@ -1827,10 +1827,10 @@ describe("ProviderRegistry render lifecycle", () => {
       }),
     });
     expect(strip(rendered)).toContain("main");
-    // One branch read, and nothing else: a cold reading has no persisted fingerprint to compare
-    // against, so the render pays for HEAD once and Git stays in the detached child.
-    expect(runtime.headReads).toBe(1);
-    expect(runtime.execCalls).toBe(0);
+    // Two reads of HEAD, for the branch and for the fingerprint stored beside the status, and one
+    // `git status`, however many widgets ask. The child is there for the cache's first sweep.
+    expect(runtime.headReads).toBe(2);
+    expect(runtime.execCalls).toBe(1);
     const handoffs = runtime
       .getBackgroundSpawns()
       .filter((command) => command.includes("__refresh"))
@@ -1952,13 +1952,14 @@ describe("ProviderRegistry render lifecycle", () => {
     expect(cursors).toHaveLength(1);
     expect(runtime.rootReads).toBe(1);
     // The store's clock is the render clock: the first clock read, which the registry takes. The
-    // clock steps on every read, and it is the only one: the transcript scan dates its records on
-    // the collector context's clock rather than reading the runtime again.
+    // clock steps on every read, and the only other one starts the timing of the inline
+    // `git status`, which fails here: the transcript scan dates its records on the collector
+    // context's clock rather than reading the runtime again.
     const cursor = JSON.parse(runtime.readFileSync(`/cache/transcript-scan/${cursors[0]}`)) as {
       at: number;
     };
     expect(cursor.at).toBe(runtime.clockValues[0]!);
-    expect(runtime.clockValues).toHaveLength(1);
+    expect(runtime.clockValues).toHaveLength(2);
 
     // Every context of the render, eager, deferred and widget, copied, is handed the same store.
     const eager = seen.collectorContexts.get("sessionMeta");

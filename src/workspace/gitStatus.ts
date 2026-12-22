@@ -43,6 +43,18 @@ export interface GitStatus {
 const EMPTY_STATS: GitFileStats = { modified: 0, added: 0, deleted: 0, untracked: 0 };
 const DEFAULT_CACHE_TTL_MS = 1000;
 const MAX_STALE_MS = 30_000;
+/** How long a detached refresh, or a TTL-zero render, lets `git status` run. */
+const EXACT_LIMIT_MS = 5000;
+/** How long a render lets `git status` run before leaving it to a detached refresh. */
+const INLINE_LIMIT_MS = 100;
+/**
+ * A render runs Git itself only when the repository's last `git status` took no longer than this.
+ *
+ * Most repositories answer in 20 to 40 ms; one with tens of thousands of files, or a stale index,
+ * takes over 100 ms every time. The gap below the limit is for a repository near it, which would
+ * otherwise wait out the limit again and again.
+ */
+const INLINE_ATTEMPT_WITHIN_MS = 75;
 
 interface StatMarker {
   kind: "file" | "directory" | "other";
@@ -193,12 +205,19 @@ export function gitStatusReading(
       }
       return collectGitStatusExactly(rediscovered.cwd, collectRuntime);
     },
+    inline: {
+      attemptWithinMs: INLINE_ATTEMPT_WITHIN_MS,
+      // The input is this render's own chosen repository, so there is no handoff to re-check.
+      collect: (input, collectRuntime) =>
+        collectGitStatusExactly(input.cwd, collectRuntime, INLINE_LIMIT_MS),
+    },
   };
 }
 
 /**
- * Read immediately available status for the render's repository; the store arranges a detached
- * refresh when it is not fresh.
+ * Read status for the render's repository: the cached one while it is fresh, else one collected now
+ * within `INLINE_LIMIT_MS`. In a repository too slow for that, the store starts a detached refresh
+ * and this answers with the last status, or with none on a cold entry.
  *
  * `repository` is the render's chosen repository (`CollectorContext.repository`): no repository,
  * or a Jujutsu workspace with no Git, is no status. `readingStore` is the render's store accessor
@@ -223,7 +242,6 @@ export function readGitStatus(
     return collectGitStatusExactly(input.cwd, runtime);
   }
 
-  // A cold entry renders no Git-derived status.
   return readingStore().open(gitStatusReading(runtime)).current(input) ?? null;
 }
 
@@ -231,19 +249,28 @@ export function readGitStatus(
  * Exact status, collected now, with no cache of any kind between the caller and `git`.
  *
  * This is the path `AGENT_STATUSBAR_GIT_CACHE_TTL_MS=0` takes and the collection a detached refresh
- * performs; it is exported so a diagnostic can measure Git itself without a reading in the way.
- * Fail-soft: a git failure is null, never a throw. A relative `cwd` is resolved by
+ * performs, and with `INLINE_LIMIT_MS` the one a render performs; it is exported so a diagnostic can
+ * measure Git itself without a reading in the way.
+ * Fail-soft: a git failure or a run past `limitMs` is null, never a throw. A relative `cwd` is resolved by
  * `resolveDirectory`, so `git -C` is never left to the host process's directory.
  */
-export function collectGitStatusExactly(cwd: string, runtime: PlatformRuntime): GitStatus | null {
+export function collectGitStatusExactly(
+  cwd: string,
+  runtime: PlatformRuntime,
+  limitMs = EXACT_LIMIT_MS,
+): GitStatus | null {
   try {
-    return collectGitStatus(resolveDirectory(cwd, runtime), runtime);
+    return collectGitStatus(resolveDirectory(cwd, runtime), runtime, limitMs);
   } catch {
     return null;
   }
 }
 
-function collectGitStatus(cwd: string, runtime: PlatformRuntime): GitStatus | null {
+function collectGitStatus(
+  cwd: string,
+  runtime: PlatformRuntime,
+  limitMs: number,
+): GitStatus | null {
   // `--no-optional-locks` keeps a HUD refresh from contending with an interactive git command.
   // The store fingerprints before collecting, so it is also what keeps that fingerprint valid:
   // without it `git status` may refresh `index`, the stored fingerprint would never match, and
@@ -261,7 +288,7 @@ function collectGitStatus(cwd: string, runtime: PlatformRuntime): GitStatus | nu
       "--porcelain=v2",
       "--branch",
     ],
-    { timeoutMs: 5000 },
+    { timeoutMs: limitMs },
   );
 
   // null means timeout or non-zero exit (process killed or error); don't cache partial output.

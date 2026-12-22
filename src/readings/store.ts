@@ -10,7 +10,8 @@
  *   - one permission invariant (0o700 directories, 0o600 files, repaired on every write), applied
  *     only to the store's own directories: a symbolic link where one of them belongs is refused,
  *     never followed;
- *   - one detached-refresh protocol, in `src/readings/claims.ts`.
+ *   - one detached-refresh protocol, in `src/readings/claims.ts`;
+ *   - one rule for when a render collects a value itself (`InlineCollection`).
  *
  * Reading declarations and interfaces live in `src/readings/registry.ts`; cache-root inspection
  * and dormant-entry sweeping live in `src/readings/audit.ts`.
@@ -19,12 +20,13 @@
 import path from "node:path";
 import { POSIX_PERMISSIONS } from "../platform/platformRuntime";
 import type { PlatformRuntime } from "../platform/platformRuntime";
-import { inspectCacheRoot, sweepEveryReading, sweepReadingDirectory } from "./audit";
+import { inspectCacheRoot, sweepEveryReading, sweepIsDue, sweepReadingDirectory } from "./audit";
 import {
   acquireClaim,
   claimFromHandoff,
   claimIsCurrent,
   claimResultPath,
+  currentClaimIsUnreleased,
   latestResultPath,
   MAX_FUTURE_AT_MS,
   pruneSupersededClaims,
@@ -54,8 +56,13 @@ interface Envelope {
   v: number;
   at: number;
   fp?: string;
+  /** How long collecting `value` took, on a fenced reading. */
+  ms?: number;
   value: unknown;
 }
+
+/** Another build, or anything else, may have written the file, so no field's type is known. */
+type ParsedEnvelope = { readonly [K in keyof Envelope]?: unknown };
 
 const MISS = { state: "miss" } as const;
 
@@ -104,7 +111,9 @@ class DiskReadingStore implements ReadingStore {
 
   open<T, I>(definition: FencedReadingDefinition<T, I>): FencedReading<T, I>;
   open<T, I>(definition: CursorReadingDefinition<T, I>): CursorReading<T, I>;
-  open<T, I>(definition: ReadingDefinition<T, I>): FencedReading<T, I> | CursorReading<T, I> {
+  open<T, I>(
+    definition: FencedReadingDefinition<T, I> | CursorReadingDefinition<T, I>,
+  ): FencedReading<T, I> | CursorReading<T, I> {
     return definition.collect
       ? new DiskFencedReading(this, definition)
       : new DiskCursorReading(this, definition);
@@ -147,6 +156,7 @@ class DiskReadingStore implements ReadingStore {
       // comes from this user's cache under a live claim, the fingerprint's reads are confined, and
       // nothing is published unless collection succeeds.
       const fingerprint = definition.freshness?.fingerprint?.(input);
+      const startedMs = this.runtime.now().getTime();
       let value: T | null;
       try {
         value = await definition.collect(input, this.runtime);
@@ -167,7 +177,7 @@ class DiskReadingStore implements ReadingStore {
       }
       const published = this.publishResult(
         claim,
-        this.envelope(definition, value, fingerprint),
+        this.envelope(definition, value, fingerprint, postCollectMs - startedMs),
         definition,
         postCollectMs,
       );
@@ -284,6 +294,7 @@ class DiskReadingStore implements ReadingStore {
     definition: ReadingDefinition<T, I>,
     value: T,
     fingerprint: string | undefined,
+    collectMs?: number,
   ): string {
     const envelope: Envelope = {
       v: definition.version,
@@ -292,6 +303,10 @@ class DiskReadingStore implements ReadingStore {
     };
     if (fingerprint !== undefined) {
       envelope.fp = fingerprint;
+    }
+    if (collectMs !== undefined) {
+      // The wall clock can step back while a collection runs.
+      envelope.ms = Math.max(0, collectMs);
     }
     return JSON.stringify(envelope);
   }
@@ -336,10 +351,10 @@ class DiskReadingStore implements ReadingStore {
  * Each kind is its own class, so neither carries an operation that would be inert on it: a cursor
  * has no detached refresh to decline, and a fenced reading has no caller-side publish to ignore.
  */
-abstract class DiskReading<T, I> {
+abstract class DiskReading<T, I, D extends ReadingDefinition<T, I>> {
   constructor(
     protected readonly store: DiskReadingStore,
-    protected readonly definition: ReadingDefinition<T, I>,
+    protected readonly definition: D,
   ) {}
 
   /** The serialized envelope an entry currently holds, or null when it holds none. */
@@ -351,8 +366,7 @@ abstract class DiskReading<T, I> {
       return MISS;
     }
     try {
-      const serialized = this.serializedAt(entryPath);
-      return serialized === null ? MISS : this.decodeEnvelope(serialized, input);
+      return this.judge(parseEnvelope(this.serializedAt(entryPath)), input);
     } catch {
       return MISS;
     }
@@ -380,7 +394,8 @@ abstract class DiskReading<T, I> {
   }
 
   /**
-   * Apply the envelope's hard-invalid rules, then decide freshness.
+   * Decide what an entry's envelope is worth to this render: apply the hard-invalid rules, then judge
+   * freshness.
    *
    * Hard-invalid means miss, never render: a version this build does not understand, an `at` that
    * is not a safe integer, an `at` more than `MAX_FUTURE_AT_MS` ahead of this store's clock, an age
@@ -397,18 +412,8 @@ abstract class DiskReading<T, I> {
    * `decode` and the fingerprint still decide, so a forged future entry gains at most
    * `MAX_FUTURE_AT_MS` over a forged present one. An `at` further ahead is a miss.
    */
-  private decodeEnvelope(serialized: string, input: I): ReadingResult<T> {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(serialized);
-    } catch {
-      return MISS;
-    }
-    if (typeof parsed !== "object" || parsed === null) {
-      return MISS;
-    }
-    const envelope = parsed as Record<string, unknown>;
-    if (envelope.v !== this.definition.version) {
+  protected judge(envelope: ParsedEnvelope | null, input: I): ReadingResult<T> {
+    if (envelope === null || envelope.v !== this.definition.version) {
       return MISS;
     }
     const at = envelope.at;
@@ -443,7 +448,10 @@ abstract class DiskReading<T, I> {
   }
 }
 
-class DiskCursorReading<T, I> extends DiskReading<T, I> implements CursorReading<T, I> {
+class DiskCursorReading<T, I>
+  extends DiskReading<T, I, CursorReadingDefinition<T, I>>
+  implements CursorReading<T, I>
+{
   private lastInput: I | undefined;
   private lastEntryPath: string | null | undefined;
 
@@ -469,8 +477,9 @@ class DiskCursorReading<T, I> extends DiskReading<T, I> implements CursorReading
   /**
    * Write a cursor value straight to its file, where the next process can read it.
    *
-   * Only a cursor has this door. A fenced reading is written by its detached collector under a
-   * generation claim (`runHandoff`), never by a caller.
+   * Only a cursor has this door. A fenced reading is written under a generation claim, by its
+   * detached collector (`runHandoff`) or by the render that collected it inline (`publishInline`),
+   * never by a caller.
    */
   publish(input: I, value: T): void {
     const entryPath = this.cachedEntry(input);
@@ -512,21 +521,113 @@ class DiskCursorReading<T, I> extends DiskReading<T, I> implements CursorReading
   }
 }
 
-class DiskFencedReading<T, I> extends DiskReading<T, I> implements FencedReading<T, I> {
+class DiskFencedReading<T, I>
+  extends DiskReading<T, I, FencedReadingDefinition<T, I>>
+  implements FencedReading<T, I>
+{
   /**
    * The one thing a render does with a fenced reading: serve a fresh value as it is; otherwise
-   * start a detached refresh and serve the stale value, or nothing on a miss.
+   * collect one inline when that is allowed and quick enough; otherwise start a detached refresh and
+   * serve the stale value, or nothing on a miss.
    */
   current(input: I): T | null {
     const entryPath = this.entry(input);
-    const result = this.readEntryAt(entryPath, input);
+    if (!entryPath) {
+      return null;
+    }
+    let envelope: ParsedEnvelope | null = null;
+    let result: ReadingResult<T> = MISS;
+    try {
+      envelope = parseEnvelope(this.serializedAt(entryPath));
+      result = this.judge(envelope, input);
+    } catch {
+      // An entry that cannot be read is a miss.
+    }
     if (result.state === "fresh") {
       return result.value;
     }
-    if (entryPath) {
+    const collected = this.collectInline(entryPath, lastCollectMs(envelope), input);
+    if (collected !== null) {
+      return collected;
+    }
+    this.refreshDetached(entryPath, input);
+    return result.state === "stale" ? result.value : null;
+  }
+
+  /**
+   * Collect in this process, or null to leave it to the detached child.
+   *
+   * No claim is held while collecting. The host may kill a render at any moment, and one killed
+   * inside a claim would leave an owner behind that refuses every refresh until `ownerTtlMs`. Two
+   * renders may therefore collect at once, which costs a repeated read and nothing else.
+   *
+   * An unreleased claim means a child is collecting now, or the last one failed or was killed. The
+   * next try is then a child's too, so a source that never finishes costs a render the inline limit
+   * once, not after every hold-off. The first child to publish lets go, and renders collect again.
+   */
+  private collectInline(entryPath: string, lastMs: number, input: I): T | null {
+    const { inline, freshness } = this.definition;
+    if (!inline) {
+      return null;
+    }
+    const runtime = this.store.platform();
+    try {
+      if (lastMs > inline.attemptWithinMs || currentClaimIsUnreleased(entryPath, runtime)) {
+        return null;
+      }
+      // Observed before collecting, for the reason `runHandoff` gives.
+      const fingerprint = freshness?.fingerprint?.(input);
+      const startedMs = runtime.now().getTime();
+      const value = inline.collect(input, runtime);
+      if (value !== null) {
+        const collectMs = runtime.now().getTime() - startedMs;
+        this.publishInline(entryPath, input, value, fingerprint, collectMs);
+      }
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Publish what this render collected, under a claim held only for the write. A failure here is
+   * only a value the next render collects again.
+   *
+   * Sweeps run in detached children alone, and a reading that is always collected inline never
+   * starts one. So once the hourly sweep is due, this render starts the child as well.
+   */
+  private publishInline(
+    entryPath: string,
+    input: I,
+    value: T,
+    fingerprint: string | undefined,
+    collectMs: number,
+  ): void {
+    const runtime = this.store.platform();
+    let published = false;
+    try {
+      this.store.ensureReadingDirectory(this.definition);
+      const claim = acquireClaim(entryPath, runtime, this.store.clock(this.definition.ownerTtlMs));
+      if (!claim) {
+        return;
+      }
+      try {
+        published = this.store.publishResult(
+          claim,
+          this.store.envelope(this.definition, value, fingerprint, collectMs),
+          this.definition,
+          this.store.currentMs(),
+        );
+      } finally {
+        releaseClaim(claim, runtime);
+      }
+    } catch {
+      return;
+    }
+    const directory = this.store.readingDirectory(this.definition);
+    if (published && directory && sweepIsDue(directory, runtime, this.store.currentMs())) {
       this.refreshDetached(entryPath, input);
     }
-    return result.state === "stale" ? result.value : null;
   }
 
   /**
@@ -582,4 +683,23 @@ class DiskFencedReading<T, I> extends DiskReading<T, I> implements FencedReading
       }
     }
   }
+}
+
+/**
+ * How long the entry's last collection took, or 0 when it does not say.
+ *
+ * Read from the envelope whatever its age: a value too old to render still says how slow its source
+ * is, and a render that forgot would pay the inline limit after every pause.
+ */
+function lastCollectMs(envelope: ParsedEnvelope | null): number {
+  return typeof envelope?.ms === "number" ? envelope.ms : 0;
+}
+
+/** An entry's envelope as it came off the disk, its fields unchecked, or null when it holds none. */
+function parseEnvelope(serialized: string | null): ParsedEnvelope | null {
+  if (serialized === null) {
+    return null;
+  }
+  const parsed: unknown = JSON.parse(serialized);
+  return typeof parsed === "object" ? parsed : null;
 }

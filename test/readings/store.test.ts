@@ -772,7 +772,7 @@ describe("ReadingStore clock", () => {
     expect((JSON.parse(runtime.readFileSync(entry)) as { at: number }).at).toBe(START_MS);
   });
 
-  test("one render clock per store and one fresh clock after handoff collection", async () => {
+  test("one render clock per store and two clock reads around a handoff's collection", async () => {
     class ClockCountingRuntime extends MockPlatformRuntime {
       nowCalls = 0;
       override now(): Date {
@@ -788,7 +788,7 @@ describe("ReadingStore clock", () => {
     // A declared directory, so that the explicit sweep at the end has a reading to sweep.
     const definition = fencedDefinition(
       () => {
-        expect(runtime.nowCalls).toBe(0);
+        expect(runtime.nowCalls).toBe(1);
         runtime.setNow(new Date(START_MS + 10_000));
         return { label: "f", count: 1 };
       },
@@ -808,7 +808,7 @@ describe("ReadingStore clock", () => {
         owner: claim.owner,
       }),
     ).toBe(true);
-    expect(runtime.nowCalls).toBe(1);
+    expect(runtime.nowCalls).toBe(2);
     runtime.setNow(new Date(START_MS + 10_000));
     // Age is measured against the store's own clock, so it does not drift mid-render: the value
     // published at START_MS is fresh to this store, and answering it starts nothing.
@@ -817,7 +817,7 @@ describe("ReadingStore clock", () => {
       refreshed: false,
     });
     store.inspect();
-    expect(runtime.nowCalls).toBe(1);
+    expect(runtime.nowCalls).toBe(2);
 
     // A store on a clock 10 s later finds it past its 500 ms TTL, and its refresh claims on that
     // store's clock, not the runtime's.
@@ -825,10 +825,10 @@ describe("ReadingStore clock", () => {
       value: { label: "f", count: 1 },
       refreshed: true,
     });
-    expect(runtime.nowCalls).toBe(1);
+    expect(runtime.nowCalls).toBe(2);
     // An explicit sweep still uses the constructor clock: this later mtime is beyond its bound.
     expect(store.sweep(definition.name, { force: true }).containers).toBe(1);
-    expect(runtime.nowCalls).toBe(1);
+    expect(runtime.nowCalls).toBe(2);
   });
 });
 

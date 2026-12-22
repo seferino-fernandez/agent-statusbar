@@ -37,8 +37,9 @@ import { chooseRepository } from "../../src/workspace/repository";
  * Seed a warm entry for a fenced reading, through the real claim protocol: publish `value` for
  * `input` as a completed detached refresh would.
  *
- * Production publishes a fenced reading in exactly one place: the detached `__refresh` child, which
- * holds an unforced generation claim and calls `ReadingStore.runHandoff`. This helper does the same
+ * In production the detached `__refresh` child holds an unforced generation claim and calls
+ * `ReadingStore.runHandoff`; the only other publisher is a render that collected inline
+ * (`FencedReading.current`), which a seed must not depend on. This helper does the same
  * three steps in-process (take an unforced claim, hand it to `runHandoff`, which publishes and then
  * releases it) with a collector that returns the value the test already has. It never writes a
  * reading file by hand and never builds an envelope itself, so a seeded entry cannot drift from
@@ -108,9 +109,9 @@ function liveOwner(runtime: PlatformRuntime, container: string): string {
  * Collect exact Git status and publish it under a fresh generation, for suites that need a warm
  * entry on disk. Resolves to what was collected.
  *
- * Production has no such interface. `readGitStatus` is the render-safe read, and what publishes is
- * the detached `__refresh` child, through `ReadingStore`. A test that wants a published entry
- * therefore does exactly what that child does (collect through the definition, publish through the
+ * Production has no such interface. `readGitStatus` is the render-safe read, and it publishes only
+ * what it collected itself. A test that wants a published entry whatever a render would do
+ * therefore does exactly what the detached `__refresh` child does (collect through the definition, publish through the
  * store's handoff under an unforced claim) rather than keeping a second copy of either. See
  * {@link seedFencedReading}.
  */
@@ -134,6 +135,19 @@ export async function publishGitStatus(
     status,
   );
   return status;
+}
+
+/**
+ * Make every inline `git status` on `runtime` run out of time, as in a repository too slow for a
+ * render to ask. A detached refresh, which allows seconds, still answers. For the cases about what
+ * the child does: with Git answering at once, a render never needs one.
+ */
+export function outrunInlineGit(runtime: PlatformRuntime): void {
+  const execFileSync = runtime.execFileSync.bind(runtime);
+  runtime.execFileSync = (command, args, options) =>
+    command === "git" && (options?.timeoutMs ?? Infinity) < 1000
+      ? null
+      : execFileSync(command, args, options);
 }
 
 /**

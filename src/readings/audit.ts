@@ -130,6 +130,16 @@ export function inspectCacheRoot(
   return { root, overridden, readings, orphans, symlinks };
 }
 
+/**
+ * Is `directory` past its hourly sweep? One `lstat`, so a render can ask.
+ *
+ * A marker stamped before a clock step back is infinitely old, so it throttles nothing.
+ */
+export function sweepIsDue(directory: string, runtime: PlatformRuntime, nowMs: number): boolean {
+  const marker = safeLstat(path.join(directory, SWEEP_MARKER), runtime);
+  return !marker || mtimeAgeMs(nowMs, marker.mtimeMs) >= SWEEP_INTERVAL_MS;
+}
+
 /** Reap dormant entries from one declared reading directory, honoring its hourly `.swept` marker unless `force` is set. */
 export function sweepReadingDirectory(
   root: string | null,
@@ -151,13 +161,8 @@ export function sweepReadingDirectory(
     return removed;
   }
 
-  const markerPath = path.join(directory, SWEEP_MARKER);
-  if (!force) {
-    const marker = safeLstat(markerPath, runtime);
-    // A marker stamped before a clock step back is infinitely old, so it throttles nothing.
-    if (marker && mtimeAgeMs(nowMs, marker.mtimeMs) < SWEEP_INTERVAL_MS) {
-      return removed;
-    }
+  if (!force && !sweepIsDue(directory, runtime, nowMs)) {
+    return removed;
   }
 
   for (const entry of staleEntries(directory, declaration.ownerTtlMs, runtime, nowMs)) {
@@ -182,7 +187,7 @@ export function sweepReadingDirectory(
   // The marker is written whether or not anything was removed: it records that the walk happened,
   // and a directory with nothing to reap is exactly the one that must not be walked again soon.
   try {
-    runtime.writeFileSync(markerPath, "", { mode: FILE_MODE });
+    runtime.writeFileSync(path.join(directory, SWEEP_MARKER), "", { mode: FILE_MODE });
   } catch {
     // No marker means the next child sweeps again: wasteful, never wrong.
   }
