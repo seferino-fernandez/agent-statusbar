@@ -202,7 +202,7 @@ describe("git branch hyperlink", () => {
   });
 });
 
-describe("cwd hyperlink safety and cross-platform separators", () => {
+describe("cwd hyperlink safety and separators", () => {
   test("does not emit OSC 8 for paths with control characters or lone surrogates", () => {
     const config = defaultConfig();
     config.color = true;
@@ -220,13 +220,11 @@ describe("cwd hyperlink safety and cross-platform separators", () => {
     expect(withSurrogate).not.toContain("\x1b]8;");
   });
 
-  test("splits Windows-style backslash paths cleanly", () => {
+  test("keeps a backslash inside the directory name that holds it", () => {
     const config = defaultConfig();
     config.color = false;
-    const rendered = renderWidget(
-      { type: "cwd", depth: 2 },
-      makeWidgetCtx({ config, cwd: "C:\\Users\\dev\\repo" }),
-    );
-    expect(rendered).toContain("dev/repo");
+    const ctx = makeWidgetCtx({ config, cwd: "/work/a\\b" });
+    expect(renderWidget({ type: "cwd" }, ctx)).toEndWith("a\\b");
+    expect(renderWidget({ type: "cwd", style: "fish" }, ctx)).toEndWith("w/a\\b");
   });
 });
