@@ -188,7 +188,8 @@ export function selectNamedFile(
     }
     let files: Array<string>;
     try {
-      files = runtime.readdirSync(dir).sort((left, right) => left.localeCompare(right));
+      // By code unit, so the choice is the same under every locale and needs no collation data.
+      files = runtime.readdirSync(dir).sort();
     } catch {
       continue;
     }
