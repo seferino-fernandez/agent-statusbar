@@ -1572,7 +1572,8 @@ describe("ProviderRegistry render lifecycle", () => {
       input: inputAt(140),
       configSource,
     });
-    expect(wideRuntime.directoryReads).toBe(1);
+    // The workspace root and each of the provider's four rules directories.
+    expect(wideRuntime.directoryReads).toBe(5);
   });
 
   test("a cold width-40 render leaves definitely invisible Git status entirely untouched", async () => {

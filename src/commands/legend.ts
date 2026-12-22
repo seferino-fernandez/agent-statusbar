@@ -152,7 +152,7 @@ function writeLegend(out: ReportWriters["out"], scope: LegendScope): void {
     report`  ${paint(`${icons.memory}MEMORY.md`, fg(theme.counter_memory))} : First root memory file: CLAUDE.md, then MEMORY.md, for Claude Code; GEMINI.md, AGENTS.md, then MEMORY.md, for Antigravity\n`,
   );
   out(
-    report`  ${paint(`${icons.rules}3`, fg(theme.counter_rules))}        : Markdown files in .agents/rules, .agent/rules, .gemini/rules, .github/rules, .claude/rules, or .cursor/rules\n`,
+    report`  ${paint(`${icons.rules}3`, fg(theme.counter_rules))}        : Rule files up to the repository root, from .claude/rules (Claude Code) or .agents/rules (Antigravity; also under .agent, _agents or _agent)\n`,
   );
   out(
     report`  ${paint(`${icons.mcps}2`, fg(theme.counter_mcps))}        : Enabled MCP servers from ~/.gemini/config/mcp_config.json and .agents/mcp_config.json (Antigravity only)\n`,
