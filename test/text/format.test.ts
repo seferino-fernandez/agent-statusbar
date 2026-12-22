@@ -156,6 +156,24 @@ describe("shortModelName", () => {
     expect(shortModelName("claude-3-5-sonnet-20241022")).toBe("Sonnet 3.5");
   });
 
+  test("knows every current Claude family", () => {
+    expect(shortModelName("claude-fable-5-2")).toBe("Fable 5.2");
+    expect(shortModelName("claude-mythos-5")).toBe("Mythos 5");
+  });
+
+  test("reads through the cloud platforms' spellings of a Claude id", () => {
+    expect(shortModelName("us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe("Sonnet 4.5");
+    expect(shortModelName("us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe("Sonnet 4.5");
+    expect(shortModelName("anthropic.claude-3-5-sonnet-20241022-v2:0")).toBe("Sonnet 3.5");
+    expect(shortModelName("global.anthropic.claude-opus-4-6-v1[1m]")).toBe("Opus 4.6");
+    expect(
+      shortModelName(
+        "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-4-6-v1",
+      ),
+    ).toBe("Opus 4.6");
+    expect(shortModelName("claude-haiku-4-5@20251001")).toBe("Haiku 4.5");
+  });
+
   test("shows an id it does not recognise as sent", () => {
     expect(shortModelName("gemini-3.8-flash")).toBe("gemini-3.8-flash");
     expect(shortModelName("haiku")).toBe("haiku");

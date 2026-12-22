@@ -214,6 +214,10 @@ function stripModelIdDecorations(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/, "");
 }
 
+/** Amazon Bedrock's spelling around a Claude id: `us.anthropic.` before it, `-v1:0` after it. */
+const BEDROCK_PREFIX = /^(?:[a-z-]+\.)?anthropic\./i;
+const BEDROCK_SUFFIX = /-v\d+(?::\d+)?$/i;
+
 function capitalizeWord(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
 }
@@ -235,15 +239,16 @@ function formatEffortSuffix(effort: string | undefined): string {
 /**
  * Both Claude id grammars, plus optional Antigravity effort suffixes (`-low`, `-medium`, `-high`,
  * `-xhigh`, `-max`). The date is exactly eight digits and a version part at most two, so
- * `claude-opus-5-20261001` is Opus 5 and never Opus 5.20261001.
+ * `claude-opus-5-20261001` is Opus 5 and never Opus 5.20261001. Google Vertex AI writes the date
+ * after an `@`.
  */
 const CURRENT_CLAUDE_ID =
-  /^claude-(opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:-(low|medium|high|xhigh|max))?$/i;
-const LEGACY_CLAUDE_ID = /^claude-(\d{1,2})(?:-(\d{1,2}))?-(opus|sonnet|haiku)(?:-\d{8})?$/i;
+  /^claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:[-@]\d{8})?(?:-(low|medium|high|xhigh|max))?$/i;
+const LEGACY_CLAUDE_ID = /^claude-(\d{1,2})(?:-(\d{1,2}))?-(opus|sonnet|haiku)(?:[-@]\d{8})?$/i;
 
 /** `<Family> <major>[.<minor>][ <Effort>]` for a recognised Claude id, or `undefined`. */
 function claudeModelName(id: string): string | undefined {
-  const bare = stripModelIdDecorations(id);
+  const bare = stripModelIdDecorations(id).replace(BEDROCK_PREFIX, "").replace(BEDROCK_SUFFIX, "");
   const current = CURRENT_CLAUDE_ID.exec(bare);
   const legacy = current ? undefined : LEGACY_CLAUDE_ID.exec(bare);
   const family = current?.[1] ?? legacy?.[3];
