@@ -473,6 +473,17 @@ describe("ProviderRegistry render lifecycle", () => {
       "gemini-weekly": { remaining_fraction: 0.6 },
     };
 
+    const usageAt = (version: string) =>
+      antigravityProvider.createSnapshot(
+        {
+          product: "antigravity",
+          version,
+          model: { display_name: "House Model" },
+          quota: allFamilies,
+        },
+        NOW,
+      )?.usage;
+
     test("a model whose id or display name says gemini, in any case, reads the gemini-* buckets", () => {
       const gemini = [
         { label: "5h", usedPercent: 30, resetsAt: undefined },
@@ -489,6 +500,42 @@ describe("ProviderRegistry render lifecycle", () => {
         { label: "5h", usedPercent: 10, resetsAt: undefined },
         { label: "wk", usedPercent: 20, resetsAt: undefined },
       ]);
+    });
+
+    test("model.quota_bucket picks the family over the model's name, and both its windows are drawn", () => {
+      const thirdParty = [
+        { label: "5h", usedPercent: 10, resetsAt: undefined },
+        { label: "wk", usedPercent: 20, resetsAt: undefined },
+      ];
+      // Orchestrator reads as a Gemini model by name, whatever model plans for it.
+      for (const quota_bucket of ["3p-5h", "3p-weekly"]) {
+        expect(
+          usageOf({ display_name: "Orchestrator (Carbon)", quota_bucket }, allFamilies),
+        ).toEqual(thirdParty);
+      }
+      expect(
+        usageOf(
+          { display_name: "House Model", quota_bucket: "partner-weekly" },
+          { ...allFamilies, "partner-weekly": { remaining_fraction: 0.25 } },
+        ),
+      ).toEqual([{ label: "wk", usedPercent: 75, resetsAt: undefined }]);
+    });
+
+    test("from 1.6.5 a payload without model.quota_bucket draws no usage, and before it the name decides", () => {
+      expect(usageAt("1.6.5")).toBeUndefined();
+      expect(usageAt("1.7.0")).toBeUndefined();
+      expect(usageAt("1.6.4")).toHaveLength(2);
+    });
+
+    test("without a usable model.quota_bucket the model's name picks the family", () => {
+      for (const quota_bucket of [undefined, null, 7, "", "weekly", "3p-monthly"]) {
+        expect(
+          usageOf({ display_name: "Gemini 3.7 Flash (High)", quota_bucket }, allFamilies),
+        ).toEqual([
+          { label: "5h", usedPercent: 30, resetsAt: undefined },
+          { label: "wk", usedPercent: 40, resetsAt: undefined },
+        ]);
+      }
     });
 
     test("a window the family lacks is absent rather than borrowed from the other family", () => {
