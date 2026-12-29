@@ -43,7 +43,7 @@ const withTemporaryFile = <T>(run: (descriptor: number, filePath: string) => T):
 
 describe("default output sinks", () => {
   // Once a descriptor meets EAGAIN it stays on its stream, and an EPIPE closes stdout, for the rest
-  // of the process. `bun test` runs every file in one process, so a test that reached either state
+  // of the process. A `bun test` process, parallel worker or not, runs many files, so a test that reached either state
   // in-process would leave it set for every later test. Those tests run their writes in a child.
   const dispatcherModule = path.resolve(import.meta.dir, "../../src/commands/dispatcher.ts");
 
