@@ -10,6 +10,7 @@ import path from "node:path";
 import { safeStat } from "../platform/fsHelpers";
 import { getDefaultPlatformRuntime } from "../platform/platformRuntime";
 import type { PlatformRuntime } from "../platform/platformRuntime";
+import { configuredClaudeConfigDir } from "../providers/claudeConfigDir";
 import type { AgentType } from "../providers/types";
 import { antigravityMcpServers } from "./antigravityMcp";
 import { discoverRepository, resolveDirectory } from "./repository";
@@ -27,13 +28,22 @@ export const WORKSPACE_SCAN = {
 } as const;
 
 /**
- * Each provider's root memory-file candidates, in precedence order. A provider-specific name
- * (`CLAUDE.md`, `GEMINI.md`, `AGENTS.md`) appears only in the list of the provider that loads it;
- * `MEMORY.md` is last in both.
+ * The instruction files each provider loads at launch, relative to one directory, in the order that
+ * picks a name when a directory has several. A later group is loaded only when no directory on the
+ * walk has a file of an earlier one.
+ *
+ * Claude reads the `CLAUDE.md` group from the working directory and every directory above it, and
+ * `AGENTS.md` only in place of that whole group (https://code.claude.com/docs/en/memory, "When
+ * Claude Code reads AGENTS.md"). That is its default "Project instructions" setting; another value
+ * is not read here. Antigravity reads its four from the working directory up to the repository root
+ * (https://antigravity.google/docs/rules, "Directory-scoped rules").
  */
-const MEMORY_FILE_CANDIDATES: Record<AgentType, ReadonlyArray<string>> = {
-  antigravity: ["GEMINI.md", "AGENTS.md", "MEMORY.md"],
-  claude: ["CLAUDE.md", "MEMORY.md"],
+const MEMORY_FILES: Record<AgentType, ReadonlyArray<ReadonlyArray<string>>> = {
+  antigravity: [["GEMINI.md", ".agents/GEMINI.md", "AGENTS.md", ".agents/AGENTS.md"]],
+  claude: [
+    ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"],
+    ["AGENTS.md", ".claude/AGENTS.md"],
+  ],
 };
 
 /**
@@ -60,11 +70,22 @@ function isWithin(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(root.endsWith("/") ? root : `${root}/`);
 }
 
+/** `directory` and each of its parents, nearest first, ending with `top` or the filesystem root. */
+function walkUp(directory: string, top?: string): Array<string> {
+  const directories = [directory];
+  for (let next = directory; next !== top && next !== path.dirname(next);) {
+    next = path.dirname(next);
+    directories.push(next);
+  }
+  return directories;
+}
+
 /**
  * Workspace metadata derived from bounded filesystem listings and Antigravity's MCP config files.
  *
- * The memory file is the first root file in the provider's own list. A missing or unreadable
- * workspace yields `null` for the memory file and zero filesystem counts.
+ * The memory file is the name of the nearest instruction file the provider loads for this directory
+ * ({@link MEMORY_FILES}). A missing or unreadable workspace yields `null` for it and zero filesystem
+ * counts.
  * The MCP count merges distinct server names from `~/.gemini/config/mcp_config.json` and
  * `<workspace>/.agents/mcp_config.json` on Antigravity only; on Claude, and when neither file
  * yields a server map, it is zero.
@@ -79,7 +100,6 @@ export interface WorkspaceInfo {
 /**
  * Derives one {@link WorkspaceInfo} reading from a bounded workspace scan and MCP configuration.
  *
- * The memory file is the first root file in the provider's own list.
  * An empty or unreadable workspace degrades filesystem-derived fields to `null` or zero. An
  * Antigravity inspection merges distinct MCP server names across
  * `~/.gemini/config/mcp_config.json` and `<workspace>/.agents/mcp_config.json` and degrades to
@@ -99,7 +119,7 @@ export class WorkspaceContextEngine {
    * Read workspace metadata for this provider and cwd, scanning the workspace afresh.
    *
    * `repository` names the repository whose hooks are counted, and whose root ends the walk up for
-   * rules. A render passes its chosen repository (null when it has none), so branch, status and hooks
+   * rules and for Antigravity's memory file. A render passes its chosen repository (null when it has none), so branch, status and hooks
    * describe one repository even when it was chosen from the project directory rather than `cwd`; a
    * standalone caller omits it and the repository owning `cwd` is discovered.
    */
@@ -133,11 +153,13 @@ export class WorkspaceContextEngine {
     provider: AgentType,
     repository: RepositoryIdentity | null,
   ): WorkspaceInfo {
-    const rootSet = new Set(this.boundedListing(cwd));
+    // Outside a repository, or when the chosen one does not hold `cwd`, only `cwd` itself is read.
+    const root = repository?.worktreeRoot;
+    const upToRoot = walkUp(cwd, root !== undefined && isWithin(cwd, root) ? root : cwd);
 
-    const memoryFile = this.resolveMemoryFileFromSet(cwd, rootSet, provider);
+    const memoryFile = this.findMemoryFile(cwd, provider, upToRoot);
 
-    const rulesCount = this.countRules(cwd, provider, repository);
+    const rulesCount = this.countRules(provider, upToRoot);
 
     const hooksCount = this.countGitHooks(repository);
 
@@ -151,48 +173,54 @@ export class WorkspaceContextEngine {
     };
   }
 
-  private resolveMemoryFileFromSet(
+  /**
+   * The name of the nearest instruction file `provider` loads for `cwd` ({@link MEMORY_FILES}).
+   *
+   * Claude's walk does not stop at the repository root but skips the filesystem root, as Claude Code
+   * does for parents. The files in Claude's own config directory are the user's instructions for
+   * every project, not this one's, and Claude Code does not count them when it decides whether to
+   * read `AGENTS.md`, so they are passed over when the walk meets them.
+   */
+  private findMemoryFile(
     cwd: string,
-    rootSet: Set<string>,
     provider: AgentType,
+    upToRoot: ReadonlyArray<string>,
   ): string | null {
-    for (const candidate of MEMORY_FILE_CANDIDATES[provider]) {
-      if (rootSet.has(candidate)) {
-        try {
-          const stat = this.runtime.statSync(path.join(cwd, candidate));
-          if (stat?.isFile()) {
-            return candidate;
+    const isClaude = provider === "claude";
+    const directories = isClaude
+      ? walkUp(cwd).filter(
+          (directory) => directory === cwd || directory !== path.dirname(directory),
+        )
+      : upToRoot;
+    const userDirectory = isClaude
+      ? (configuredClaudeConfigDir(this.runtime) ?? path.join(this.runtime.homedir(), ".claude"))
+      : null;
+    for (const names of MEMORY_FILES[provider]) {
+      for (const directory of directories) {
+        for (const name of names) {
+          const candidate = path.join(directory, name);
+          if (
+            path.dirname(candidate) !== userDirectory &&
+            safeStat(candidate, this.runtime)?.isFile()
+          ) {
+            return path.basename(name);
           }
-        } catch {
-          // A candidate that cannot be stat-ed is not offered as the memory file.
         }
       }
     }
     return null;
   }
 
-  /**
-   * Rule files this provider loads for `cwd`: its own directories ({@link RULE_DIRECTORIES}) in
-   * `cwd` and in each parent up to the repository root. Outside a repository, or when the chosen
-   * repository does not hold `cwd`, only `cwd` itself is read.
-   */
-  private countRules(
-    cwd: string,
-    provider: AgentType,
-    repository: RepositoryIdentity | null,
-  ): number {
-    const root = repository?.worktreeRoot;
-    const top = root !== undefined && isWithin(cwd, root) ? root : cwd;
+  /** Rule files this provider loads from its own directories ({@link RULE_DIRECTORIES}). */
+  private countRules(provider: AgentType, directories: ReadonlyArray<string>): number {
     const { paths, recursive } = RULE_DIRECTORIES[provider];
     let count = 0;
-    for (let directory = cwd; ; directory = path.dirname(directory)) {
+    for (const directory of directories) {
       for (const rules of paths) {
         count += this.countRuleFiles(path.join(directory, rules), recursive);
       }
-      if (directory === top) {
-        return count;
-      }
     }
+    return count;
   }
 
   /**

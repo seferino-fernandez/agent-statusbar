@@ -117,9 +117,9 @@ describe("LegendCommand", () => {
     expect(out).toContain(`  ${swatch("██████████ 95%", nord.progress_high)} : Critical context`);
     expect(out).toContain(`  ${swatch("Later window: 17%", nord.detail)} : Later windows`);
     expect(out).toContain(
-      `${swatch(`${ICON_PACKS.ascii.memory}MEMORY.md`, nord.counter_memory)} :`,
+      `${swatch(`${ICON_PACKS.ascii.memory}AGENTS.md`, nord.counter_memory)} :`,
     );
-    expect(out).toContain("CLAUDE.md, then MEMORY.md, for Claude Code");
+    expect(out).toContain("CLAUDE.md or CLAUDE.local.md, else AGENTS.md, for Claude Code");
     expect(out).toContain(`${swatch(`${ICON_PACKS.ascii.hooks}4`, nord.counter_hooks)} `);
     for (const glyph of Object.values(ICON_PACKS.nerdfonts)) {
       if (glyph.trim() !== "") {

@@ -149,7 +149,7 @@ function writeLegend(out: ReportWriters["out"], scope: LegendScope): void {
     report`  ${paint(`${icons.git}main*`, fg(theme.git_branch))} : Active branch; * marks a dirty working tree\n`,
   );
   out(
-    report`  ${paint(`${icons.memory}MEMORY.md`, fg(theme.counter_memory))} : First root memory file: CLAUDE.md, then MEMORY.md, for Claude Code; GEMINI.md, AGENTS.md, then MEMORY.md, for Antigravity\n`,
+    report`  ${paint(`${icons.memory}AGENTS.md`, fg(theme.counter_memory))} : Nearest instruction file: CLAUDE.md or CLAUDE.local.md, else AGENTS.md, for Claude Code; GEMINI.md or AGENTS.md, up to the repository root, for Antigravity\n`,
   );
   out(
     report`  ${paint(`${icons.rules}3`, fg(theme.counter_rules))}        : Rule files up to the repository root, from .claude/rules (Claude Code) or .agents/rules (Antigravity; also under .agent, _agents or _agent)\n`,
