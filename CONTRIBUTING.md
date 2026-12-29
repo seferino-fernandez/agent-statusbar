@@ -40,6 +40,11 @@ installs a pinned Claude Code first and, with `CI` set, fails the step if `claud
 local run without `claude` says it skipped them and stays green, so it can pass a mod change CI
 will fail; install Claude Code to see CI's answer.
 
+Both suites run with `bun test --parallel`, one worker process per core. Workers share out test
+files, never the tests inside one, so the slowest file sets the least time a suite can take: split
+one that grows slow by subject, as `test/tooling/perfCompare*.test.ts` are. A test may not depend
+on another file having run, or on having the machine to itself.
+
 The first step is `bun run hooks`, which runs the builtin file-hygiene hooks of
 [prek](https://github.com/j178/prek) over every file. It skips the three local hooks — `oxfmt`,
 `oxlint` and `typecheck` — because those are the gate's own next steps. **This step may rewrite your
