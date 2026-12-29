@@ -52,11 +52,12 @@
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "test": "bun run typecheck && bun run build && bun test --parallel --timeout 30000 ./test --path-ignore-patterns='test/tooling/**'",
+    "test:aot": "bun test --aot --parallel --timeout 30000 ./test --path-ignore-patterns='test/tooling/**'",
     "test:coverage": "bun run typecheck && bun run build && bun test --timeout 30000 ./test --path-ignore-patterns='test/tooling/**' --coverage --coverage-reporter=text --coverage-reporter=lcov",
     "test:tooling": "bun test --parallel --timeout 30000 test/tooling",
     "mod": "bun scripts/check-claude-mod.ts",
     "agy-plugin": "bun scripts/check-agy-plugin.ts",
-    "verify": "bun run hooks && bun run format:check && bun run lint && bun run test && bun run test:tooling && bun run mod && bun scripts/check-agy-plugin.ts --advisory",
+    "verify": "bun run hooks && bun run format:check && bun run lint && bun run test && bun run test:aot && bun run test:tooling && bun run mod && bun scripts/check-agy-plugin.ts --advisory",
     "package:npm": "bun scripts/package-npm.ts",
     "fallow": "sh -c 'bunx fallow || { status=$?; [ \"$status\" -eq 1 ] || exit \"$status\"; }'",
     "fallow:coverage": "bun run test:coverage && bun scripts/lcov-to-istanbul.ts && sh -c 'bunx fallow health --coverage coverage/coverage-final.json || { status=$?; [ \"$status\" -eq 1 ] || exit \"$status\"; }'"

@@ -21,8 +21,8 @@ One command decides whether a change is acceptable:
 bun run verify
 ```
 
-It chains the file-hygiene hooks, format check, type-aware lint, the primary test suite, the
-tooling suite and `bun run mod`, and exits non-zero on any failure. The advisory Antigravity plugin
+It chains the file-hygiene hooks, format check, type-aware lint, the primary test suite, the same
+suite compiled ahead of time, the tooling suite and `bun run mod`, and exits non-zero on any failure. The advisory Antigravity plugin
 check, `bun run agy-plugin`, runs last and never changes the exit status. The fourth
 step is wider than it looks: `bun run test` runs `tsc --noEmit` and a full compiled build before a
 single test executes, so a type error or a broken binary fails the gate without ever reaching an
@@ -39,6 +39,12 @@ second lint run without type awareness covers `plugins/claude/hooks/` and `plugi
 installs a pinned Claude Code first and, with `CI` set, fails the step if `claude` is missing. A
 local run without `claude` says it skipped them and stays green, so it can pass a mod change CI
 will fail; install Claude Code to see CI's answer.
+
+`bun run test:aot` runs the primary suite again with `bun test --aot`, which compiles the code ahead
+of time as `bun run build` does. Bun calls that mode experimental. It is in the gate because the
+released binary is compiled, so a defect in Bun's compiler would otherwise first show there. It does
+not cover `--trim` or `--minify`: only the tests that run `dist/agent-statusbar` do. When it alone
+fails, suspect the compiler before the code.
 
 Both suites run with `bun test --parallel`, one worker process per core. Workers share out test
 files, never the tests inside one, so the slowest file sets the least time a suite can take: split

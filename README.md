@@ -138,7 +138,7 @@ Run the full verification gate with:
 bun run verify
 ```
 
-It runs file-hygiene hooks, formatting checks, type-aware lint, typechecking, the compiled build, the primary and tooling test suites, Claude Code mod validation/tests (`bun run mod` on `plugins/claude/`), and the advisory Antigravity plugin check (`bun run agy-plugin` on `plugins/antigravity/`). GitHub Actions runs the same gate in `.github/workflows/ci.yml`. An optional [`justfile`](justfile) wraps these scripts if you prefer `just`. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup details and local performance benchmarking.
+It runs file-hygiene hooks, formatting checks, type-aware lint, typechecking, the compiled build, the primary test suite (once more compiled ahead of time), the tooling suite, Claude Code mod validation/tests (`bun run mod` on `plugins/claude/`), and the advisory Antigravity plugin check (`bun run agy-plugin` on `plugins/antigravity/`). GitHub Actions runs the same gate in `.github/workflows/ci.yml`. An optional [`justfile`](justfile) wraps these scripts if you prefer `just`. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup details and local performance benchmarking.
 
 ## License
 

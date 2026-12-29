@@ -71,6 +71,10 @@ typecheck:
 test:
     bun run test
 
+# Run the test suite compiled ahead of time, as the released binary is
+test-aot:
+    bun run test:aot
+
 # Run tests with test coverage enabled
 test-coverage:
     bun run test:coverage
