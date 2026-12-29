@@ -5,7 +5,7 @@
   "conversation_title": "Explain the factorial function",
   "transcript_path": "/home/user/.gemini/antigravity/brain/12345678-abcd-ef01-2345-6789abcdef01/.system_generated/logs/transcript.jsonl",
   "model": {
-    "id": "Gemini Neon (Medium)",
+    "id": "gemini-4-neon-medium",
     "display_name": "Gemini Neon (Medium)",
     "effort": "medium"
   },
@@ -13,7 +13,7 @@
     "current_dir": "/home/user/my-project",
     "project_dir": "/home/user/my-project"
   },
-  "version": "1.6.1",
+  "version": "1.6.4",
   "context_window": {
     "total_input_tokens": 88244,
     "total_output_tokens": 61074,

@@ -379,9 +379,9 @@ const ANTIGRAVITY_CARRIED: ReadonlyArray<CarriedRow> = [
   { wire: "conversation_title", snapshot: "sessionName", expect: "Explain the factorial function" },
   { wire: "email", snapshot: "account.email", expect: "developer@example.com" },
   { wire: "plan_tier", snapshot: "account.planTier", expect: "Pro" },
-  { wire: "version", snapshot: "version", expect: "1.6.1" },
+  { wire: "version", snapshot: "version", expect: "1.6.4" },
   { wire: "terminal_width", snapshot: "terminalWidth", expect: 111 },
-  { wire: "model.id", snapshot: "model.id", expect: "Gemini Neon (Medium)" },
+  { wire: "model.id", snapshot: "model.id", expect: "gemini-4-neon-medium" },
   { wire: "model.display_name", snapshot: "model.displayName", expect: "Gemini Neon (Medium)" },
   // Carried onto the same field Claude fills from its own `effort.level`. The badge does not show
   // it; `normalizeAntigravity` in `src/providers/antigravity.ts` says why.
