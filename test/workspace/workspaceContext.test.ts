@@ -12,50 +12,146 @@ import { discoverRepository } from "../../src/workspace/repository";
 import type { RepositoryIdentity } from "../../src/workspace/repository";
 import type { AgentType } from "../../src/providers/types";
 
+/** The working directory of every case is `/mock/home/repo/packages/app`, in the repository `repo`. */
 const MEMORY_FILE_CASES: Array<{
+  name: string;
   provider: AgentType;
   files: Array<string>;
   expected: string | null;
 }> = [
-  { provider: "claude", files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md"], expected: "CLAUDE.md" },
-  { provider: "claude", files: ["GEMINI.md", "AGENTS.md"], expected: null },
-  { provider: "claude", files: ["AGENTS.md", "MEMORY.md"], expected: "MEMORY.md" },
   {
+    name: "CLAUDE.md wins over the others in its directory",
+    provider: "claude",
+    files: ["repo/packages/app/CLAUDE.local.md", "repo/packages/app/CLAUDE.md"],
+    expected: "CLAUDE.md",
+  },
+  {
+    name: ".claude/CLAUDE.md is shown by its file name",
+    provider: "claude",
+    files: ["repo/packages/app/.claude/CLAUDE.md"],
+    expected: "CLAUDE.md",
+  },
+  {
+    name: "the nearest file wins over a parent's",
+    provider: "claude",
+    files: ["repo/CLAUDE.md", "repo/packages/app/CLAUDE.local.md"],
+    expected: "CLAUDE.local.md",
+  },
+  {
+    name: "the walk passes the repository root",
+    provider: "claude",
+    files: ["CLAUDE.md"],
+    expected: "CLAUDE.md",
+  },
+  {
+    name: "AGENTS.md stands in when there is no CLAUDE.md file at all",
+    provider: "claude",
+    files: ["repo/.claude/AGENTS.md"],
+    expected: "AGENTS.md",
+  },
+  {
+    name: "a CLAUDE.md in any parent rules out a nearer AGENTS.md",
+    provider: "claude",
+    files: ["repo/packages/app/AGENTS.md", "repo/CLAUDE.local.md"],
+    expected: "CLAUDE.local.md",
+  },
+  {
+    name: "the user's own ~/.claude files are not this project's, and leave AGENTS.md read",
+    provider: "claude",
+    files: [".claude/CLAUDE.md", "repo/AGENTS.md"],
+    expected: "AGENTS.md",
+  },
+  {
+    name: "GEMINI.md, MEMORY.md and .agents/ are not Claude's",
+    provider: "claude",
+    files: ["repo/GEMINI.md", "repo/MEMORY.md", "repo/.agents/AGENTS.md"],
+    expected: null,
+  },
+  {
+    name: "GEMINI.md wins over AGENTS.md in its directory",
     provider: "antigravity",
-    files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md", "MEMORY.md"],
+    files: ["repo/packages/app/AGENTS.md", "repo/packages/app/.agents/GEMINI.md"],
     expected: "GEMINI.md",
   },
   {
+    name: "the nearest file wins over a parent's",
     provider: "antigravity",
-    files: ["AGENTS.md", "CLAUDE.md", "MEMORY.md"],
+    files: ["repo/GEMINI.md", "repo/packages/app/.agents/AGENTS.md"],
     expected: "AGENTS.md",
   },
-  { provider: "antigravity", files: ["CLAUDE.md"], expected: null },
+  {
+    name: "a file at the repository root is found",
+    provider: "antigravity",
+    files: ["repo/GEMINI.md"],
+    expected: "GEMINI.md",
+  },
+  {
+    name: "the walk stops at the repository root",
+    provider: "antigravity",
+    files: ["AGENTS.md"],
+    expected: null,
+  },
+  {
+    name: "CLAUDE.md and MEMORY.md are not Antigravity's",
+    provider: "antigravity",
+    files: ["repo/CLAUDE.md", "repo/MEMORY.md"],
+    expected: null,
+  },
 ];
 
-for (const [index, { provider, files, expected }] of MEMORY_FILE_CASES.entries()) {
-  test(`${provider} with ${files.join(", ")} shows ${expected ?? "no memory file"}`, () => {
-    // Provider-specific names appear only in their provider's list; `MEMORY.md` is last in both.
+for (const { name, provider, files, expected } of MEMORY_FILE_CASES) {
+  test(`${provider} memory file: ${name}`, () => {
     const runtime = new MockPlatformRuntime();
-    const cwd = `/workspace-${index}`;
-    runtime.mkdirSync(cwd, { recursive: true });
-    for (const name of files) {
-      runtime.writeFileSync(`${cwd}/${name}`, `# ${name}`);
+    runtime.mkdirSync("/mock/home/repo/.git", { recursive: true });
+    runtime.mkdirSync("/mock/home/repo/packages/app", { recursive: true });
+    for (const file of files) {
+      runtime.mkdirSync(path.dirname(`/mock/home/${file}`), { recursive: true });
+      runtime.writeFileSync(`/mock/home/${file}`, "# Instructions");
     }
 
-    expect(new WorkspaceContextEngine(runtime).inspect(cwd, provider).memoryFile).toBe(expected);
+    const info = new WorkspaceContextEngine(runtime).inspect(
+      "/mock/home/repo/packages/app",
+      provider,
+    );
+    expect(info.memoryFile).toBe(expected);
   });
 }
+
+test("Claude's memory file skips the filesystem root unless it is the working directory", () => {
+  const runtime = new MockPlatformRuntime();
+  runtime.mkdirSync("/app", { recursive: true });
+  runtime.writeFileSync("/CLAUDE.md", "# Root");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/app", "claude").memoryFile).toBeNull();
+  expect(engine.inspect("/", "claude").memoryFile).toBe("CLAUDE.md");
+});
+
+test("with CLAUDE_CONFIG_DIR set, that directory holds the user's files and ~/.claude does not", () => {
+  const runtime = new MockPlatformRuntime({
+    env: { CLAUDE_CONFIG_DIR: "/mock/home/work/.claude" },
+  });
+  for (const directory of ["/mock/home/work/.claude", "/mock/home/work/repo"]) {
+    runtime.mkdirSync(directory, { recursive: true });
+  }
+  runtime.writeFileSync("/mock/home/work/.claude/CLAUDE.md", "# User");
+  const engine = new WorkspaceContextEngine(runtime);
+
+  expect(engine.inspect("/mock/home/work/repo", "claude").memoryFile).toBeNull();
+  runtime.mkdirSync("/mock/home/.claude", { recursive: true });
+  runtime.writeFileSync("/mock/home/.claude/CLAUDE.md", "# Project");
+  expect(engine.inspect("/mock/home/work/repo", "claude").memoryFile).toBe("CLAUDE.md");
+});
 
 test("a directory named like a memory file is not the memory file", () => {
   const runtime = new MockPlatformRuntime();
   runtime.mkdirSync("/claude/CLAUDE.md", { recursive: true });
-  runtime.writeFileSync("/claude/MEMORY.md", "# Memory");
+  runtime.writeFileSync("/claude/CLAUDE.local.md", "# Local");
   runtime.mkdirSync("/antigravity/GEMINI.md", { recursive: true });
   runtime.writeFileSync("/antigravity/AGENTS.md", "# Agents");
   const engine = new WorkspaceContextEngine(runtime);
 
-  expect(engine.inspect("/claude", "claude").memoryFile).toBe("MEMORY.md");
+  expect(engine.inspect("/claude", "claude").memoryFile).toBe("CLAUDE.local.md");
   expect(engine.inspect("/antigravity", "antigravity").memoryFile).toBe("AGENTS.md");
 });
 
@@ -335,7 +431,8 @@ test("every workspace-scan listing is bounded, including the per-hook stats", ()
   // truncated listing is an arbitrary subset; the point is that it is a subset at all.
   expect(info.rulesCount).toBe(cap);
   expect(info.hooksCount).toBeLessThanOrEqual(cap);
-  expect(stats).toBeLessThanOrEqual(cap + 4);
+  // Beyond the hooks: the four names a memory file can have, and the repository discovery.
+  expect(stats).toBeLessThanOrEqual(cap + 5);
 });
 
 test("one listing's bound covers a whole tree of rules, not each directory in it", () => {
