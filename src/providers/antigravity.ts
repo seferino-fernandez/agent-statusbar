@@ -23,12 +23,45 @@ interface AntigravityWirePayload extends Record<string, unknown> {
 
 type WireObject = Readonly<Record<string, unknown>>;
 
-type QuotaFamily = "gemini" | "3p";
+/** The two families observed; {@link governingFamily} may name one Antigravity adds later. */
+type QuotaFamily = "gemini" | "3p" | (string & {});
+
+/** The first version that sends `model.quota_bucket` (its changelog). */
+const QUOTA_BUCKET_VERSIONS = ">=1.6.5";
+
+/**
+ * The quota family the selected model draws on, or none.
+ *
+ * Since 1.6.5 `model.quota_bucket` is the `quota` key of the tightest enabled bucket that governs the
+ * model (https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md, 1.6.5). It
+ * names one window, so its family is taken and both of that family's windows are drawn. It follows
+ * Orchestrator's planner, which the model's name does not: 1.6.5 with a Claude planner was observed
+ * to send `Orchestrator (Carbon)` with `3p-weekly`.
+ *
+ * In every 1.6.5 payload captured, `quota` and the field arrive together. The changelog says it is
+ * omitted for a custom model and when no bucket applies, so from 1.6.5 its absence means no family.
+ * Older versions, and a key that ends in neither window, leave the choice to {@link quotaFamily}.
+ */
+function governingFamily(
+  wireModel: WireObject | undefined,
+  model: Parameters<typeof quotaFamily>[0],
+  version: string | undefined,
+): QuotaFamily | undefined {
+  const bucket = string(wireModel?.quota_bucket);
+  if (
+    bucket === undefined &&
+    version !== undefined &&
+    Bun.semver.satisfies(version, QUOTA_BUCKET_VERSIONS)
+  ) {
+    return undefined;
+  }
+  return bucket?.match(/^(.+)-(?:5h|weekly)$/)?.[1] ?? quotaFamily(model);
+}
 
 /**
  * Antigravity meters Gemini models and every other ("third-party") model in separate quota
- * families, each with its own 5-hour and weekly bucket. The family follows from the running model
- * alone: a model whose id or display name says `gemini` or `orchestrator` draws on the `gemini-*`
+ * families, each with its own 5-hour and weekly bucket. Where the payload does not name the bucket
+ * ({@link governingFamily}), the family is guessed from the running model: a model whose id or display name says `gemini` or `orchestrator` draws on the `gemini-*`
  * buckets, and any other model on the `3p-*` buckets. A model whose id and display name are both
  * empty or only whitespace is unknown and binds no family: there is no evidence which buckets it
  * draws on, so it draws on none. Kept private because bucket ids are an Antigravity wire concern,
@@ -236,7 +269,11 @@ function normalizeAntigravity(payload: AntigravityWirePayload, now: Date): HudSn
     conversationId,
     terminalWidth: number(payload.terminal_width),
     stateLabel: state(string(payload.agent_state) ?? ""),
-    usage: normalizeUsage(payload.quota, quotaFamily(shared.model), now.getTime()),
+    usage: normalizeUsage(
+      payload.quota,
+      governingFamily(object(payload.model), shared.model, shared.version),
+      now.getTime(),
+    ),
     account,
     subagents: normalizeEntries(payload.subagents)?.map((entry) => ({
       name: string(entry.name),
