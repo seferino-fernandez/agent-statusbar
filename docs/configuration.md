@@ -51,6 +51,7 @@ Some widgets depend on the agent or the platform:
 
 - `execution_mode`: Antigravity always shows its current mode (`[Auto]`, `[Plan]`, `[Accept-Edits]`) and hides the label only in its Default mode, where the payload omits `cycle_mode`; on Claude Code it is hidden in the `default` permission mode.
 - `todos`: On current Claude models the list appears only when Claude's todo tools are on (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, or an older model); on Antigravity it reflects the latest `update_steps` checklist in the session transcript.
+- `usage`: On Claude, Claude Code sends limits only for Pro, Max and Ultra logins, or behind a Claude apps gateway that sets a spend limit, and only after the session's first response. With any other login, such as Enterprise or an API key, the widget stays hidden.
 - `counters`: `memory` names the nearest instruction file the agent loads for the working directory. On Claude it assumes the default "Project instructions" setting, so `AGENTS.md` shows only where no `CLAUDE.md` or `CLAUDE.local.md` applies. Your personal `~/.claude/CLAUDE.md` is not shown.
 - `battery`: On Linux, several batteries are weighted together when they report the same units, otherwise the first readable `capacity` is used.
 - `auth`: On Claude, the plan/tier and email from Claude's local account configuration, or `API Key`; on Antigravity, the payload's `plan_tier` and `email`.
