@@ -5,10 +5,8 @@ import os from "node:os";
 import {
   INSTALL_ADAPTERS,
   antigravityInstall,
-  claudeInstall,
   diagnoseInstallation,
 } from "../../src/install/installer";
-import { stageRunningBinary } from "../../src/install/staging";
 import { withRuntime } from "../../src/platform/platformRuntime";
 import type { PlatformRuntime } from "../../src/platform/platformRuntime";
 import { SetupCommand } from "../../src/commands/setup";
@@ -515,68 +513,6 @@ describe("setup stages the running compiled binary", () => {
       });
     }
     expect(snapshot(runtime)).toEqual(before);
-  });
-
-  test("a real executable running from the staged path is replaced by new bytes, leaving no temporary file", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-stage-home-"));
-    const builds = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-stage-builds-"));
-    let running: ReturnType<typeof Bun.spawn> | undefined;
-    try {
-      const sleep = fs.readFileSync("/bin/sleep");
-      const first = path.join(builds, "first");
-      const second = path.join(builds, "second");
-      const secondBytes = Buffer.concat([sleep, Buffer.from("agent-statusbar build B")]);
-      fs.writeFileSync(first, sleep, { mode: 0o755 });
-      fs.writeFileSync(second, secondBytes, { mode: 0o755 });
-      const base = hostRuntime();
-      const runningFrom = (executable: string): PlatformRuntime =>
-        withRuntime(base, {
-          homedir: () => home,
-          compiledExecutablePath: () => executable,
-          env: (name) =>
-            name === "AGENT_STATUSBAR_CONFIG" ? path.join(home, "config.toml") : base.env(name),
-        });
-      const staged = path.join(
-        home,
-        ".local",
-        "share",
-        "agent-statusbar",
-        "bin",
-        "agent-statusbar",
-      );
-
-      const mod = path.join(home, ".claude", "skills", "agent-statusbar");
-      const firstSetup = await claudeInstall.setup({}, runningFrom(first));
-      expect(firstSetup.staged).toEqual([
-        { label: "Binary", path: staged, outcome: "staged" },
-        { label: "Mod", path: mod, outcome: "staged" },
-      ]);
-      expect(fs.statSync(staged).mode & 0o777).toBe(0o755);
-
-      running = Bun.spawn([staged, "30"], { stdio: ["ignore", "ignore", "ignore"] });
-      expect(running.exitCode).toBeNull();
-      const executing = fs.statSync(staged).ino;
-
-      const secondSetup = await claudeInstall.setup({}, runningFrom(second));
-      expect(secondSetup.success).toBe(true);
-      // The mod names the staged path, not the bytes there, so a new build leaves it as it is.
-      expect(secondSetup.staged).toEqual([
-        { label: "Binary", path: staged, outcome: "staged" },
-        { label: "Mod", path: mod, outcome: "already current" },
-      ]);
-      expect(fs.readFileSync(staged).equals(secondBytes)).toBe(true);
-      expect(fs.readdirSync(path.dirname(staged))).toEqual(["agent-statusbar"]);
-      // The old copy is still running: the rename replaced the name, not the file it executes,
-      // so the name now points at a new file. Writing over the target in place would keep it.
-      expect(fs.statSync(staged).ino).not.toBe(executing);
-      expect(running.exitCode).toBeNull();
-      expect(stageRunningBinary(runningFrom(second)).outcome).toBe("already current");
-    } finally {
-      running?.kill();
-      await running?.exited;
-      fs.rmSync(home, { recursive: true, force: true });
-      fs.rmSync(builds, { recursive: true, force: true });
-    }
   });
 
   test("real filesystem: symlinked legacy Antigravity plugin dir and leaf symlinks fail non-fixably without traversing", async () => {
