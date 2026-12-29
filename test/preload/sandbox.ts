@@ -9,8 +9,8 @@
  *
  * Without it, any test that reaches the installer, uninstaller or a settings writer without a mock
  * runtime would write the real `~/.claude/settings.json`, `~/.claude.json` and
- * `~/.config/agent-statusbar`. Setting the variables here, in the bunfig preload, covers `bun run test`
- * and `bun run test:tooling` alike.
+ * `~/.config/agent-statusbar`. Setting the variables here, in the bunfig preload, covers `bun run test`,
+ * `bun run test:aot` and `bun run test:tooling` alike.
  */
 
 import { afterAll } from "bun:test";
