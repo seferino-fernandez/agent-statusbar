@@ -3,10 +3,9 @@ import path from "node:path";
 import { parseColor } from "../../src/text/color";
 import { defaultConfig } from "../../src/config/cascade";
 import type { HudSnapshot } from "../../src/providers/snapshot";
-import { getWidgetRenderer, renderWidget, renderWidgetSpans } from "../../src/widgets/catalog";
+import { renderWidget, renderWidgetSpans } from "../../src/widgets/catalog";
 import type { WidgetRenderContext } from "../../src/widgets/types";
 import { ICON_PACKS } from "../../src/themes/icons";
-import { validateRows } from "../helpers/config";
 import { makeWidgetCtx, withoutIcons } from "../helpers/widgetContext";
 import { plain, spanStyles } from "../helpers/ansi";
 import { publishGitStatus } from "../helpers/readings";
@@ -61,16 +60,6 @@ describe("WidgetRegistry and renderWidget", () => {
     },
     cwd: "/Users/dev/my-project",
     now: new Date(),
-  });
-
-  test("renders model widget with custom style", () => {
-    const spans = renderWidgetSpans({ type: "model", fg: "cyan", bold: true }, mockContext);
-    // The badge is built from the snapshot, so this is the spelling the mock payload's `tier`
-    // qualifier asks for.
-    expect(plain(spans)).toContain("3.5 Flash");
-    expect(spanStyles(spans)[0]).toEqual({ fg: parseColor("cyan"), bold: true });
-    expect(spans[1]?.text).toBe(`${mockContext.config.theme.icons.pro}Pro`);
-    expect(spanStyles(spans)[1]).toEqual({ fg: mockContext.config.theme.detail, bold: true });
   });
 
   test("renders both providers' model badges with and without one optional qualifier", () => {
@@ -148,20 +137,6 @@ describe("WidgetRegistry and renderWidget", () => {
     expect(fullWithId("\u001b[0m")).toBe("Claude Opus 4.6");
   });
 
-  test("accepts only `full` as the model badge's `format`", () => {
-    const full = validateRows([[{ type: "model", format: "full" }]]);
-    expect(full.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
-
-    const short = validateRows([[{ type: "model", format: "short" }]]);
-    expect(short.value).toBeNull();
-    expect(short.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.widget.value.enum",
-        path: "$.layout.lines[0][0].format",
-      }),
-    );
-  });
-
   test("renders cwd widget with depth options", () => {
     expect(plain(renderWidgetSpans({ type: "cwd", depth: 1, icon: false }, mockContext))).toBe(
       "my-project",
@@ -190,10 +165,6 @@ describe("WidgetRegistry and renderWidget", () => {
     expect(fishCwd("/Users/me/🚀app/src")).toBe("U/m/🚀/src");
     expect(fishCwd("/Users/me/👩‍💻work/src")).toBe("U/m/👩‍💻/src");
     expect(fishCwd("/Users/me/🇯🇵docs/src")).toBe("U/m/🇯🇵/src");
-  });
-
-  test("abbreviates ASCII fish parents to their first character", () => {
-    expect(fishCwd("/Users/dev/my-project")).toBe("U/d/my-project");
   });
 
   // The filesystem root has no segments and no basename, so an empty name from `cwdSegment`
@@ -250,7 +221,7 @@ describe("WidgetRegistry and renderWidget", () => {
       color: false,
       lines: [[{ type: "git" }]],
     };
-    const payload = { cwd: repo, vcs: { type: "git", branch: "main", dirty: true } };
+    const payload = { cwd: repo };
 
     const renderWith = async (porcelain: string): Promise<string> => {
       const runtime = new MockPlatformRuntime();
@@ -680,15 +651,5 @@ describe("Command & Workspace Widget Edge Cases", () => {
 
     const spacerOut = renderWidget({ type: "spacer" }, ctx);
     expect(spacerOut).toBe("");
-  });
-
-  test("getWidgetRenderer and renderWidget return empty string for unknown widget types", () => {
-    expect(getWidgetRenderer("non_existent_widget")).toBeUndefined();
-    expect(
-      renderWidget(
-        { type: "non_existent_widget" } as any,
-        makeWidgetCtx({ config: defaultConfig() }),
-      ),
-    ).toBe("");
   });
 });

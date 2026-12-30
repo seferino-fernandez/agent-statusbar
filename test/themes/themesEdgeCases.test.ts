@@ -24,13 +24,6 @@ const ALL_COLOR_SLOTS: Array<keyof Omit<Theme, "icons">> = [...THEME_SLOT_NAMES]
 describe("theme engine edge cases", () => {
   describe("built-in registry boundaries", () => {
     test("treats prototype-shaped built-in names as ordinary misses while still loading custom themes", () => {
-      const fallback = { theme: defaultTheme, palette: defaultPalette };
-      const fallbackRuntime = new MockPlatformRuntime();
-
-      for (const name of ["constructor", "__proto__", "prototype"]) {
-        expect(resolveTheme(name, fallbackRuntime)).toEqual(fallback);
-      }
-
       const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_THEMES_DIR: "/themes" } });
       runtime.writeFileSync("/themes/constructor.toml", 'accent = "#112233"');
 

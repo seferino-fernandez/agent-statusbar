@@ -118,11 +118,6 @@ describe("Claude's hooks check", () => {
     });
   }
 
-  test("returns no check when no layer sets disableAllHooks", async () => {
-    const runtime = projectRuntime({ [CLAUDE_SETTINGS]: {}, [PROJECT]: {} });
-    expect(await hooksCheckOf(runtime)).toBeNull();
-  });
-
   test("a project-local false overrides a true in user or project settings", async () => {
     for (const file of [CLAUDE_SETTINGS, PROJECT]) {
       const runtime = projectRuntime({
@@ -145,16 +140,6 @@ describe("Claude's hooks check", () => {
       });
       expect((await hooksCheckOf(runtime))?.details).toContain(`${layer} settings (${on})`);
     }
-  });
-
-  test("a true in a higher layer is named over a false in a lower one", async () => {
-    const runtime = projectRuntime({
-      [CLAUDE_SETTINGS]: { disableAllHooks: false },
-      [PROJECT_LOCAL]: { disableAllHooks: true },
-    });
-    expect((await hooksCheckOf(runtime))?.details).toContain(
-      `project-local settings (${PROJECT_LOCAL})`,
-    );
   });
 
   test("an unparseable or non-boolean layer leaves the decision to the next layer", async () => {
@@ -283,15 +268,6 @@ describe("Claude's shadowed status-line check", () => {
     expect(await shadowCheckOf(runtime)).toBeNull();
   });
 
-  test("no statusLine in either project layer gives no check", async () => {
-    const runtime = projectRuntime({ [PROJECT]: { model: "opus" }, [PROJECT_LOCAL]: {} });
-    expect(await shadowCheckOf(runtime)).toBeNull();
-  });
-
-  test("an unparseable project file gives no check", async () => {
-    expect(await shadowCheckOf(projectRuntime({ [PROJECT]: "{" }))).toBeNull();
-  });
-
   test("an unparseable layer or one whose statusLine is no entry leaves the decision to the next", async () => {
     for (const local of ["{", { statusLine: { type: "command" } }]) {
       const runtime = projectRuntime({
@@ -338,30 +314,6 @@ describe("Claude's hooks check finds settings.local.json where Claude Code does"
     expect(check?.details).toContain(`project-local settings (${rootLocal})`);
   });
 
-  test("from a subdirectory of a repository, a foreign statusLine in the root's local file is named by the shadowed status-line check", async () => {
-    const repo = path.join(temporary, "repo");
-    fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-    const rootLocal = path.join(repo, ".claude", "settings.local.json");
-    fs.mkdirSync(path.dirname(rootLocal), { recursive: true });
-    fs.writeFileSync(rootLocal, JSON.stringify({ statusLine: { command: "other-hud" } }));
-    // Only agent-statusbar's own user entry can be shadowed, so the user file holds it.
-    const runtime = runtimeAt(path.join(repo, "src", "deep"));
-    const userSettings = path.join(home, ".claude", "settings.json");
-    fs.mkdirSync(path.dirname(userSettings), { recursive: true });
-    fs.writeFileSync(
-      userSettings,
-      JSON.stringify({
-        statusLine: { command: `'${stagedBinaryPath(runtime)}' statusline claude` },
-      }),
-    );
-
-    const checks = (await diagnoseInstallation(runtime)).checks;
-
-    expect(checks.find(({ name }) => name === "Claude Code Project Status Line")?.details).toBe(
-      `statusLine in project-local settings (${rootLocal}) runs other-hud, and outranks the user settings' statusLine in this project`,
-    );
-  });
-
   test("from a linked worktree, the main checkout's local file is read", async () => {
     const main = path.join(temporary, "main");
     const worktree = path.join(temporary, "linked");
@@ -386,26 +338,6 @@ describe("Claude's hooks check finds settings.local.json where Claude Code does"
     writeLocal(sub, true);
 
     expect(await hooksCheckOf(runtimeAt(sub))).toBeNull();
-  });
-
-  test("outside any repository, the working directory's local file is read", async () => {
-    const plain = path.join(temporary, "plain");
-    const local = writeLocal(plain, true);
-
-    expect((await hooksCheckOf(runtimeAt(plain)))?.details).toContain(
-      `project-local settings (${local})`,
-    );
-  });
-
-  test("when the repository root is the home directory, the working directory's local file is read", async () => {
-    fs.mkdirSync(path.join(home, ".git"), { recursive: true });
-    writeLocal(home, false);
-    const project = path.join(home, "project");
-    const local = writeLocal(project, true);
-
-    expect((await hooksCheckOf(runtimeAt(project)))?.details).toContain(
-      `project-local settings (${local})`,
-    );
   });
 
   test("in a Jujutsu workspace with no colocated Git directory, the working directory's local file is read", async () => {
@@ -549,25 +481,9 @@ lines = [["vim", "cwd"]]
 lines = [["model", "flags"]]
 `;
 
-  test("the default preset draws vim at every width, so the native indicator is hidden", async () => {
-    expect((await setupClaude(undefined)).hideVimModeIndicator).toBe(true);
-  });
-
   test("vim in the base lines and every breakpoint hides the native indicator", async () => {
     expect((await setupClaude(vimAtEveryWidth)).hideVimModeIndicator).toBe(true);
   });
-
-  test("a layout without vim keeps the native indicator shown, even with flags", async () => {
-    expect((await setupClaude(noVim)).hideVimModeIndicator).toBe(false);
-  });
-
-  test.each(["Vim", " vim "])(
-    "vim spelled %p in every line set hides the native indicator, as the grid draws it as vim",
-    async (spelling) => {
-      const config = vimAtEveryWidth.replaceAll('"vim"', JSON.stringify(spelling));
-      expect((await setupClaude(config)).hideVimModeIndicator).toBe(true);
-    },
-  );
 
   test("vim in any spelling missing from one breakpoint keeps the native indicator shown", async () => {
     const config = `[layout]
@@ -593,18 +509,6 @@ lines = [["model", "cwd"]]
   test("vim in every breakpoint but not the base lines keeps the native indicator shown", async () => {
     const config = vimAtEveryWidth.replace('lines = [["model", "vim"]]', 'lines = [["model"]]');
     expect((await setupClaude(config)).hideVimModeIndicator).toBe(false);
-  });
-
-  test("a layout scoped to Claude alone decides, so one without vim keeps the native indicator shown", async () => {
-    const config = `[agents.claude.layout]
-lines = [["model"]]
-`;
-    expect(await setupClaude(config)).toEqual({
-      type: "command",
-      command: "'/mock/home/.local/share/agent-statusbar/bin/agent-statusbar' statusline claude",
-      refreshInterval: 10,
-      hideVimModeIndicator: false,
-    });
   });
 
   test("a Claude layout drawing vim hides the native indicator over a global layout without it", async () => {

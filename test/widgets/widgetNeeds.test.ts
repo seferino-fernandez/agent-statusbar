@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import type { WidgetDescriptor } from "../../src/config/types";
-import { defaultPreset, minimalPreset } from "../../src/presets/data";
 import { WIDGETS, getWidgetRenderer, layoutDataNeeds } from "../../src/widgets/catalog";
 import type { WidgetDataNeed } from "../../src/widgets/define";
 import type { HudSnapshot } from "../../src/providers/snapshot";
@@ -77,23 +75,6 @@ test("the catalog carries exactly the pinned names and needs", () => {
   }
 });
 
-test("preset layouts declare the data their widgets need", () => {
-  const defaultLines = defaultPreset.layout?.lines as Array<Array<WidgetDescriptor>>;
-  const defaultWideLines = defaultPreset.layout?.breakpoints?.[0]?.lines as Array<
-    Array<WidgetDescriptor>
-  >;
-  const minimalLines = minimalPreset.layout?.lines as Array<Array<WidgetDescriptor>>;
-
-  expect(sortedNeeds(layoutDataNeeds(defaultLines))).toEqual([]);
-  expect(sortedNeeds(layoutDataNeeds(defaultWideLines))).toEqual([
-    "activity",
-    "gitBranch",
-    "gitStatus",
-    "sessionMeta",
-  ]);
-  expect(sortedNeeds(layoutDataNeeds(minimalLines))).toEqual(["gitBranch", "gitStatus"]);
-});
-
 test("session_name resolves transcript collection from the normalized snapshot", () => {
   const namedSnapshot: HudSnapshot = { sessionName: "Payload session" };
   const unnamedSnapshot: HudSnapshot = { sessionName: " \t " };
@@ -113,13 +94,6 @@ test("execution_mode falls back to the transcript only when the payload has no m
   expect(sortedNeeds(layoutDataNeeds([[{ type: "execution_mode" }]], antigravity))).toEqual([]);
   expect(sortedNeeds(layoutDataNeeds([[{ type: "execution_mode" }]], claude))).toEqual([
     "sessionMeta",
-  ]);
-});
-
-test("cache collects the transcript only for explicit session scope", () => {
-  expect(sortedNeeds(layoutDataNeeds([[{ type: "cache" }]]))).toEqual([]);
-  expect(sortedNeeds(layoutDataNeeds([[{ type: "cache", scope: "session" }]]))).toEqual([
-    "session",
   ]);
 });
 

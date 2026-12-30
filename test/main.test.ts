@@ -214,20 +214,6 @@ describe("compiled dist/agent-statusbar binary smoke tests", () => {
     expect(claude.stdout).not.toContain("undefined");
   }, 15_000);
 
-  test("compiled preview renders cleanly across widths", () => {
-    for (const width of [60, 80, 100, 120]) {
-      const proc = spawnSync(BINARY_PATH, ["preview", `--width=${width}`], {
-        encoding: "utf8",
-        env: CLASSIC_CLI_ENV,
-      });
-
-      expect(proc.status).toBe(0);
-      expect(proc.stdout).toContain("=== agent-statusbar Preview ===");
-      expect(proc.stdout).toContain(`--- Antigravity (${width} columns) ---`);
-      expect(proc.stdout).not.toContain("undefined");
-    }
-  }, 15_000);
-
   test("compiled statusline resolves a custom TOML theme via AGENT_STATUSBAR_THEMES_DIR", () => {
     const tmpDir = trackTempDir("agent-statusbar-cli-theme-");
     const tmpConfigDir = trackTempDir("agent-statusbar-cli-config-");

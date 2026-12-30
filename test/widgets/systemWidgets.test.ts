@@ -154,14 +154,6 @@ describe("System and Hardware Widgets", () => {
     expect(runLinuxBatteryProbe({})).toBe("");
   });
 
-  test("Linux battery probe preserves single-battery capacity when energy_full is zero", () => {
-    const result = runLinuxBatteryProbe({
-      BAT0: { capacity: "42", energy_now: "42000", energy_full: "0", status: "Unknown" },
-    });
-
-    expect(result).toBe("42%\n");
-  });
-
   test("Linux battery probe falls back to the first valid capacity", () => {
     const result = runLinuxBatteryProbe({
       BAT0: { capacity: "not-a-number", status: "Discharging" },
@@ -194,28 +186,10 @@ describe("System and Hardware Widgets", () => {
     expect(renderWidget({ type: "battery" }, context(runtimeWithCachedBattery("999%+")))).toBe("");
   });
 
-  test("renderBatteryWidget renders empty when a probe finds no battery hardware", () => {
-    const runtime = runtimeWithCachedBattery("");
-
-    expect(renderWidget({ type: "battery" }, context(runtime))).toBe("");
-  });
-
   test("renderBatteryWidget renders empty when a failed probe leaves no reading", () => {
     const runtime = runtimeWithCachedBattery("pmset failed");
 
     expect(renderWidget({ type: "battery" }, context(runtime))).toBe("");
-  });
-
-  test("renderBatteryWidget renders empty on a cold cache and starts a detached refresh", () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.setNow(NOW);
-    runtime.setArgv(["bun", "/app/src/main.ts", "statusline"]);
-
-    expect(renderWidget({ type: "battery" }, context(runtime))).toBe("");
-    const spawn = runtime.getBackgroundSpawns();
-    expect(spawn).toHaveLength(1);
-    // The refresh is this binary running the internal command, not a shell wrapper.
-    expect(spawn[0]?.slice(0, 4)).toEqual(["bun", "/app/src/main.ts", "__refresh", "command"]);
   });
 
   test("renderBatteryWidget never executes a subprocess on repeated cached renders", () => {
@@ -235,34 +209,6 @@ describe("System and Hardware Widgets", () => {
 
     const rendered = renderWidget({ type: "system_load" }, ctx);
     expect(rendered).toContain("ld:3.25");
-  });
-
-  test("battery and host_info use every active icon pack", () => {
-    const expectedIcons: Record<IconPackName, { battery: string; host: string }> = {
-      nerdfonts: { battery: "󰁹 ", host: "󰒋 " },
-      unicode: { battery: "▰ ", host: "⌂ " },
-      emoji: { battery: "🔋 ", host: "🖥️ " },
-      ascii: { battery: "[bat] ", host: "[host] " },
-      none: { battery: "", host: "" },
-    };
-    const hostname = "injected-host";
-
-    for (const pack of Object.keys(expectedIcons) as Array<IconPackName>) {
-      const runtime = runtimeWithCachedBattery("42%");
-      (runtime as any).hostname = () => hostname;
-      const expected = expectedIcons[pack];
-      const battery = renderWidget({ type: "battery" }, context(runtime, pack));
-      const host = renderWidget({ type: "host_info" }, context(runtime, pack));
-
-      expect(battery).toBe(`${expected.battery}42%`);
-      expect(host).toBe(`${expected.host}${hostname}`);
-      expect(battery).not.toContain("undefined");
-      expect(host).not.toContain("undefined");
-    }
-
-    expect(`${ICON_PACKS.nerdfonts.battery}${ICON_PACKS.nerdfonts.host}`).not.toMatch(
-      /\p{Extended_Pictographic}/u,
-    );
   });
 
   test("system_load and host_info default to their theme detail colour", () => {

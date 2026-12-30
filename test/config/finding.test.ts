@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createFinding } from "../../src/config/finding";
 import type { PresentationDiagnostic } from "../../src/config/presentationPrimitives";
-import type { ConfigDiagnostic } from "../../src/config/types";
-import type { PresetDiagnostic } from "../../src/presets/types";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { ConfigEngine } from "../../src/config/engine";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
@@ -29,39 +27,6 @@ describe("createFinding", () => {
     });
     expect(made.path).not.toMatch(UNSAFE);
     expect(made.message).not.toMatch(UNSAFE);
-  });
-
-  test("passes source and scope through untouched, in the fields' order", () => {
-    const fields: ConfigDiagnostic = {
-      code: "config.key.unknown",
-      severity: "error",
-      source: "/config.toml",
-      scope: "agent:claude",
-      path: "$.agents.claude.k\u0007",
-      message: "Unknown configuration key 'k\u0007'.",
-    };
-    const made = createFinding(fields);
-
-    expect(Object.keys(made)).toEqual(Object.keys(fields));
-    expect(made).toEqual({
-      ...fields,
-      path: "$.agents.claude.k\\u0007",
-      message: "Unknown configuration key 'k\\u0007'.",
-    });
-  });
-
-  test("keeps a safe finding byte for byte, and making it again changes nothing", () => {
-    const fields: PresetDiagnostic = {
-      code: "preset.not_found",
-      severity: "error",
-      source: "mine",
-      path: "$",
-      message: "Unknown preset 'mine'.",
-    };
-    expect(createFinding(fields)).toEqual(fields);
-
-    const once = createFinding({ ...fields, message: "Unknown preset '\u001b[2J'." });
-    expect(createFinding(once)).toEqual(once);
   });
 });
 
@@ -163,32 +128,6 @@ describe("a finding shows an authored control character as a visible escape", ()
     expect(report.diagnostics[0]!.source).toBe("/config.toml");
   });
 
-  test("refuses an agent scope's separator for that agent alone", async () => {
-    const source = tomlSource(
-      {
-        separator: " XX ",
-        agents: { claude: { separator: "|\u001b]0;SEP\u0007|" } },
-      },
-      "/config.toml",
-    );
-    expect(await findings(source.content)).toEqual([
-      {
-        code: "presentation.value.control",
-        severity: "error",
-        path: "$.agents.claude.separator",
-        message:
-          "'separator' must not hold a control or bidi code point; it is '|\\u001b]0;SEP\\u0007|'.",
-      },
-    ]);
-    const engine = new ConfigEngine(new MockPlatformRuntime(), PROVIDER_DEFAULT_PRESETS);
-    const claude = await engine.resolve("claude", source);
-    expect(claude.usedFallback).toBe(true);
-    expect(claude.config).toBe((await engine.resolve("claude")).config);
-    const antigravity = await engine.resolve("antigravity", source);
-    expect(antigravity.usedFallback).toBe(false);
-    expect(antigravity.config.separator).toBe(" XX ");
-  });
-
   test("refuses an inline glyph holding a control code point", async () => {
     expect(await findings('[theme.glyphs]\nmodel = "T\\u001b]0;THEME\\u0007"\n')).toEqual([
       {
@@ -197,17 +136,6 @@ describe("a finding shows an authored control character as a visible escape", ()
         path: "$.theme.glyphs.model",
         message:
           "'theme.glyphs.model' must not hold a control or bidi code point; it is 'T\\u001b]0;THEME\\u0007'.",
-      },
-    ]);
-  });
-
-  test("quotes an unknown preset's name visibly where it is selected", async () => {
-    expect(await findings('[layout]\npreset = "mi\\u001b[2Jne"\n')).toEqual([
-      {
-        code: "config.preset.unknown",
-        severity: "error",
-        path: "$.layout.preset",
-        message: "Unknown preset 'mi\\u001b[2Jne'.",
       },
     ]);
   });

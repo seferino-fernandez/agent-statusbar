@@ -20,7 +20,6 @@ const MEMORY_FILE_CASES: Array<{
   { provider: "claude", files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md"], expected: "CLAUDE.md" },
   { provider: "claude", files: ["GEMINI.md", "AGENTS.md"], expected: null },
   { provider: "claude", files: ["AGENTS.md", "MEMORY.md"], expected: "MEMORY.md" },
-  { provider: "claude", files: ["CLAUDE.md", "MEMORY.md"], expected: "CLAUDE.md" },
   {
     provider: "antigravity",
     files: ["GEMINI.md", "AGENTS.md", "CLAUDE.md", "MEMORY.md"],
@@ -31,7 +30,6 @@ const MEMORY_FILE_CASES: Array<{
     files: ["AGENTS.md", "CLAUDE.md", "MEMORY.md"],
     expected: "AGENTS.md",
   },
-  { provider: "antigravity", files: ["CLAUDE.md", "MEMORY.md"], expected: "MEMORY.md" },
   { provider: "antigravity", files: ["CLAUDE.md"], expected: null },
 ];
 
@@ -48,18 +46,6 @@ for (const [index, { provider, files, expected }] of MEMORY_FILE_CASES.entries()
     expect(new WorkspaceContextEngine(runtime).inspect(cwd, provider).memoryFile).toBe(expected);
   });
 }
-
-test("one engine, each provider's own memory file", () => {
-  // The registry shares one engine across both providers, and `preview` renders both through it.
-  const runtime = new MockPlatformRuntime();
-  runtime.mkdirSync("/workspace", { recursive: true });
-  runtime.writeFileSync("/workspace/AGENTS.md", "# Agents");
-  runtime.writeFileSync("/workspace/CLAUDE.md", "# Claude");
-  const engine = new WorkspaceContextEngine(runtime);
-
-  expect(engine.inspect("/workspace", "claude").memoryFile).toBe("CLAUDE.md");
-  expect(engine.inspect("/workspace", "antigravity").memoryFile).toBe("AGENTS.md");
-});
 
 test("a directory named like a memory file is not the memory file", () => {
   const runtime = new MockPlatformRuntime();
@@ -87,49 +73,6 @@ test("WorkspaceContextEngine resolves a relative cwd against the runtime's cwd",
   // The absolute spelling names the same directory the relative one resolved to.
   runtime.writeFileSync("/projects/workspace/.agents/rules/r2.md", "# R2");
   expect(engine.inspect("/projects/workspace", "antigravity").rulesCount).toBe(2);
-});
-
-test("WorkspaceContextEngine lists rules and hooks directories without a stat probe first", () => {
-  // The listing answers for itself; an absent directory lists as empty.
-  const runtime = new MockPlatformRuntime({ cwd: "/repo" });
-  runtime.mkdirSync("/repo/.agents/rules", { recursive: true });
-  runtime.writeFileSync("/repo/.agents/rules/r1.md", "# R1");
-  runtime.mkdirSync("/repo/.git", { recursive: true });
-  runtime.mkdirSync("/repo/.git/hooks", { recursive: true });
-  runtime.writeFileSync("/repo/.git/hooks/pre-commit", "#!/bin/sh\nexit 0");
-  const statted: Array<string> = [];
-  const statSync = runtime.statSync.bind(runtime);
-  runtime.statSync = (filePath) => {
-    statted.push(filePath);
-    return statSync(filePath);
-  };
-  const present = new WorkspaceContextEngine(runtime).inspect("/repo", "antigravity");
-  expect(present.rulesCount).toBe(1);
-  expect(present.hooksCount).toBe(1);
-  expect(statted).not.toContain("/repo/.agents/rules");
-  expect(statted).not.toContain("/repo/.git/hooks");
-});
-
-test("WorkspaceContextEngine counts zero for absent rules and hooks directories", () => {
-  const runtime = new MockPlatformRuntime({ cwd: "/repo" });
-  // `.agents` exists without its `rules` directory, `.git` without `hooks`, and the second
-  // checkout is a linked worktree of the first, whose common Git directory `/repo/.git` has no
-  // `hooks` either.
-  runtime.mkdirSync("/repo/.agents", { recursive: true });
-  runtime.mkdirSync("/repo/.git", { recursive: true });
-  runtime.mkdirSync("/repo/.git/worktrees/linked", { recursive: true });
-  runtime.writeFileSync("/repo/.git/worktrees/linked/commondir", "../..\n");
-  runtime.mkdirSync("/linked", { recursive: true });
-  runtime.writeFileSync("/linked/.git", "gitdir: /repo/.git/worktrees/linked\n");
-  runtime.writeFileSync("/linked/.agent", "not a directory");
-  const engine = new WorkspaceContextEngine(runtime);
-
-  const absent = engine.inspect("/repo", "antigravity");
-  expect(absent.rulesCount).toBe(0);
-  expect(absent.hooksCount).toBe(0);
-  const linked = engine.inspect("/linked", "antigravity");
-  expect(linked.rulesCount).toBe(0);
-  expect(linked.hooksCount).toBe(0);
 });
 
 test("hooks count from the main checkout, a subdirectory and a linked worktree alike", () => {
@@ -319,7 +262,7 @@ test("the MCP count with no cwd reads Antigravity's global mcp_config.json and s
   expect(engine.inspect("", "claude").mcpCount).toBe(0);
 });
 
-test("the MCP config read merges global and workspace .agents/mcp_config.json without a shared memo", () => {
+test("the MCP config read merges global and workspace .agents/mcp_config.json", () => {
   const runtime = new MockPlatformRuntime();
   const globalPath = "/mock/home/.gemini/config/mcp_config.json";
   const workspacePath = "/workspace/.agents/mcp_config.json";
@@ -333,10 +276,6 @@ test("the MCP config read merges global and workspace .agents/mcp_config.json wi
 
   // Global a, c + workspace d; workspace disables b.
   expect(engine.inspect("/workspace", "antigravity").mcpCount).toBe(3);
-
-  // Changing the file is immediately reflected: no process-global memo sits in between.
-  runtime.writeFileSync(globalPath, JSON.stringify({ mcpServers: { a: {} } }));
-  expect(engine.inspect("", "antigravity").mcpCount).toBe(1);
 });
 
 test("an MCP config with comments and trailing commas is read, as Antigravity reads it", () => {

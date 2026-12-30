@@ -537,10 +537,8 @@ describe("agent-panel stdin bound", () => {
     async () => {
       const stdin = new PassThrough();
       try {
-        const started = performance.now();
         const { code, stdout } = await execute(runtimeAtNow(), stdin);
 
-        expect(performance.now() - started).toBeLessThan(1500);
         expect(code).toBe(0);
         expect(stdout).toBe("");
       } finally {

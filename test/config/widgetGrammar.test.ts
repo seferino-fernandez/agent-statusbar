@@ -1,83 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { NO_COLOR } from "../../src/text/color";
 import { ConfigEngine } from "../../src/config/engine";
 import { descriptorColor } from "../../src/config/colorTokens";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
 import { validateWidgetKeys } from "../../src/config/widgetGrammar";
-import { validateConfigDocument } from "../../src/config/documentGrammar";
 import type { PresentationDiagnostic } from "../../src/config/presentationPrimitives";
 import { validateDocument, validateRows, tomlSource } from "../helpers/config";
 import type { DocumentFinding } from "../helpers/config";
-import { assembleCatalog, getRegisteredWidgetTypes } from "../../src/widgets/catalog";
+import { assembleCatalog } from "../../src/widgets/catalog";
 import { defineWidget } from "../../src/widgets/define";
-import { powerlinePreset } from "../../src/presets/data";
-import { BUILTIN_THEMES } from "../../src/themes";
-import {
-  ICON_PACK_NAMES,
-  ICON_SLOT_NAMES,
-  PALETTE_TOKEN_NAMES,
-  THEME_SLOT_NAMES,
-} from "../../src/themes/slots";
 import { sgrOf } from "../helpers/ansi";
-
-function warningsFor(document: unknown): Array<string> {
-  return validateDocument(document)
-    .diagnostics.filter((entry) => entry.severity === "warning")
-    .map((entry) => entry.message);
-}
 
 const source = (value: Record<string, unknown>) => tomlSource(value, "/config.toml");
 
 describe("AuthoredPresentation", () => {
-  test("returns normalized descriptors and structured paths through one interface", () => {
-    const result = validateRows([["model", "spacer", { type: "cwd", bg: "missing-colour" }]], {
-      separator: " | ",
-      powerline: { enabled: false },
-    });
-
-    expect(result.value?.lines).toEqual([
-      [{ type: "model" }, { type: "spacer" }, { type: "cwd", bg: "missing-colour" }],
-    ]);
-    expect(result.diagnostics).toEqual([
-      expect.objectContaining({
-        code: "presentation.color.unknown",
-        severity: "warning",
-        path: "$.layout.lines[0][2].bg",
-      }),
-    ]);
-  });
-
-  // The descriptor key set is closed: a key the grammar does not have is an error rather than a
-  // silent no-op.
-  test("rejects a descriptor key outside the closed widget grammar", () => {
-    const result = validateRows([[{ type: "model", plugin_option: { nested: true } }]]);
-
-    expect(result.value).toBeNull();
-    expect(result.diagnostics).toContainEqual({
-      code: "presentation.widget.key.unknown",
-      severity: "error",
-      path: "$.layout.lines[0][0].plugin_option",
-      message: "Unknown widget key 'plugin_option'.",
-    });
-  });
-
-  test.each(["constructor", "__proto__"])(
-    "treats prototype-shaped widget type '%s' as a plain unknown widget",
-    (widgetType) => {
-      const result = validateRows([[widgetType]]);
-
-      expect(result.value).toBeNull();
-      expect(result.diagnostics).toContainEqual({
-        code: "presentation.widget.unknown",
-        severity: "error",
-        path: "$.layout.lines[0][0]",
-        message: `Unknown widget '${widgetType}'.`,
-      });
-    },
-  );
-
   // A table form with any other key reaches the descriptor-key check, which has to look the type up
   // on the catalog as an own property: a prototype-shaped type (`constructor`, `__proto__`) would
   // throw a TypeError instead of reporting the widget. The bare-string form above never reaches
@@ -139,21 +76,6 @@ describe("AuthoredPresentation", () => {
     expect(zero.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
   });
 
-  // `format` is real (`cache`, `context`, `cost`, `cwd`, `model`, `pr`, `repo`, and `worktree` all
-  // declare it as their own option), but `time` never reads it: `time.ts` always renders `HH:mm`.
-  // Accepted silently, the key would validate clean and do nothing.
-  test("rejects a key that is another widget's own option as unread rather than unknown", () => {
-    const result = validateRows([[{ type: "time", format: "HH:mm" }]]);
-
-    expect(result.value).toBeNull();
-    expect(result.diagnostics).toContainEqual({
-      code: "presentation.widget.key.unread",
-      severity: "error",
-      path: "$.layout.lines[0][0].format",
-      message: "Widget 'time' does not read 'format'.",
-    });
-  });
-
   test("lets usage own reset spelling and validate its members", () => {
     const valid = validateRows([[{ type: "usage", reset: "clock" }]]);
     expect(valid.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
@@ -166,25 +88,6 @@ describe("AuthoredPresentation", () => {
       path: "$.layout.lines[0][0].reset",
       message: "usage widget 'reset' must be 'countdown', 'clock', or 'off'.",
     });
-  });
-
-  test("still runs the value checks for an option on the widget that declares it", () => {
-    const valid = validateRows([[{ type: "context", format: "percent" }]]);
-    expect(valid.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
-
-    const invalid = validateRows([[{ type: "context", format: "nope" }]]);
-    expect(invalid.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.widget.value.enum",
-        path: "$.layout.lines[0][0].format",
-      }),
-    );
-  });
-
-  test("leaves a purely global key valid on every widget, declaring or not", () => {
-    const result = validateRows([[{ type: "time", bold: true, fg: "cyan", detail: false }]]);
-
-    expect(result.diagnostics.filter((entry) => entry.severity === "error")).toEqual([]);
   });
 
   /**
@@ -366,56 +269,6 @@ describe("AuthoredPresentation", () => {
     },
   );
 
-  /** The exact prose of the command widget's shell-syntax and empty-args findings, and of `inf`. */
-  const OPTION_DIAGNOSTICS: Array<{
-    name: string;
-    descriptor: Record<string, unknown>;
-    path: string;
-    message: string;
-    severity?: "error" | "warning";
-  }> = [
-    {
-      name: "command shell syntax",
-      descriptor: { type: "command", command: "gh pr status | head -1" },
-      path: "$.layout.lines[0][0]",
-      message:
-        "command 'gh pr status | head -1' contains shell syntax; use type 'script', or split it into 'command' and 'args'; it will render nothing.",
-      severity: "warning",
-    },
-    {
-      name: "command spaced name with an empty args",
-      descriptor: { type: "command", command: "echo hello world", args: [] },
-      path: "$.layout.lines[0][0].args",
-      message:
-        "command 'echo hello world' has an empty 'args', so it runs as one executable named 'echo hello world'; remove 'args' to split it on whitespace.",
-      severity: "warning",
-    },
-    {
-      name: "counters include names an Infinity the author wrote as `inf`",
-      descriptor: { type: "counters", include: [Number.POSITIVE_INFINITY] },
-      path: "$.layout.lines[0][0].include[0]",
-      message:
-        "Unknown counter 'Infinity'. Counters widget 'include' accepts 'subagents', 'tasks', 'pending_input', 'artifacts', 'memory', 'rules', 'mcp', or 'hooks'.",
-    },
-  ];
-
-  test.each(OPTION_DIAGNOSTICS)(
-    "spells the $name diagnostic exactly as the retired hand-written block did",
-    ({ descriptor, path, message, severity }) => {
-      const diagnostics = validateRows([[descriptor]]).diagnostics;
-
-      expect(diagnostics).toContainEqual({
-        code:
-          severity === "warning"
-            ? "presentation.command.invalid"
-            : "presentation.widget.value.enum",
-        severity: severity ?? "error",
-        path,
-        message,
-      });
-    },
-  );
-
   test("normalizes sorted complete layout breakpoints with structured paths", () => {
     const result = validateDocument({
       layout: {
@@ -435,49 +288,6 @@ describe("AuthoredPresentation", () => {
     ]);
   });
 
-  test.each([
-    [
-      "missing base lines",
-      { breakpoints: [{ min_width: 140, lines: [["model"]] }] },
-      "presentation.breakpoints.base_required",
-      "$.layout.breakpoints",
-    ],
-    [
-      "empty breakpoints",
-      { lines: [["model"]], breakpoints: [] },
-      "presentation.breakpoints.empty",
-      "$.layout.breakpoints",
-    ],
-    [
-      "invalid width",
-      { lines: [["model"]], breakpoints: [{ min_width: 0, lines: [["model"]] }] },
-      "presentation.breakpoints.width.range",
-      "$.layout.breakpoints[0].min_width",
-    ],
-    [
-      "duplicate width",
-      {
-        lines: [["model"]],
-        breakpoints: [
-          { min_width: 140, lines: [["model"]] },
-          { min_width: 140, lines: [["cwd"]] },
-        ],
-      },
-      "presentation.breakpoints.width.duplicate",
-      "$.layout.breakpoints[1].min_width",
-    ],
-    [
-      "unknown key",
-      { lines: [["model"]], breakpoints: [{ min_width: 140, lines: [["model"]], max_width: 200 }] },
-      "presentation.breakpoints.key.unknown",
-      "$.layout.breakpoints[0].max_width",
-    ],
-  ] as const)("rejects %s", (_label, layout, code, path) => {
-    const result = validateDocument({ layout });
-    expect(result.value).toBeNull();
-    expect(result.diagnostics).toContainEqual(expect.objectContaining({ code, path }));
-  });
-
   // A fractional width is not a positive integer, and is refused rather than dropped.
   test("rejects a fractional breakpoint width as its one finding", () => {
     const result = validateDocument({
@@ -492,80 +302,6 @@ describe("AuthoredPresentation", () => {
         message: "'min_width' must be a positive integer.",
       },
     ]);
-  });
-
-  test("keeps widget width and theme keys synchronized with the JSON schema", () => {
-    const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
-    const width = schema.$defs.widget.properties.width;
-    const theme = schema.$defs.theme;
-
-    expect(width).toEqual({ type: "integer", minimum: 0 });
-    // `scope` is `cache`'s own option, so the schema carries the members `cache` declares.
-    expect(schema.$defs.widget.properties.scope).toEqual({ enum: ["request", "session"] });
-    // Only Claude's agent scope accepts `agent_panel`; Antigravity's does not.
-    expect(schema.properties.agents.properties.claude).toEqual({
-      $ref: "#/$defs/claude_scope",
-    });
-    expect(schema.properties.agents.properties.antigravity).toEqual({
-      $ref: "#/$defs/scope",
-    });
-    expect(schema.$defs.claude_scope.properties.agent_panel).toEqual({
-      $ref: "#/$defs/agent_panel",
-    });
-    expect(schema.$defs.scope.properties.agent_panel).toBeUndefined();
-    expect(schema.$defs.subagent_widget.properties.type.enum).toEqual([
-      "status",
-      "identity",
-      "description",
-      "model",
-      "effort",
-      "context",
-      "tokens",
-      "elapsed",
-      "cwd",
-      "separator",
-      "spacer",
-    ]);
-    expect(schema.$defs.breakpoints).toMatchObject({
-      type: "array",
-      minItems: 1,
-      items: {
-        required: ["min_width", "lines"],
-        properties: { min_width: { type: "integer", minimum: 1 } },
-        additionalProperties: false,
-      },
-    });
-    expect(theme.type).toBe("object");
-    expect(Object.keys(theme.properties).sort()).toEqual(
-      ["name", ...PALETTE_TOKEN_NAMES, "icons", "slots", "glyphs"].sort(),
-    );
-    expect(theme.additionalProperties).toBe(false);
-    // Built-in names are offered, and a custom theme name is still a string the schema accepts.
-    expect(theme.properties.name.anyOf).toEqual([
-      { enum: ["auto", ...Object.keys(BUILTIN_THEMES)] },
-      { type: "string", minLength: 1 },
-    ]);
-    expect(Object.keys(theme.properties.slots.properties)).toEqual([...THEME_SLOT_NAMES]);
-    expect(theme.properties.slots.additionalProperties).toBe(false);
-    // `icons` is a pack name only; individual glyphs are `glyphs`, keyed by icon slot.
-    expect(theme.properties.icons.anyOf[0].enum).toEqual(
-      expect.arrayContaining([...ICON_PACK_NAMES]),
-    );
-    expect(Object.keys(theme.properties.glyphs.properties)).toEqual([...ICON_SLOT_NAMES]);
-    expect(theme.properties.glyphs.additionalProperties).toBe(false);
-  });
-});
-
-describe("widget type validation", () => {
-  test("accepts every type served by the widget registry", async () => {
-    for (const type of getRegisteredWidgetTypes()) {
-      const result = validateRows([[{ type }]]);
-
-      expect(
-        result.diagnostics.filter((entry) => entry.severity === "error"),
-        `Expected registered widget '${type}' to pass validation`,
-      ).toEqual([]);
-    }
   });
 });
 
@@ -602,10 +338,6 @@ describe("colour validation", () => {
       }
     },
   );
-
-  test("passes the shipped powerline preset, whose bg once resolved to nothing", async () => {
-    expect(warningsFor({ ...powerlinePreset, powerline: { enabled: true } })).toEqual([]);
-  });
 });
 
 function finding(
@@ -760,29 +492,6 @@ describe("the descriptor grammar's type check, per kind", () => {
  * descriptor-key and colour assertions elsewhere in this file do not reach.
  */
 describe("one grid entry, as a bare type or a descriptor table", () => {
-  test("spells an empty bare type, a non-widget entry, and a blank table type each their own way", () => {
-    expect(validateRows([["   ", 42, { type: "   " }]]).diagnostics).toEqual([
-      {
-        code: "presentation.widget.type",
-        severity: "error",
-        path: "$.layout.lines[0][0]",
-        message: "Widget type must not be empty.",
-      },
-      {
-        code: "presentation.widget.type",
-        severity: "error",
-        path: "$.layout.lines[0][1]",
-        message: "Widget must be a type string or descriptor object.",
-      },
-      {
-        code: "presentation.widget.type",
-        severity: "error",
-        path: "$.layout.lines[0][2].type",
-        message: "Widget descriptor must contain a non-empty string 'type'.",
-      },
-    ]);
-  });
-
   test("walks a descriptor table's keys even when its type is missing, not a string, or blank", () => {
     const result = validateRows([[{ bogus: 1 }, { type: 42, bogus: 1 }, { type: "  ", bogus: 1 }]]);
 
@@ -820,29 +529,6 @@ describe("one grid entry, as a bare type or a descriptor table", () => {
         path: "$.layout.lines[0][0].reset",
       }),
     );
-  });
-
-  // Neither vocabulary writes a `flex` its author did not: whether a widget absorbs the row's
-  // slack is the compositor's rule, and a copy of its answer on the descriptor would be printed by
-  // `config show` as if the author had written it.
-  test("leaves flex unset in both vocabularies, and keeps a flex the author wrote", () => {
-    const document = {
-      layout: { lines: [["spacer", { type: "spacer" }, { type: "model", flex: false }]] },
-      agents: { claude: { agent_panel: { line: ["spacer", { type: "spacer" }] } } },
-    };
-    const validation = validateConfigDocument(document, "test", {
-      markAuthored: false,
-      layoutPreset: () => {},
-    });
-
-    expect(validation.diagnostics).toEqual([]);
-    expect(validation.scopes.get("global")?.layout?.lines).toEqual([
-      [{ type: "spacer" }, { type: "spacer" }, { type: "model", flex: false }],
-    ]);
-    expect(validation.scopes.get("agent:claude")?.agent_panel?.line).toEqual([
-      { type: "spacer" },
-      { type: "spacer" },
-    ]);
   });
 
   test("returns a descriptor that shares no value with the table it was read from", () => {

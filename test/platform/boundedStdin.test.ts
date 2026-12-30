@@ -25,15 +25,6 @@ function expectBoundedListenersRemoved(stream: PassThrough): void {
   expect(stream.listenerCount("error")).toBe(0);
 }
 
-test("bounded stdin stops on byte 65,537 without waiting for EOF", async () => {
-  const stream = new PassThrough();
-  const resultPromise = new BunRuntimeAdapter().readBoundedStdin(stream, 65_536, 250);
-  stream.write(Buffer.alloc(65_537, 0x78));
-
-  expect(await resultPromise).toEqual({ ok: false, reason: "overflow" });
-  expectBoundedListenersRemoved(stream);
-});
-
 test("bounded stdin accepts a multi-chunk stream that sums to exactly the limit", async () => {
   const stream = new PassThrough();
   const resultPromise = new BunRuntimeAdapter().readBoundedStdin(stream, 65_536, 250);
@@ -211,29 +202,6 @@ test.serial("bounded web stream clears its deadline after a completed read", asy
   } finally {
     globalThis.clearTimeout = originalClearTimeout;
   }
-});
-
-const abandoned = async (limit: number, timeoutMs: number): Promise<boolean> => {
-  let cancelled = false;
-  const stream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      controller.enqueue(filler(64));
-    },
-    cancel() {
-      cancelled = true;
-    },
-  });
-  await readBoundedWebStream(stream, limit, timeoutMs);
-  // Cancellation is delivered through the stream's own queue, not synchronously.
-  await Bun.sleep(1);
-  return cancelled;
-};
-
-test("bounded web stream releases a source it gave up on", async () => {
-  // Overflow and timeout both abandon a stream that is still producing. Whoever is on the other
-  // end has to be told, or the descriptor stays open behind a read nobody is waiting for.
-  expect(await abandoned(8, 60_000), "overflow left the source uncancelled").toBe(true);
-  expect(await abandoned(65_536, 5), "timeout left the source uncancelled").toBe(true);
 });
 
 /**

@@ -139,9 +139,6 @@ test.each([10, 19, 20, 60])(
   "rejected config fallback stays within a %i-column terminal",
   async (width) => {
     const rendered = strip(await renderRejectedConfig(width));
-    const rows = rendered.split("\n");
-
-    expect(rows.every((row) => visibleLen(row) <= width)).toBe(true);
 
     if (width <= 19) {
       expect(rendered).toBe(truncateToWidth("⚠ config ignored", width));

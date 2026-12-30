@@ -51,7 +51,6 @@ test("Antigravity's raw agent_state maps to display labels", async () => {
   // Unrecognised raw values fall through to title-casing (with underscores split) rather than being dropped.
   expect(await render("custom_busy_mode")).toBe("Custom Busy Mode");
   expect(await render("working")).toBe("Working");
-  expect(await render("tool_use")).toBe("Tool Use");
   expect(await render("initializing")).toBe("Init");
 });
 

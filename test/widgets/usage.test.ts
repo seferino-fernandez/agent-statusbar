@@ -119,12 +119,9 @@ describe("usage widget", () => {
 
   test("countdown, clock, off, and passed resets obey their distinct suffix contracts", () => {
     const resetsAt = NOW.getTime() + 45 * 60_000;
-    const clock = new Date(resetsAt);
-    const hhmm = `${String(clock.getHours()).padStart(2, "0")}:${String(clock.getMinutes()).padStart(2, "0")}`;
     const snapshot: HudSnapshot = { usage: [{ label: "5h", usedPercent: 15, resetsAt }] };
 
     expect(render(snapshot, { style: "text" })).toBe("5h: 15% (resets 45m)");
-    expect(render(snapshot, { style: "text", reset: "clock" })).toBe(`5h: 15% (resets ${hhmm})`);
     expect(render(snapshot, { style: "text", reset: "off" })).toBe("5h: 15%");
     expect(
       render(

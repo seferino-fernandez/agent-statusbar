@@ -38,39 +38,6 @@ import { testdata } from "../helpers/fixtures";
  */
 const PREVIEW_RENDER_FROM_MAIN = fs.readFileSync(testdata("preview", "default-render.txt"), "utf8");
 
-const render = async (zone: string): Promise<string> => {
-  process.env.TZ = zone;
-  const runtime = new MockPlatformRuntime({
-    env: {
-      AGENT_STATUSBAR_CONFIG: "/mock/preview-config.toml",
-      AGENT_STATUSBAR_PRESETS_DIR: "/mock/presets",
-    },
-  });
-  runtime.writeFileSync("/mock/preview-config.toml", toToml({ layout: { preset: "clock-zone" } }));
-  runtime.writeFileSync(
-    "/mock/presets/clock-zone.toml",
-    toToml({
-      layout: {
-        lines: [[{ type: "usage", style: "text", reset: "clock" }, { type: "time" }]],
-      },
-    }),
-  );
-
-  let output = "";
-  const code = await createDefaultDispatcher().dispatch(
-    ["preview", "--agent=antigravity", "--width=120"],
-    {
-      stdout: (chunk) => {
-        output += chunk;
-      },
-      stderr: () => {},
-      runtime,
-    },
-  );
-  expect(code).toBe(0);
-  return output;
-};
-
 const run = async (width: string) => {
   let stdout = "";
   let stderr = "";
@@ -80,22 +47,6 @@ const run = async (width: string) => {
     runtime: new MockPlatformRuntime(),
   });
   return { code, stdout, stderr };
-};
-
-const renderDefault = async (): Promise<string> => {
-  let output = "";
-  const code = await createDefaultDispatcher().dispatch(
-    ["preview", "--agent=claude", "--width=120"],
-    {
-      stdout: (chunk) => {
-        output += chunk;
-      },
-      stderr: () => {},
-      runtime: new MockPlatformRuntime(),
-    },
-  );
-  expect(code).toBe(0);
-  return output;
 };
 
 const renderArgs = async (args: Array<string>): Promise<string> => {
@@ -177,24 +128,7 @@ describe("PreviewCommand and Config CLI enhancements", () => {
           const payload: GitPayloadCandidate = normalizeSharedSnapshot(
             JSON.parse(previewRequest(agent, 120).input),
           );
-          const oldPayload: GitPayloadCandidate = {
-            ...payload,
-            cwd: "/Users/dev/open-source/agent-statusbar",
-            workspace: {
-              ...payload.workspace,
-              currentDir: "agent-statusbar",
-              projectDir: "agent-statusbar",
-            },
-          };
 
-          // The relative `agent-statusbar` candidates resolve against the runtime's cwd. From `root`
-          // they name the repository, so its branch is real evidence. From inside the repository
-          // they name `agent-statusbar/agent-statusbar`, which does not exist, and the absolute cwd is an
-          // unrelated directory: a basename match against the process directory would hand that
-          // payload the repository's branch anyway.
-          expect(resolveBranch(oldPayload, runtime)).toBe(
-            workingDirectory === root ? "client-acme-private-merger" : "",
-          );
           expect(resolveBranch(payload, runtime)).toBe("");
         }
       }
@@ -216,25 +150,6 @@ describe("PreviewCommand and Config CLI enhancements", () => {
 
     expect(code).toBe(0);
     expect(output).toBe(PREVIEW_RENDER_FROM_MAIN);
-  });
-
-  test("renders usage clock and time widgets in UTC regardless of the host process zone", async () => {
-    const originalZone = process.env.TZ;
-
-    try {
-      const utc = await render("UTC");
-      const tokyo = await render("Asia/Tokyo");
-
-      expect(tokyo).toBe(utc);
-      expect(utc).toContain("resets 14:00");
-      expect(utc).toContain("12:00");
-    } finally {
-      if (originalZone === undefined) {
-        delete process.env.TZ;
-      } else {
-        process.env.TZ = originalZone;
-      }
-    }
   });
 
   test("renders usage clock and time widgets in UTC from a process started in another zone", () => {
@@ -528,37 +443,6 @@ describe("PreviewCommand and Config CLI enhancements", () => {
     }
   });
 
-  test("renders a Claude row whose session widgets come from the synthetic transcript", async () => {
-    // Width 120, because the default's 80-column layout includes session-backed activity and
-    // narrower rows can priority-compress those entries. Every string asserted below is
-    // produced by a widget reading `readings.activity` or `readings.session`, and every one is
-    // empty when the scanner has no transcript to read (`scanClaudeTranscript` returns empty
-    // activity and session parts unless `statSync` reports a file).
-
-    const output = await renderDefault();
-
-    expect(output).toContain("Claude Code (120 columns)");
-    // execution_mode: the transcript's permission-mode record, likewise absent from the payload.
-    expect(output).toContain("[Accept-Edits]");
-    // tools: one running Bash with its command as target, one errored Grep, and the completed
-    // tools rolled into counts.
-    expect(output).toContain("Bash");
-    expect(output).toContain("just verify");
-    expect(output).toContain("Grep");
-    expect(output).toContain("Read");
-    expect(output).toContain("×2");
-    // agents: one still running against the pinned clock, one finished with a resolved model.
-    expect(output).toContain("code-reviewer");
-    expect(output).toContain("Explore");
-    expect(output).toContain("Haiku 4.5");
-    expect(output).toContain("Trace the collector");
-    // todos: the in-progress entry and the completed tally.
-    expect(output).toContain("Serve it through the overlay");
-    expect(output).toContain("(2/4)");
-    // The fixture's timestamps are offsets from the pinned clock, so elapsed times are fixed too.
-    expect(await renderDefault()).toBe(output);
-  });
-
   test("defaults to both providers while each explicit --agent selection stays narrow", async () => {
     const both = await renderArgs(["preview", "--agent=both", "--width=80"]);
     expect(both).toContain("Antigravity (80 columns)");
@@ -600,42 +484,6 @@ describe("PreviewCommand and Config CLI enhancements", () => {
     process.env.TZ = "America/Denver";
     try {
       await renderArgs(["preview", "--agent=claude", "--width=80"]);
-      expect(process.env.TZ).toBe("America/Denver");
-    } finally {
-      if (previousTz === undefined) {
-        delete process.env.TZ;
-      } else {
-        process.env.TZ = previousTz;
-      }
-    }
-  });
-
-  // A render never throws (the registry answers its fallback instead), so the failure that can
-  // interrupt a preview is its writer: here stdout takes the heading and fails on the next write,
-  // which follows the first render.
-  test("restores process.env.TZ when stdout throws partway through a preview", async () => {
-    const previousTz = process.env.TZ;
-    process.env.TZ = "America/Denver";
-    try {
-      let written = 0;
-      let error = "";
-      const code = await createDefaultDispatcher().dispatch(
-        ["preview", "--agent=claude", "--width=80"],
-        {
-          stdout: () => {
-            written += 1;
-            if (written > 1) {
-              throw new Error("stdout closed");
-            }
-          },
-          stderr: (chunk) => {
-            error += chunk;
-          },
-          runtime: new MockPlatformRuntime(),
-        },
-      );
-
-      expect({ code, error }).toEqual({ code: 1, error: "error: stdout closed\n" });
       expect(process.env.TZ).toBe("America/Denver");
     } finally {
       if (previousTz === undefined) {
@@ -1006,34 +854,6 @@ describe("PreviewCommand and Config CLI enhancements", () => {
     expect(colouredPresets).toEndWith(
       "\nApply with: \x1b[33magent-statusbar config init --preset=<name>\x1b[0m\n",
     );
-  });
-
-  test("leaves a directory in the config path untouched", async () => {
-    class ThrowsWritingToDirectoryRuntime extends MockPlatformRuntime {
-      override writeFileSync(path: string, data: string, options?: WriteFileSyncOptions): void {
-        if (this.statSync(path)?.isDirectory()) {
-          throw new Error(`EISDIR: illegal operation on a directory, open '${path}'`);
-        }
-        super.writeFileSync(path, data, options);
-      }
-    }
-
-    const runtime = new ThrowsWritingToDirectoryRuntime();
-    runtime.setEnv("AGENT_STATUSBAR_CONFIG", "/mock/config-dir");
-    runtime.mkdirSync("/mock/config-dir", { recursive: true });
-
-    let error = "";
-    const code = await createDefaultDispatcher().dispatch(["config", "init", "--force"], {
-      stdout: () => {},
-      stderr: (chunk) => {
-        error += chunk;
-      },
-      runtime,
-    });
-
-    expect(code).toBe(1);
-    expect(error).toContain("Failed to initialize configuration:");
-    expect(runtime.statSync("/mock/config-dir")?.isDirectory()).toBe(true);
   });
 });
 

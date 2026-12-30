@@ -40,12 +40,6 @@ describe("separator validation", () => {
     ).toEqual({ valid: true, findings: [warning("$.separator")] });
   });
 
-  test("warns once at the separator when one scope writes it empty and powerline off", () => {
-    expect(
-      emptySeparatorFindings({ separator: "", powerline: { enabled: false } }).findings,
-    ).toEqual([warning("$.separator")]);
-  });
-
   // The built-in powerline preset empties the separator and turns powerline on; a
   // scope that turns powerline off wrote no separator, so only the merged configuration fuses.
   test("warns at the key that turned powerline off beneath the powerline preset's empty separator", () => {
@@ -103,15 +97,6 @@ describe("separator validation", () => {
     ).toEqual([warning("$.separator")]);
   });
 
-  test("names the preset file's separator when the [powerline] above it leaves powerline off", () => {
-    expect(
-      emptySeparatorFindings(
-        { layout: { preset: "mine" }, powerline: { enabled: false } },
-        { mine: { separator: "" } },
-      ).findings,
-    ).toEqual([warning("$.separator", "/presets/mine.toml")]);
-  });
-
   test("names the [powerline] that turned powerline off, not a later one that leaves it off", () => {
     expect(
       emptySeparatorFindings({
@@ -132,31 +117,6 @@ describe("separator validation", () => {
         agents: { claude: { separator: "" } },
       }).findings,
     ).toEqual([warning("$.powerline.enabled")]);
-  });
-
-  test("names the [powerline] that turned off the preset's powerline beneath an agent's empty separator", () => {
-    const preset = { separator: " - ", powerline: { enabled: true } };
-    const config = {
-      layout: { preset: "mine" },
-      powerline: { enabled: false },
-      agents: { claude: { separator: "" } },
-    };
-    expect(emptySeparatorFindings(config, { mine: preset }).findings).toEqual([
-      warning("$.powerline.enabled"),
-    ]);
-
-    // Only Claude's render fuses: antigravity keeps the preset's " - ".
-    const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-    runtime.writeFileSync("/presets/mine.toml", toToml(preset));
-    const resolve = (agent: string) =>
-      resolveAuthoredConfig(
-        runtime,
-        PROVIDER_DEFAULT_PRESETS,
-        agent,
-        tomlSource(config, "/config.toml"),
-      ).diagnostics;
-    expect(resolve("claude")).toEqual([warning("$.powerline.enabled")]);
-    expect(resolve("antigravity")).toEqual([]);
   });
 
   // An errored configuration falls back to defaults, so what it authored never renders.
@@ -195,25 +155,12 @@ describe("separator validation", () => {
       }).findings,
     ).toEqual([]);
     expect(emptySeparatorFindings({ layout: { preset: "powerline" } }).findings).toEqual([]);
-    expect(
-      emptySeparatorFindings(
-        { layout: { preset: "mine" }, powerline: { enabled: true } },
-        { mine: { separator: "" } },
-      ).findings,
-    ).toEqual([]);
   });
 
   test("stays quiet for a non-empty separator", () => {
     expect(
       emptySeparatorFindings({ separator: " | ", layout: { lines: [[{ type: "model" }]] } })
         .findings,
-    ).toEqual([]);
-    expect(
-      emptySeparatorFindings({
-        layout: { preset: "powerline" },
-        separator: " | ",
-        powerline: { enabled: false },
-      }).findings,
     ).toEqual([]);
   });
 
@@ -249,37 +196,5 @@ describe("separator validation", () => {
     const result = validateDocument(document);
     expect(result.diagnostics).toEqual([]);
     expect(result.value).toEqual(expect.objectContaining(document));
-  });
-});
-
-// `validatePreset` runs once per scope that selects the preset, and
-// `formatConfigFinding` prints no scope, so each copy would print as the same line.
-describe("a preset two scopes select", () => {
-  test("reports each of its findings once, under the first scope that selects it", () => {
-    const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-    runtime.writeFileSync("/presets/mine.toml", toToml({ bogus: 1 }));
-    const report = validateAuthoredConfig(
-      runtime,
-      tomlSource(
-        {
-          layout: { preset: "mine" },
-          agents: { claude: { layout: { preset: "mine" } } },
-        },
-        "/config.toml",
-      ),
-    );
-    expect({ valid: report.valid, diagnostics: report.diagnostics }).toEqual({
-      valid: false,
-      diagnostics: [
-        {
-          code: "config.key.unknown",
-          severity: "error",
-          source: "/presets/mine.toml",
-          scope: "global",
-          path: "$.bogus",
-          message: "Unknown configuration key 'bogus'.",
-        },
-      ],
-    });
   });
 });

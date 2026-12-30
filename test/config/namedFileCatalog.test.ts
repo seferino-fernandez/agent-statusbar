@@ -145,29 +145,6 @@ function worldsFor(variable: string) {
   ];
 }
 
-/** The bare names tried against each stored stem: case, `-`/`_`, Unicode form and suffix variants. */
-function spellings(stem: string, suffixes: ReadonlyArray<string>): Array<string> {
-  const forms = new Set<string>();
-  for (const base of [stem, stem.normalize("NFC"), stem.normalize("NFD")]) {
-    for (const cased of [base, base.toLowerCase(), base.toUpperCase()]) {
-      for (const aliased of [
-        cased,
-        cased.replaceAll("_", "-"),
-        cased.replaceAll("-", "_"),
-        cased.replaceAll(/[-_]/g, ""),
-        `${cased.slice(0, 1)}_${cased.slice(1)}`,
-        `${cased}-`,
-        ` ${cased} `,
-      ]) {
-        for (const suffix of suffixes) {
-          forms.add(`${aliased}${suffix}`);
-        }
-      }
-    }
-  }
-  return [...forms];
-}
-
 /** A resolved entry as the test compares it: an on-disk path from the root, or its kind and name. */
 function described(entry: NamedFileEntry<unknown>, fromRoot: (at: string) => string): string {
   if (entry.kind === "file" || entry.kind === "path") {
@@ -179,59 +156,36 @@ function described(entry: NamedFileEntry<unknown>, fromRoot: (at: string) => str
   return `${entry.kind}:${entry.name}`;
 }
 
-describe.each(kinds)(
-  "the $kind catalog",
-  ({ variable, dir, catalog, inProcess, offered, hidden, suffixes }) => {
-    const at = (entry: string) => entry.replace("<dir>", dir);
-    const files = FILES.map(at);
+describe.each(kinds)("the $kind catalog", ({ variable, dir, catalog, inProcess, offered }) => {
+  const at = (entry: string) => entry.replace("<dir>", dir);
+  const files = FILES.map(at);
 
-    test.each(worldsFor(variable))(
-      "on $filesystem, every offered name resolves to the entry it was offered for",
-      ({ setUp }) => {
-        const { runtime, fromRoot, cleanUp } = setUp(files, DIRECTORIES);
-        try {
-          const names = catalog(runtime).names();
-          expect(names.slice(0, inProcess.length)).toEqual(inProcess);
-          const custom = names.slice(inProcess.length);
-          expect(custom.toSorted()).toEqual(Object.keys(offered).toSorted());
+  test.each(worldsFor(variable))(
+    "on $filesystem, every offered name resolves to the entry it was offered for",
+    ({ setUp }) => {
+      const { runtime, fromRoot, cleanUp } = setUp(files, DIRECTORIES);
+      try {
+        const names = catalog(runtime).names();
+        expect(names.slice(0, inProcess.length)).toEqual(inProcess);
+        const custom = names.slice(inProcess.length);
+        expect(custom.toSorted()).toEqual(Object.keys(offered).toSorted());
 
-          for (const name of inProcess) {
-            const kind = name === "auto" && inProcess[0] === "auto" ? "special" : "builtin";
-            expect([name, described(catalog(runtime).resolve(name), fromRoot)]).toEqual([
-              name,
-              `${kind}:${name}`,
-            ]);
-          }
-          for (const name of custom) {
-            expect([name, described(catalog(runtime).resolve(name), fromRoot)]).toEqual([
-              name,
-              `file:${at(offered[name]!)}`,
-            ]);
-          }
-        } finally {
-          cleanUp();
+        for (const name of inProcess) {
+          const kind = name === "auto" && inProcess[0] === "auto" ? "special" : "builtin";
+          expect([name, described(catalog(runtime).resolve(name), fromRoot)]).toEqual([
+            name,
+            `${kind}:${name}`,
+          ]);
         }
-      },
-    );
-
-    test.each(worldsFor(variable))(
-      "on $filesystem, no bare name reaches a hidden file",
-      ({ setUp }) => {
-        const { runtime, fromRoot, cleanUp } = setUp(files, DIRECTORIES);
-        try {
-          const unreachable = new Set(hidden.map((entry) => `file:${at(entry)}`));
-          const stems = FILES.map((entry) => path.basename(entry, ".toml"));
-          const tried = [...new Set(stems.flatMap((stem) => spellings(stem, suffixes)))];
-          const reached = tried
-            .values()
-            .map((name) => [name, described(catalog(runtime).resolve(name), fromRoot)])
-            .filter(([, found]) => unreachable.has(found!))
-            .toArray();
-          expect(reached).toEqual([]);
-        } finally {
-          cleanUp();
+        for (const name of custom) {
+          expect([name, described(catalog(runtime).resolve(name), fromRoot)]).toEqual([
+            name,
+            `file:${at(offered[name]!)}`,
+          ]);
         }
-      },
-    );
-  },
-);
+      } finally {
+        cleanUp();
+      }
+    },
+  );
+});

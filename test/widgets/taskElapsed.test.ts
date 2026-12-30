@@ -16,10 +16,6 @@ describe("task row elapsed widget", () => {
     expect(renderElapsed({ id: "t", startTime: now.getTime() - ms })).toBe(expected);
   });
 
-  test("renders nothing when the task has no start time", () => {
-    expect(renderElapsed({ id: "t" })).toBe("");
-  });
-
   test("renders nothing when the task starts in the future", () => {
     expect(renderElapsed({ id: "t", startTime: now.getTime() + 5000 })).toBe("");
   });

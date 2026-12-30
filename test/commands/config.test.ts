@@ -538,6 +538,16 @@ describe("config CLI", () => {
     }
   });
 
+  test("an unknown subcommand prints its error, then the usage line, and exits 1", async () => {
+    expect(await run(["config", "bogus"])).toEqual({
+      code: 1,
+      output: "",
+      error:
+        "error: unknown config command 'bogus'\n" +
+        `usage: agent-statusbar ${new ConfigCommand().usage}\n`,
+    });
+  });
+
   test("an unknown subcommand, key or agent prints its control code points as visible escapes", async () => {
     fs.writeFileSync(configPath, 'separator = " | "\n');
 

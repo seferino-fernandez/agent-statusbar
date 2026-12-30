@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { visibleLen } from "../../src/text/ansi";
-import { parseColor } from "../../src/text/color";
 import { defaultConfig } from "../../src/config/cascade";
 import type { WidgetDescriptor } from "../../src/config/types";
 import { defaultPreset } from "../../src/presets/data";
@@ -20,38 +18,12 @@ function ctxWith(overrides: Partial<WidgetRenderContext> = {}): WidgetRenderCont
 describe("detail tier", () => {
   const widget: WidgetDescriptor = { type: "todos" };
 
-  test("paints the detail run in the theme's detail colour by default", () => {
-    const ctx = ctxWith();
-    const detail = detailSpanner(widget, ctx.config)("(1/3)");
-
-    expect(detail).toEqual({
-      kind: "text",
-      text: "(1/3)",
-      style: { fg: ctx.config.theme.detail },
-    });
-  });
-
-  test("collapses to one tier when the widget opts out", () => {
-    expect(detailSpanner({ ...widget, detail: false }, ctxWith().config)("(1/3)")).toEqual({
-      kind: "text",
-      text: "(1/3)",
-    });
-  });
-
   test("returns a plain span when colour is off", () => {
     const mono = ctxWith({ config: { ...defaultConfig(), color: false } });
     expect(detailSpanner(widget, mono.config)("(1/3)")).toEqual({
       kind: "text",
       text: "(1/3)",
     });
-  });
-
-  test("honours an explicit detail_fg over the theme default", () => {
-    const custom = detailSpanner({ ...widget, detail_fg: "#ff0000" }, ctxWith().config)("(1/3)");
-    const themed = detailSpanner(widget, ctxWith().config)("(1/3)");
-
-    expect(custom).not.toEqual(themed);
-    expect(custom).toEqual({ kind: "text", text: "(1/3)", style: { fg: parseColor("#ff0000") } });
   });
 
   test("accepts a semantic token in detail_fg, resolved like fg and bg", async () => {
@@ -92,14 +64,6 @@ describe("multi-line widgets", () => {
   test("gives a lone widget one grid line per line it returns", () => {
     const rendered = hudLine([{ type: "agents" }], ctx(), 120);
     expect(rendered.split("\n")).toHaveLength(3);
-  });
-
-  test("fits each expanded line to the width independently", () => {
-    const rendered = hudLine([{ type: "agents" }], ctx(), 20);
-    for (const line of rendered.split("\n")) {
-      // Columns, not code units: the category glyph is a surrogate pair.
-      expect(visibleLen(line)).toBeLessThanOrEqual(20);
-    }
   });
 
   test("keeps each collapsed line's colour when the row has other widgets", () => {

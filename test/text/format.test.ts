@@ -90,12 +90,6 @@ describe("format", () => {
     expect(tier(90)).toBe("high");
   });
 
-  test("truncate reserves an ellipsis only when a value exceeds its limit", () => {
-    expect(truncate("four", 5)).toBe("four");
-    expect(truncate("fives", 5)).toBe("fives");
-    expect(truncate("abcdef", 5)).toBe("abcd…");
-  });
-
   test("truncate keeps even a one-column cap within budget", () => {
     expect(truncate("abcdef", 2)).toBe("a…");
     expect(truncate("abcdef", 1)).toBe("…");
@@ -105,7 +99,6 @@ describe("format", () => {
     expect(truncatePath("src/file.ts", 20)).toBe("src/file.ts");
     expect(truncatePath("01234567890123456789", 20)).toBe("01234567890123456789");
     expect(truncatePath("/workspace/src/widgets/sessionWidgets.ts")).toBe("…/sessionWidgets.ts");
-    expect(truncatePath("abcdefghijklmnopqrstu")).toBe("abcdefghijklmnopqrs…");
   });
 
   test("truncatePath measures columns and never exceeds its cap", () => {

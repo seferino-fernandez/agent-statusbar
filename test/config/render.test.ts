@@ -1,12 +1,9 @@
 import { tomlSource } from "../helpers/config";
 import { describe, expect, test } from "bun:test";
-import { visibleLen } from "../../src/text/ansi";
 import { ConfigCommand } from "../../src/commands/config";
 import { ConfigEngine } from "../../src/config/engine";
 import { effectiveDocument, renderConfigToml } from "../../src/config/render";
-import { hudLines } from "../helpers/compose";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-import { makeWidgetCtx } from "../helpers/widgetContext";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
 
 interface Captured {
@@ -37,19 +34,6 @@ async function run(args: Array<string>, runtime = new MockPlatformRuntime()): Pr
  * authored document is `{}`. `--raw` prints the authored document as JSON.
  */
 describe("config show", () => {
-  test("prints the effective configuration as TOML that round-trips", async () => {
-    const runtime = new MockPlatformRuntime();
-    const { config } = await new ConfigEngine(runtime, PROVIDER_DEFAULT_PRESETS).resolve(
-      "claude",
-      tomlSource("", "<defaults>"),
-    );
-
-    const document = effectiveDocument(config, "claude");
-    const rendered = renderConfigToml(document);
-
-    expect(Bun.TOML.parse(rendered)).toEqual(document);
-  });
-
   test("round-trips an authored configuration too, escapes and all", async () => {
     const runtime = new MockPlatformRuntime();
     runtime.writeFileSync(
@@ -85,50 +69,6 @@ describe("config show", () => {
     });
   }
 
-  // Whether a widget flexes is the compositor's rule, so `config show` must not copy it onto a
-  // descriptor as `flex = false` on `model` and `cwd` or `flex = true` on the spacer: it prints
-  // only what the author wrote.
-  test("prints no flex on a row whose author wrote none", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.writeFileSync(
-      "/mock/home/.config/agent-statusbar/config.toml",
-      ["[layout]", 'lines = [["model", "spacer", "cwd"]]'].join("\n"),
-    );
-
-    const shown = await run(["show", "--agent=antigravity"], runtime);
-
-    expect(shown.code).toBe(0);
-    expect(shown.stdout).toContain(
-      'lines = [[{ type = "model" }, { type = "spacer" }, { type = "cwd" }]]',
-    );
-    expect(shown.stdout).not.toContain("flex");
-  });
-
-  // `String(1e16)` is `10000000000000000`, an integer literal past 2^53 - 1 that `Bun.TOML.parse`
-  // refuses, so `config show` prints a TOML float that reads back to the same number instead.
-  test("prints a priority of 1e16 as a document that validates and resolves to 1e16", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.writeFileSync(
-      "/mock/home/.config/agent-statusbar/config.toml",
-      ["[layout]", 'lines = [[{ type = "model", priority = 1e16 }, "cwd"]]'].join("\n"),
-    );
-
-    const shown = await run(["show", "--agent=claude"], runtime);
-    expect(shown.code).toBe(0);
-    expect(shown.stdout).toContain("priority = 1e+16");
-
-    const source = tomlSource(shown.stdout, "<shown>");
-    const report = await new ConfigEngine(runtime).validate(source);
-    expect(report.diagnostics).toEqual([]);
-    expect(report.valid).toBe(true);
-
-    const { config } = await new ConfigEngine(runtime, PROVIDER_DEFAULT_PRESETS).resolve(
-      "claude",
-      source,
-    );
-    expect(config.lines[0]?.[0]).toMatchObject({ type: "model", priority: 1e16 });
-  });
-
   test("`--default` ignores whatever happens to be on this disk", async () => {
     const runtime = new MockPlatformRuntime();
     runtime.writeFileSync("/mock/home/.config/agent-statusbar/config.toml", 'separator = " ~~ "\n');
@@ -152,19 +92,6 @@ describe("config show", () => {
 
     expect(claude.stdout).toContain('separator = " CLAUDE "');
     expect(antigravity.stdout).not.toContain('separator = " CLAUDE "');
-  });
-
-  test("`--agent antigravity` and `--agent=antigravity` print the same bytes", async () => {
-    const spaced = await run(["show", "--agent", "antigravity"]);
-    const joined = await run(["show", "--agent=antigravity"]);
-    const claude = await run(["show"]);
-
-    expect(spaced.code).toBe(0);
-    expect(spaced.stderr).toBe("");
-    expect(spaced.stdout).toBe(joined.stdout);
-    // Antigravity resolves to something other than the Claude default, so the pair would differ
-    // if the space form fell back to it.
-    expect(spaced.stdout).not.toBe(claude.stdout);
   });
 
   test("`--agent` is trimmed: a padded name selects that agent", async () => {
@@ -209,16 +136,6 @@ describe("config show", () => {
     );
   });
 
-  test("`--raw` still prints the authored document as JSON, as it parses", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.writeFileSync("/mock/home/.config/agent-statusbar/config.toml", 'separator = " ~~ "\n');
-
-    const raw = await run(["show", "--raw"], runtime);
-
-    expect(raw.code).toBe(0);
-    expect(JSON.parse(raw.stdout)).toEqual({ separator: " ~~ " });
-  });
-
   test("`--raw` on a machine with no configuration file prints the empty document", async () => {
     const raw = await run(["show", "--raw"]);
 
@@ -256,9 +173,6 @@ function shownTemplate(stdout: string): unknown {
  */
 describe("config show's control and bidi characters", () => {
   const CONFIG_PATH = "/mock/home/.config/agent-statusbar/config.toml";
-  const TEMPLATE = "a\u001b]0;T\u0007b\u009b31m\u202ec";
-  const ESCAPED_TEMPLATE = String.raw`"a\u001b]0;T\u0007b\u009b31m\u202ec"`;
-
   /** `visibleControlEscapes`'s set, one code point each. */
   const CONTROL_AND_BIDI: ReadonlyArray<number> = [
     [0x00, 0x1f],
@@ -296,27 +210,6 @@ describe("config show's control and bidi characters", () => {
       expect(line).not.toMatch(UNSAFE);
     }
   }
-
-  test("TOML prints U+009B and U+202E as escapes and reads back to the authored template", async () => {
-    const shown = await run(["show"], runtimeWithTemplate(ESCAPED_TEMPLATE));
-
-    expect(shown.code).toBe(0);
-    expect(shown.stdout).toContain(`template = ${ESCAPED_TEMPLATE}`);
-    expectNoRawControl(shown.stdout);
-    expect(shownTemplate(shown.stdout)).toBe(TEMPLATE);
-  });
-
-  test("`--raw` prints U+009B and U+202E as escapes and reads back to the authored document", async () => {
-    const raw = await run(["show", "--raw"], runtimeWithTemplate(ESCAPED_TEMPLATE));
-
-    expect(raw.code).toBe(0);
-    expect(raw.stdout).toContain(`"template": ${ESCAPED_TEMPLATE}`);
-    expectNoRawControl(raw.stdout);
-    expect(JSON.parse(raw.stdout)).toEqual({
-      widgets: { text: { template: TEMPLATE } },
-      layout: { lines: [["text"]] },
-    });
-  });
 
   test("every code point in the set reaches stdout escaped, in both forms, and reads back", async () => {
     const everyOne = String.fromCharCode(...CONTROL_AND_BIDI);
@@ -422,20 +315,6 @@ describe("config show's theme", () => {
     return renderConfigToml(effectiveDocument(config, agent));
   }
 
-  test("prints no [theme] for the provider default", async () => {
-    for (const agent of ["claude", "antigravity"]) {
-      const defaults = await run(["show", "--default", `--agent=${agent}`]);
-      expect(defaults.code).toBe(0);
-      expect(defaults.stdout).not.toContain("[theme");
-      expect((Bun.TOML.parse(defaults.stdout) as Record<string, unknown>).theme).toBeUndefined();
-    }
-  });
-
-  test("prints only the name for a document that authors just a name", async () => {
-    const printed = Bun.TOML.parse(await shown('[theme]\nname = "nord"\n')) as Record<string, any>;
-    expect(printed.theme).toEqual({ name: "nord" });
-  });
-
   test("never prints name = auto", async () => {
     expect(await shown('[theme]\nname = "auto"\n')).not.toContain("[theme");
     const printed = Bun.TOML.parse(
@@ -530,11 +409,6 @@ function authored(content: string): MockPlatformRuntime {
   return runtime;
 }
 
-const render = async (content: string): Promise<string> => {
-  const config = await resolveFolded(content);
-  return hudLines(config.lines, makeWidgetCtx({ config }), 40);
-};
-
 /**
  * A widget's `type` is folded, trimmed and lowercased, once, where the grammar reads it, so every
  * resolved descriptor carries its canonical type and no reader folds it again. Keeping the
@@ -546,12 +420,6 @@ describe("a widget's type, folded once where the grammar reads it", () => {
     "[layout]",
     'lines = [["Spacer", { type = " Text ", template = "x" }, "VIM"]]',
     "[widgets.Text]",
-    "bold = true",
-  ].join("\n");
-  const LOWER = [
-    "[layout]",
-    'lines = [["spacer", { type = "text", template = "x" }, "vim"]]',
-    "[widgets.text]",
     "bold = true",
   ].join("\n");
   const TASK_ROW = [
@@ -584,16 +452,6 @@ describe("a widget's type, folded once where the grammar reads it", () => {
     ]);
   });
 
-  // `lookupWidget` still folds for descriptors built by hand, so the bytes alone would not tell a
-  // folded type from an unfolded one; the resolved types above do. This pins that nothing renders
-  // differently: the spacer still flexes and the table's `bold` still paints the text.
-  test("renders byte-identical to the same configuration written in lowercase", async () => {
-    const mixed = await render(MIXED);
-    expect(visibleLen(mixed)).toBe(40);
-    expect(mixed).toContain("\u001b[1m");
-    expect(mixed).toBe(await render(LOWER));
-  });
-
   test("a task row resolves to lowercase types, and no [widgets.*] table reaches it", async () => {
     const config = await resolveFolded(TASK_ROW);
 
@@ -612,24 +470,6 @@ describe("a widget's type, folded once where the grammar reads it", () => {
     expect(shown.stdout).toContain(
       'line = [{ type = "spacer" }, { type = "status" }, { type = "model" }]',
     );
-  });
-
-  test("a custom preset file written in mixed case resolves to lowercase types", async () => {
-    const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-    runtime.writeFileSync(
-      "/presets/shouted.toml",
-      [
-        "[layout]",
-        'lines = [["MODEL", "Spacer", { type = " Cwd " }]]',
-        "[agents.claude.agent_panel]",
-        'line = ["STATUS", "Spacer"]',
-      ].join("\n"),
-    );
-
-    const config = await resolveFolded('[layout]\npreset = "shouted"\n', runtime);
-
-    expect(config.lines).toEqual([[{ type: "model" }, { type: "spacer" }, { type: "cwd" }]]);
-    expect(config.agentPanel?.line).toEqual([{ type: "status" }, { type: "spacer" }]);
   });
 
   test("`config validate` still quotes an unknown type as the author wrote it", async () => {

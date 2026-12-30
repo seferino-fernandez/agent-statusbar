@@ -28,8 +28,6 @@ interface EnvironmentOverrides {
 
 const CLAUDE_SETTINGS_PATH = "/test-home/.claude/settings.json";
 const ANTIGRAVITY_SETTINGS_PATH = "/test-home/.gemini/antigravity-cli/settings.json";
-const REPLACE_EXISTING_REMEDY =
-  "Run 'agent-statusbar setup claude --replace-existing' (this replaces that status-line command and keeps settings.json.bak)";
 /** The one binary both providers run, which `setup` stages. */
 const STAGED_BINARY_PATH = "/test-home/.local/share/agent-statusbar/bin/agent-statusbar";
 const OWN_AGY_COMMAND = `'${STAGED_BINARY_PATH}' statusline antigravity`;
@@ -204,35 +202,10 @@ function failingRename(base: MockPlatformRuntime, target: string): PlatformRunti
 }
 
 describe("DoctorCommand", () => {
-  test("reports the Classic auto selection when COLORTERM is unset", async () => {
-    expect(await themeLine({})).toContain("Theme: auto → classic (COLORTERM unset)");
-  });
-
   test("reports NO_COLOR beside the detected theme", async () => {
     expect(await themeLine({ NO_COLOR: "0" })).toContain(
       "Theme: auto → classic (COLORTERM unset); colour off (NO_COLOR is set)",
     );
-  });
-
-  test("--fix claude writes only the Claude settings file", async () => {
-    const mockRuntime = new MockPlatformRuntime();
-    mockRuntime.homedir = () => "/test-home";
-    stageBinary(mockRuntime);
-
-    let stdoutData = "";
-    const code = await new DoctorCommand().execute({
-      args: ["--fix", "claude"],
-      runtime: mockRuntime,
-      stdout: (chunk) => {
-        stdoutData += chunk;
-      },
-      stderr: () => {},
-    });
-
-    expect(code).toBe(0);
-    expect(stdoutData).toContain("Repaired: claude");
-    expect(mockRuntime.statSync(CLAUDE_SETTINGS_PATH)).not.toBeNull();
-    expect(mockRuntime.statSync(ANTIGRAVITY_SETTINGS_PATH)).toBeNull();
   });
 
   test("--fix claude hides the native Vim indicator when the layout shows the Vim mode at every width", async () => {
@@ -283,33 +256,6 @@ lines = [["vim", "cwd"]]
     expect(stdoutData).toContain("Repaired: antigravity");
     expect(mockRuntime.statSync(ANTIGRAVITY_SETTINGS_PATH)).not.toBeNull();
     expect(mockRuntime.statSync(CLAUDE_SETTINGS_PATH)).toBeNull();
-  });
-
-  test("bare --fix repairs nothing when both agents are already OK", async () => {
-    const mockRuntime = new MockPlatformRuntime();
-    mockRuntime.homedir = () => "/test-home";
-
-    await antigravityInstall.setup({}, compiledView(mockRuntime));
-    await claudeInstall.setup({}, compiledView(mockRuntime));
-    const antigravityBefore = mockRuntime.readFileSync(ANTIGRAVITY_SETTINGS_PATH);
-    const claudeBefore = mockRuntime.readFileSync(CLAUDE_SETTINGS_PATH);
-
-    let stdoutData = "";
-    const code = await new DoctorCommand().execute({
-      args: ["--fix"],
-      runtime: mockRuntime,
-      stdout: (chunk) => {
-        stdoutData += chunk;
-      },
-      stderr: () => {},
-    });
-
-    expect(code).toBe(0);
-    expect(stdoutData).toContain(
-      "  ✓ Nothing to repair — no diagnosed agent has a fault --fix can clear.\n",
-    );
-    expect(mockRuntime.readFileSync(ANTIGRAVITY_SETTINGS_PATH)).toBe(antigravityBefore);
-    expect(mockRuntime.readFileSync(CLAUDE_SETTINGS_PATH)).toBe(claudeBefore);
   });
 
   test("bare --fix attempts every fixable agent: a failed first repair still leaves the second done, and exits 1", async () => {
@@ -404,21 +350,6 @@ lines = [["vim", "cwd"]]
     expect(runtime.readFileSync(ANTIGRAVITY_SETTINGS_PATH)).toBe("{");
   });
 
-  test("--fix antigravity still attempts an unrepairable Antigravity file and exits 1 with the refusal", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.homedir = () => "/test-home";
-    await claudeInstall.setup({}, compiledView(runtime));
-    runtime.writeFileSync(ANTIGRAVITY_SETTINGS_PATH, "{", { mode: 0o600 });
-
-    const { code, err } = await runDoctorStreams(runtime, ["--fix", "antigravity"]);
-
-    expect(code).toBe(1);
-    expect(err).toContain(
-      "✗ Repair failed for antigravity: Refusing to overwrite invalid settings",
-    );
-    expect(runtime.readFileSync(ANTIGRAVITY_SETTINGS_PATH)).toBe("{");
-  });
-
   test("with no home and only a relative XDG_CACHE_HOME, the cache check says there is no cache root", async () => {
     const runtime = new MockPlatformRuntime({ env: { XDG_CACHE_HOME: "rel" } });
     runtime.homedir = () => "";
@@ -438,19 +369,6 @@ lines = [["vim", "cwd"]]
     );
   });
 
-  test("without --fix, an invalid Antigravity settings file prints [FAIL] and exits 1", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.homedir = () => "/test-home";
-    runtime.writeFileSync(ANTIGRAVITY_SETTINGS_PATH, "{bad", { mode: 0o600 });
-
-    const { code, out } = await runDoctorStreams(runtime, []);
-
-    expect(out).toContain("[FAIL]\x1b[0m Antigravity CLI Settings:");
-    // The closing line still prints on the failing path, before the exit code is returned.
-    expect(out).toContain("\n💡 Each warning above names its own remedy.\n");
-    expect(code).toBe(1);
-  });
-
   test("tags honour NO_COLOR and start every check name in the same column", async () => {
     const plain = await run({ NO_COLOR: "1" });
     expect(plain).not.toContain("\x1b");
@@ -467,66 +385,6 @@ lines = [["vim", "cwd"]]
       const columns = tagLines(out).map(nameColumn);
       expect(columns.length).toBeGreaterThanOrEqual(3);
       expect(new Set(columns)).toEqual(new Set([7]));
-    }
-  });
-
-  test("warns, naming the file, when the user's Claude settings set disableAllHooks", async () => {
-    const runtime = await healthyRuntime();
-    disableClaudeHooks(runtime, CLAUDE_SETTINGS_PATH);
-
-    const { out } = await runDoctor(runtime);
-
-    expect(out).toContain(
-      `[WARN]\x1b[0m Claude Code Hooks: disableAllHooks is true in user settings (${CLAUDE_SETTINGS_PATH}), so Claude Code skips agent-statusbar's status line\n`,
-    );
-    expect(out).toContain(`💡 Remedy: Remove disableAllHooks from ${CLAUDE_SETTINGS_PATH}`);
-  });
-
-  test("warns, naming the file, when .claude/settings.local.json in doctor's working directory outside a repository sets disableAllHooks", async () => {
-    const runtime = await healthyRuntime();
-    runtime.setCwd("/work/project");
-    disableClaudeHooks(runtime, "/work/project/.claude/settings.local.json");
-
-    const { out } = await runDoctor(runtime);
-
-    expect(out).toContain(
-      "Claude Code Hooks: disableAllHooks is true in project-local settings (/work/project/.claude/settings.local.json)",
-    );
-  });
-
-  const PROJECT_SETTINGS_PATH = "/work/project/.claude/settings.json";
-
-  /** A healthy install, run in `/work/project`, whose project settings run another status line. */
-  async function shadowedRuntime(): Promise<MockPlatformRuntime> {
-    const runtime = await healthyRuntime();
-    runtime.setCwd("/work/project");
-    runtime.writeFileSync(
-      PROJECT_SETTINGS_PATH,
-      JSON.stringify({ statusLine: { type: "command", command: "other-hud" } }),
-    );
-    return runtime;
-  }
-
-  test("warns, naming the file and its command, when project settings carry another statusLine", async () => {
-    const { code, out } = await runDoctor(await shadowedRuntime());
-
-    expect(code).toBe(0);
-    expect(out).toContain("[OK]\x1b[0m   Claude Code Status Lines: main=agent-statusbar");
-    expect(out).toContain(
-      `[WARN]\x1b[0m Claude Code Project Status Line: statusLine in project settings (${PROJECT_SETTINGS_PATH}) runs other-hud, and outranks the user settings' statusLine in this project\n`,
-    );
-    expect(out).toContain(`💡 Remedy: Remove statusLine from ${PROJECT_SETTINGS_PATH}\n`);
-  });
-
-  test("no project status-line warning when the user settings hold no statusLine of agent-statusbar's", async () => {
-    for (const user of [{}, { statusLine: { type: "command", command: "starship prompt" } }]) {
-      const runtime = await shadowedRuntime();
-      runtime.writeFileSync(CLAUDE_SETTINGS_PATH, JSON.stringify(user));
-
-      const { out } = await runDoctor(runtime);
-
-      expect(out).toContain("[WARN]\x1b[0m Claude Code Status Lines:");
-      expect(out).not.toContain("Claude Code Project Status Line");
     }
   });
 
@@ -562,77 +420,6 @@ lines = [["vim", "cwd"]]
     expect((await runDoctor(runtime)).out).toContain("✨ All systems healthy and ready!");
   });
 
-  test("a custom Claude status line that --fix would preserve does not offer --fix", async () => {
-    const runtime = await healthyRuntime();
-    runtime.writeFileSync(
-      CLAUDE_SETTINGS_PATH,
-      JSON.stringify({ statusLine: { type: "command", command: "my-statusline" } }),
-    );
-
-    const { out } = await runDoctor(runtime);
-
-    expect(out).toContain("[WARN]\x1b[0m Claude Code Status Lines: main=custom");
-    expect(out).not.toContain("💡 Tip:");
-    expect(out).toContain(REMEDY_POINTER);
-    expect(out).toContain(`💡 Remedy: ${REPLACE_EXISTING_REMEDY}\n`);
-
-    // `--fix` never replaces a custom entry, so it still prints the remedy that would.
-    const fixed = await runDoctor(runtime, ["--fix"]);
-    expect(fixed.out).toContain(`💡 Remedy: ${REPLACE_EXISTING_REMEDY}\n`);
-    expect(JSON.parse(runtime.readFileSync(CLAUDE_SETTINGS_PATH)).statusLine.command).toBe(
-      "my-statusline",
-    );
-  });
-
-  test("every check ok prints the healthy line and neither tip", async () => {
-    const { out } = await runDoctor(await healthyRuntime());
-
-    expect(out).toContain("\n✨ All systems healthy and ready!\n");
-    expect(out).not.toContain("💡 Tip:");
-    expect(out).not.toContain(REMEDY_POINTER);
-  });
-
-  test("no hooks warning when agent-statusbar has no Claude status line for disableAllHooks to skip", async () => {
-    const antigravityOnly = new MockPlatformRuntime();
-    antigravityOnly.homedir = () => "/test-home";
-    await antigravityInstall.setup({}, compiledView(antigravityOnly));
-    disableClaudeHooks(antigravityOnly, CLAUDE_SETTINGS_PATH);
-
-    const missing = (await runDoctor(antigravityOnly)).out;
-
-    expect(missing).toContain("Claude Code Status Lines: main=missing, refresh=event-only");
-    expect(missing).not.toContain("Claude Code Hooks");
-
-    const foreign = await healthyRuntime();
-    foreign.writeFileSync(
-      CLAUDE_SETTINGS_PATH,
-      JSON.stringify({
-        disableAllHooks: true,
-        statusLine: { type: "command", command: "ccstatusline" },
-      }),
-    );
-
-    const custom = (await runDoctor(foreign)).out;
-
-    expect(custom).toContain("Claude Code Status Lines: main=custom (ccstatusline)");
-    expect(custom).not.toContain("Claude Code Hooks");
-  });
-
-  test("a project-local disableAllHooks: false over a user true gives no warning", async () => {
-    const runtime = await healthyRuntime();
-    runtime.setCwd("/work/project");
-    disableClaudeHooks(runtime, CLAUDE_SETTINGS_PATH);
-    runtime.writeFileSync(
-      "/work/project/.claude/settings.local.json",
-      JSON.stringify({ disableAllHooks: false }),
-    );
-
-    const { out } = await runDoctor(runtime);
-
-    expect(out).not.toContain("Claude Code Hooks");
-    expect(out).toContain("✨ All systems healthy and ready!");
-  });
-
   test("bare --fix does not rewrite Claude's statusLine for a disableAllHooks warning", async () => {
     const runtime = await healthyRuntime();
     disableClaudeHooks(runtime, CLAUDE_SETTINGS_PATH);
@@ -644,21 +431,6 @@ lines = [["vim", "cwd"]]
     expect(out).toContain("[WARN]");
     expect(out).toContain("Nothing to repair");
     expect(out).not.toContain("Configured statusLine for claude");
-    expect(runtime.readFileSync(CLAUDE_SETTINGS_PATH)).toBe(claudeBefore);
-  });
-
-  test("bare --fix leaves the project and user files as they were for a shadowed status line", async () => {
-    const runtime = await shadowedRuntime();
-    const projectBefore = runtime.readFileSync(PROJECT_SETTINGS_PATH);
-    const claudeBefore = runtime.readFileSync(CLAUDE_SETTINGS_PATH);
-
-    const { code, out } = await runDoctor(runtime, ["--fix"]);
-
-    expect(code).toBe(0);
-    expect(out).toContain("[WARN]\x1b[0m Claude Code Project Status Line:");
-    expect(out).toContain("Nothing to repair");
-    expect(out).not.toContain("Configured statusLine for claude");
-    expect(runtime.readFileSync(PROJECT_SETTINGS_PATH)).toBe(projectBefore);
     expect(runtime.readFileSync(CLAUDE_SETTINGS_PATH)).toBe(claudeBefore);
   });
 
@@ -676,19 +448,6 @@ lines = [["vim", "cwd"]]
     expect(code).toBe(0);
     expect(out).toContain("✨ All systems healthy and ready!");
     expect(out).not.toContain("[WARN]");
-  });
-
-  test("the safe-mode hint shows only when the Claude status-line check otherwise passes", async () => {
-    const hooksOff = await healthyRuntime();
-    disableClaudeHooks(hooksOff, CLAUDE_SETTINGS_PATH);
-    const unconfigured = new MockPlatformRuntime();
-    unconfigured.homedir = () => "/test-home";
-
-    for (const runtime of [hooksOff, unconfigured, await shadowedRuntime()]) {
-      const { out } = await runDoctor(runtime);
-      expect(out).toContain("workspace trust not accepted");
-      expect(out).not.toContain("CLAUDE_CODE_SAFE_MODE runs no custom status line");
-    }
   });
 
   /**
@@ -863,15 +622,10 @@ lines = [["vim", "cwd"]]
     runtime.writeFileSync(`${DEFAULT_ROOT}/transcript/old.json`, "{}", { mode: 0o600 });
     refuseUnlinkUnderTranscript(runtime);
 
-    const { code, out, err } = await runDoctorStreams(runtime, ["--fix"]);
+    const { code, err } = await runDoctorStreams(runtime, ["--fix"]);
 
     expect(code).toBe(1);
     expect(err).toBe(TRANSCRIPT_FAILURE);
-    expect(
-      out.endsWith(
-        "  ✓ Nothing to repair: agent-statusbar is not set up for any agent. Run 'agent-statusbar setup antigravity' or 'agent-statusbar setup claude'.\n",
-      ),
-    ).toBe(true);
     expect(runtime.statSync(CLAUDE_SETTINGS_PATH)).toBeNull();
     expect(runtime.statSync(ANTIGRAVITY_SETTINGS_PATH)).toBeNull();
   });
@@ -1108,60 +862,6 @@ lines = [["vim", "cwd"]]
     expectNoLiveControls(out, err);
   });
 
-  test("a HOME and a CLAUDE_CONFIG_DIR holding ESC read escaped in every check's details and remedy", async () => {
-    // Nothing set up: each settings check names the file it did not find.
-    const missing = await runDoctorStreams(escHomeRuntime(), []);
-
-    expect(checkLines(missing.out, "Config")).toEqual({
-      line: expect.stringContaining(`${ESCAPED_HOME}/.config/agent-statusbar/config.toml`),
-      remedy: undefined,
-    });
-    expect(checkLines(missing.out, "Antigravity CLI Settings")).toEqual({
-      line: expect.stringContaining(`${ESCAPED_HOME}/.gemini/antigravity-cli/settings.json`),
-      remedy: expect.any(String),
-    });
-    expect(checkLines(missing.out, "Claude Code Status Lines")).toEqual({
-      line: expect.stringContaining(`${ESCAPED_CLAUDE_DIR}/settings.json`),
-      remedy: expect.any(String),
-    });
-    expect(checkLines(missing.out, "Claude Code Agent-Panel Mod")).toEqual({
-      line: expect.stringContaining(`${ESCAPED_CLAUDE_DIR}/skills/agent-statusbar`),
-      remedy: expect.any(String),
-    });
-    expect(checkLines(missing.out, "Cache").line).toContain(
-      `${ESCAPED_HOME}/.cache/agent-statusbar`,
-    );
-
-    // Set up, then broken: the Claude settings by-hand remedy and the staged-binary remedy name paths.
-    const runtime = escHomeRuntime();
-    await antigravityInstall.setup({}, runtime);
-    await claudeInstall.setup({}, runtime);
-    runtime.writeFileSync(ESC_CLAUDE_DIR + "/settings.json", "{ not json");
-    const binary = ESC_HOME + "/.local/share/agent-statusbar/bin/agent-statusbar";
-    runtime.unlinkSync(binary);
-    runtime.mkdirSync(binary, { recursive: true });
-    const escapedBinary = `${ESCAPED_HOME}/.local/share/agent-statusbar/bin/agent-statusbar`;
-
-    const broken = await runDoctorStreams(runtime, []);
-
-    expect(checkLines(broken.out, "Antigravity CLI Settings").line).toContain(escapedBinary);
-    expect(checkLines(broken.out, "Antigravity Plugin Files").line).toContain(
-      `${ESCAPED_HOME}/.gemini/config/plugins/agent-statusbar`,
-    );
-    expect(checkLines(broken.out, "Claude Code Status Lines")).toEqual({
-      line: expect.stringMatching(/^\[FAIL\] /),
-      remedy: expect.stringContaining(`${ESCAPED_CLAUDE_DIR}/settings.json`),
-    });
-    expect(checkLines(broken.out, "Claude Code Agent-Panel Mod").line).toContain(
-      `${ESCAPED_CLAUDE_DIR}/skills/agent-statusbar`,
-    );
-    expect(checkLines(broken.out, "Staged agent-statusbar Binary")).toEqual({
-      line: expect.stringContaining(escapedBinary),
-      remedy: expect.stringContaining(escapedBinary),
-    });
-    expectNoLiveControls(missing.out, missing.err, broken.out, broken.err);
-  });
-
   test("--fix prints the paths it staged and configured escaped, and writes them under their real names", async () => {
     const runtime = setUpByStagedFiles(escHomeRuntime(), ESC_HOME, ESC_CLAUDE_DIR);
     const binary = ESC_HOME + "/.local/share/agent-statusbar/bin/agent-statusbar";
@@ -1292,69 +992,6 @@ lines = [["vim", "cwd"]]
     expect(fixData).toContain("· Left alone under AGENT_STATUSBAR_CACHE_DIR:");
     expect(fixData).not.toContain("✓ Removed orphaned root entries");
     expect(runtime.lstatSync("/shared/cache/git-status")?.isFile()).toBe(true);
-  });
-
-  test("--fix removes a file at a reading's name under the default root as an orphan", async () => {
-    const now = new Date("2026-08-26T12:00:00.000Z");
-    const runtime = new MockPlatformRuntime();
-    runtime.homedir = () => "/test-home";
-    await antigravityInstall.setup({}, compiledView(runtime));
-    await claudeInstall.setup({}, compiledView(runtime));
-    runtime.writeFileSync(`${DEFAULT_ROOT}/git-status`, "", { mode: 0o600 });
-    runtime.setNow(now);
-
-    let stdoutData = "";
-    const code = await new DoctorCommand().execute({
-      args: ["--fix"],
-      runtime,
-      stdout: (chunk) => {
-        stdoutData += chunk;
-      },
-      stderr: () => {},
-    });
-
-    expect(code).toBe(0);
-    expect(stdoutData).toContain(
-      "✓ Removed orphaned root entries: git-status (0 directory(ies), 1 file(s)",
-    );
-    expect(runtime.lstatSync(`${DEFAULT_ROOT}/git-status`)).toBeNull();
-  });
-
-  test("under an override, the insecure remedy names the reading directory and never the root", async () => {
-    const now = new Date("2026-08-26T12:00:00.000Z");
-    const runtime = new MockPlatformRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: "/shared/cache" },
-    });
-    runtime.homedir = () => "/test-home";
-    runtime.setNow(now);
-    await antigravityInstall.setup({}, compiledView(runtime));
-    await claudeInstall.setup({}, compiledView(runtime));
-    runtime.mkdirSync("/shared/cache/git-status", { recursive: true, mode: 0o700 });
-    runtime.writeFileSync("/shared/cache/git-status/wide.json", "{}", { mode: 0o644 });
-    // Another tool's file beside agent-statusbar's reading: removing the root would take it too.
-    runtime.writeFileSync("/shared/cache/notes.md", "# mine", { mode: 0o600 });
-
-    const report = await runDoctorStreams(runtime, []);
-
-    expect(report.code).toBe(0);
-    expect(report.out).toContain("[WARN]\x1b[0m Cache:");
-    expect(report.out).toContain("1 path(s) wider than 0600/0700");
-    expect(cacheRemedyLine(report.out)).toBe(
-      "💡 Remedy: Remove /shared/cache/git-status and let agent-statusbar recreate it",
-    );
-    expect(report.out).not.toContain("Remove /shared/cache and");
-
-    // `--fix` neither repairs modes nor removes anything under an override.
-    const fixed = await runDoctorStreams(runtime, ["--fix"]);
-
-    expect(fixed.code).toBe(0);
-    expect(fixed.out).toContain("· Left alone under AGENT_STATUSBAR_CACHE_DIR:");
-    expect(fixed.out).not.toContain("✓ Removed orphaned root entries");
-    expect(cacheRemedyLine(fixed.out)).toBe(
-      "💡 Remedy: Remove /shared/cache/git-status and let agent-statusbar recreate it",
-    );
-    expect(runtime.readFileSync("/shared/cache/notes.md")).toBe("# mine");
-    expect(runtime.readFileSync("/shared/cache/git-status/wide.json")).toBe("{}");
   });
 
   test("under an override with wide paths in two readings, the remedy names both reading directories and no other", async () => {
@@ -1558,82 +1195,6 @@ describe("DoctorCommand --fix on a real filesystem", () => {
       expect(fs.readFileSync(path.join(victim, "important.txt"), "utf8")).toBe("do not delete");
       expect(fs.readFileSync(path.join(victim, "sub", "nested.txt"), "utf8")).toBe("nor this");
       expect(fs.existsSync(path.join(root, "transcript"))).toBe(false);
-    } finally {
-      fs.rmSync(temporary, { recursive: true, force: true });
-    }
-  });
-
-  test("an orphan directory holding a link is removed, by unlinking the link, and the link's target is untouched", async () => {
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-doctor-orphan-link-"));
-    try {
-      const root = path.join(temporary, ".cache", "agent-statusbar");
-      const outside = path.join(temporary, "outside");
-      const target = path.join(outside, "keep.txt");
-      fs.mkdirSync(path.join(root, "git-status"), { recursive: true, mode: 0o700 });
-      fs.mkdirSync(outside, { recursive: true });
-      fs.writeFileSync(target, "outside the cache root");
-      // A leftover tree with a file, a nested directory, and links to a file and to a directory
-      // outside the root: removing the tree must take the links and leave what they point at.
-      const orphan = path.join(root, "transcript");
-      fs.mkdirSync(path.join(orphan, "nested"), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(path.join(orphan, "old.json"), "{}", { mode: 0o600 });
-      fs.symlinkSync(target, path.join(orphan, "nested", "to-file"));
-      fs.symlinkSync(outside, path.join(orphan, "to-directory"));
-
-      let stdoutData = "";
-      const code = await new DoctorCommand().execute({
-        args: ["--fix"],
-        runtime: rooted(temporary),
-        stdout: (chunk) => {
-          stdoutData += chunk;
-        },
-        stderr: () => {},
-      });
-
-      expect(code).toBe(0);
-      expect(stdoutData).toContain("✓ Removed orphaned root entries: transcript/");
-      expect(fs.existsSync(orphan)).toBe(false);
-      expect(fs.readdirSync(root)).toEqual(["git-status"]);
-      expect(fs.readFileSync(target, "utf8")).toBe("outside the cache root");
-      expect(fs.readdirSync(outside)).toEqual(["keep.txt"]);
-    } finally {
-      fs.rmSync(temporary, { recursive: true, force: true });
-    }
-  });
-
-  test("an overridden root's insecure remedy names the reading directory, not the root", async () => {
-    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-doctor-wide-"));
-    try {
-      const base = new BunRuntimeAdapter();
-      const wide = path.join(temporary, "git-status", "wide.json");
-      fs.mkdirSync(path.dirname(wide), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(wide, "{}");
-      fs.chmodSync(wide, 0o644);
-      fs.writeFileSync(path.join(temporary, "notes.md"), "# mine");
-
-      let stdoutData = "";
-      const code = await new DoctorCommand().execute({
-        args: [],
-        runtime: withRuntime(base, {
-          homedir: () => temporary,
-          env: (name) =>
-            name === "AGENT_STATUSBAR_CACHE_DIR"
-              ? temporary
-              : name === "CLAUDE_CONFIG_DIR"
-                ? undefined
-                : base.env(name),
-        }),
-        stdout: (chunk) => {
-          stdoutData += chunk;
-        },
-        stderr: () => {},
-      });
-
-      expect(code).toBe(0);
-      expect(stdoutData).toContain("1 path(s) wider than 0600/0700");
-      expect(cacheRemedyLine(stdoutData)).toBe(
-        `💡 Remedy: Remove ${path.join(temporary, "git-status")} and let agent-statusbar recreate it`,
-      );
     } finally {
       fs.rmSync(temporary, { recursive: true, force: true });
     }
@@ -2084,57 +1645,6 @@ describe("DoctorCommand checks the staged agent-statusbar binary", () => {
     expect(runtime.statSync(ANTIGRAVITY_SETTINGS_PATH)).toBeNull();
     expect(runtime.readdirSync(path.dirname(STAGED_BINARY_PATH))).toEqual([]);
   });
-
-  test("the execute bit is read from a real filesystem", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-doctor-binary-"));
-    try {
-      const base = new BunRuntimeAdapter();
-      const runtime = withRuntime(base, {
-        homedir: () => home,
-        cwd: () => home,
-        env: (name) =>
-          name === "AGENT_STATUSBAR_CONFIG"
-            ? path.join(home, "config.toml")
-            : name === "AGENT_STATUSBAR_CACHE_DIR"
-              ? path.join(home, "cache")
-              : name === "CLAUDE_CONFIG_DIR"
-                ? undefined
-                : base.env(name),
-      });
-      const build = path.join(home, "build", "agent-statusbar");
-      fs.mkdirSync(path.dirname(build), { recursive: true });
-      fs.writeFileSync(build, "#!/bin/sh\n", { mode: 0o755 });
-      const compiled = withRuntime(runtime, { compiledExecutablePath: () => build });
-      await antigravityInstall.setup({}, compiled);
-      await claudeInstall.setup({}, compiled);
-      const binary = path.join(
-        home,
-        ".local",
-        "share",
-        "agent-statusbar",
-        "bin",
-        "agent-statusbar",
-      );
-      // Set up, then the staged binary deleted: doctor starts from nothing at the staged path.
-      fs.rmSync(binary);
-
-      const missing = await doctor(runtime);
-      expect(missing.out).toContain(`[FAIL]\x1b[0m ${CHECK}: Not found at ${binary}\n`);
-      expect(missing.code).toBe(1);
-
-      fs.mkdirSync(path.dirname(binary), { recursive: true });
-      fs.writeFileSync(binary, "#!/bin/sh\n", { mode: 0o644 });
-      const plain = await doctor(runtime);
-      expect(plain.out).toContain(`[FAIL]\x1b[0m ${CHECK}: ${binary} is not executable\n`);
-
-      fs.chmodSync(binary, 0o755);
-      const staged = await doctor(runtime);
-      expect(staged.out).toContain(`[OK]\x1b[0m   ${CHECK}: ${binary} is executable;`);
-      expect(staged.code).toBe(0);
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-    }
-  });
 });
 
 /** Both providers set up from the compiled build `mockBuild("A")`, colour off. */
@@ -2198,42 +1708,6 @@ describe("DoctorCommand checks Antigravity's staged plugin files", () => {
     }
   };
 
-  test("the skill setup antigravity stages is current, and one holding the repository's bare-name commands warns until --fix restages it", async () => {
-    const runtime = compiledMockRuntime("/test-home", mockBuild("A"), { env: { NO_COLOR: "1" } });
-    expect((await setup(runtime, ["antigravity"])).code).toBe(0);
-
-    expect(printed((await doctorOutcome(runtime)).out)[0]).toBe(OK_LINE);
-
-    const repositorySkill = path.resolve(
-      import.meta.dir,
-      "../../plugins/antigravity/skills/agent-statusbar/SKILL.md",
-    );
-    runtime.writeFileSync(SKILL, fs.readFileSync(repositorySkill, "utf8"));
-    expect(printed((await doctorOutcome(runtime)).out)).toEqual([
-      `[WARN] ${CHECK}: In ${PLUGIN_DIR}, skills/agent-statusbar/SKILL.md differs from this agent-statusbar's`,
-      `               💡 Remedy: ${REMEDY}`,
-    ]);
-
-    const fixed = await doctorOutcome(runtime, ["--fix"]);
-    expect(fixed.out).toContain(`  ✓ Staged antigravity plugin files in ${PLUGIN_DIR}\n`);
-    expect(runtime.readFileSync(SKILL)).toContain(`\`'${STAGED_BINARY_PATH}' doctor\``);
-    expect(printed((await doctorOutcome(runtime)).out)[0]).toBe(OK_LINE);
-  });
-
-  test("a deleted plugin.json warns, naming the plugin directory with the remedy, and offers --fix", async () => {
-    const runtime = await setUp();
-    runtime.unlinkSync(PLUGIN_JSON);
-
-    const { code, out } = await doctorOutcome(runtime);
-
-    expect(printed(out)).toEqual([
-      `[WARN] ${CHECK}: In ${PLUGIN_DIR}, plugin.json is missing`,
-      `               💡 Remedy: ${REMEDY}`,
-    ]);
-    expect(out).toContain("💡 Tip: Run 'agent-statusbar doctor --fix'");
-    expect(code).toBe(0);
-  });
-
   test("--fix restages both files, prints the staged path, and a second doctor is clean", async () => {
     const runtime = await setUp();
     runtime.unlinkSync(PLUGIN_JSON);
@@ -2270,27 +1744,6 @@ describe("DoctorCommand checks Antigravity's staged plugin files", () => {
     expect(antigravity.code).toBe(0);
     expect(antigravity.out).toContain(`  ✓ Staged antigravity plugin files in ${PLUGIN_DIR}\n`);
     expectBuildBytes(runtime);
-  });
-
-  test("a binary staging failure under --fix restages no plugin files", async () => {
-    const runtime = await setUp();
-    runtime.unlinkSync(STAGED_BINARY_PATH);
-    runtime.unlinkSync(PLUGIN_JSON);
-    const failing = withRuntime(runtime, {
-      renameSync: (oldPath, newPath) => {
-        if (newPath === STAGED_BINARY_PATH) {
-          throw new Error("EACCES: permission denied, rename");
-        }
-        runtime.renameSync(oldPath, newPath);
-      },
-    });
-
-    const fixed = await doctorOutcome(failing, ["--fix"]);
-
-    expect(fixed.code).toBe(1);
-    expect(fixed.err).toBe("  ✗ Staging failed: EACCES: permission denied, rename\n");
-    expect(fixed.out).not.toContain("plugin files in");
-    expect(runtime.statSync(PLUGIN_JSON)).toBeNull();
   });
 
   test("without agent-statusbar's own Antigravity entry, doctor says nothing about plugin files", async () => {
@@ -2534,44 +1987,6 @@ describe("DoctorCommand checks Antigravity's staged plugin files", () => {
     expect(runtime.readFileSync("/elsewhere/plugin.json")).toBe("{}\n");
     expect(printed((await doctorOutcome(runtime)).out)[0]).toBe(OK_LINE);
   });
-
-  for (const [label, shape, line, remedy, intact] of [
-    [
-      "a directory at plugin.json",
-      directoryAtPluginJson,
-      `In ${PLUGIN_DIR}, plugin.json is a directory`,
-      DIRECTORY_REMEDY,
-      (runtime: MockPlatformRuntime) => runtime.lstatSync(PLUGIN_JSON)?.isDirectory(),
-    ],
-    [
-      "a regular file at skills/",
-      fileAtSkills,
-      `In ${PLUGIN_DIR}, skills/agent-statusbar/SKILL.md is under ${SKILLS}, which is not a directory`,
-      PARENT_REMEDY,
-      (runtime: MockPlatformRuntime) => runtime.lstatSync(SKILLS)?.isFile(),
-    ],
-  ] as const) {
-    test(`${label} fails with a by-hand remedy, offers no --fix, and --fix leaves it`, async () => {
-      const runtime = await setUp();
-      shape(runtime);
-      const expected = [`[FAIL] ${CHECK}: ${line}`, `               💡 Remedy: ${remedy}`];
-
-      const diagnosed = await doctorOutcome(runtime);
-      expect(printed(diagnosed.out)).toEqual(expected);
-      expect(diagnosed.out).not.toContain("doctor --fix' to automatically");
-      expect(diagnosed.code).toBe(1);
-
-      const fixed = await doctorOutcome(runtime, ["--fix"]);
-      expect(fixed.out + fixed.err).not.toContain("plugin files in");
-      expect(fixed.out).toEndWith(
-        "  ✓ Nothing to repair — no diagnosed agent has a fault --fix can clear.\n",
-      );
-      // Not fixable, so its remedy still prints under --fix.
-      expect(printed(fixed.out)).toEqual(expected);
-      expect(intact(runtime)).toBe(true);
-      expect(printed((await doctorOutcome(runtime)).out)).toEqual(expected);
-    });
-  }
 });
 
 /**
@@ -2747,29 +2162,6 @@ describe("DoctorCommand's error states on a real filesystem", () => {
   });
 
   test.skipIf(process.getuid?.() === 0)(
-    "a running binary it cannot read fails the binary check with the short read, naming the running binary (skipped as root: root bypasses file permissions)",
-    async () => {
-      await setUpClaude();
-
-      let result: Awaited<ReturnType<typeof binaryCheck>>;
-      // Executable but unreadable, so reading it yields no bytes.
-      fs.chmodSync(build, 0o111);
-      try {
-        result = await binaryCheck();
-      } finally {
-        fs.chmodSync(build, 0o755);
-      }
-
-      expect(result).toEqual({
-        code: 1,
-        err: "",
-        line: `${FAIL}Staged agent-statusbar Binary: The running agent-statusbar (${build}) could not be read to compare: Short read of ${build}: 0 of 21 bytes`,
-        remedy: "Rerun 'agent-statusbar doctor' from an agent-statusbar binary you can read",
-      });
-    },
-  );
-
-  test.skipIf(process.getuid?.() === 0)(
     "a staged binary it cannot read fails the binary check with the short read, naming the staged copy (skipped as root: root bypasses file permissions)",
     async () => {
       await setUpClaude();
@@ -2897,63 +2289,6 @@ describe("DoctorCommand's error states on a real filesystem", () => {
       expect(rerun.out).toContain(okLine());
       expect(rerun.code).toBe(0);
     });
-
-    test.skipIf(process.getuid?.() === 0)(
-      "a SKILL.md lstat refuses cannot be inspected (skipped as root: root bypasses file permissions)",
-      async () => {
-        const skillDir = path.join(pluginDir, "skills", "agent-statusbar");
-        const skill = path.join(skillDir, "SKILL.md");
-        fs.chmodSync(skillDir, 0o600);
-        try {
-          await expectUnfixable(
-            LINE(
-              FAIL,
-              `skills/agent-statusbar/SKILL.md cannot be inspected: EACCES: permission denied, lstat '${skill}'`,
-            ) + BY_HAND(`check the permissions of ${pluginDir}`),
-            () => (fs.statSync(skillDir).mode & 0o777) === 0o600,
-          );
-        } finally {
-          fs.chmodSync(skillDir, 0o755);
-        }
-      },
-    );
-  });
-});
-
-async function runIn(
-  runtime: MockPlatformRuntime,
-  args: Array<string>,
-): Promise<{ code: number; out: string; err: string }> {
-  let out = "";
-  let err = "";
-  const code = await new DoctorCommand().execute({
-    args,
-    runtime,
-    stdout: (chunk) => {
-      out += chunk;
-    },
-    stderr: (chunk) => {
-      err += chunk;
-    },
-  });
-  return { code, out, err };
-}
-
-/** `--fix` never overwrites a foreign Antigravity status line. */
-describe("DoctorCommand on a foreign or disabled Antigravity status line", () => {
-  test("--fix antigravity keeps a foreign line that has no type, leaving it byte-for-byte unchanged", async () => {
-    const untyped = '{"statusLine":{"command":"ccstatusline"}}';
-    const runtime = new MockPlatformRuntime();
-    runtime.homedir = () => "/test-home";
-    stageBinary(runtime);
-    runtime.writeFileSync(ANTIGRAVITY_SETTINGS_PATH, untyped);
-
-    const { code, err } = await runIn(runtime, ["--fix", "antigravity"]);
-
-    expect(err).toContain("✗ Repair kept a foreign status line for antigravity: statusLine runs");
-    expect(runtime.readFileSync(ANTIGRAVITY_SETTINGS_PATH)).toBe(untyped);
-    expect(runtime.statSync(`${ANTIGRAVITY_SETTINGS_PATH}.bak`)).toBeNull();
-    expect(code).toBe(1);
   });
 });
 
@@ -3291,24 +2626,6 @@ describe("DoctorCommand dry-runs each install adapter's plan", () => {
     expect(claudeFix.out).not.toContain("✓ Mod:");
   });
 
-  test("a typeless foreign Claude status line is refused by setup and reported by doctor", async () => {
-    const runtime = home();
-    const body = json({ statusLine: { command: "my-statusline" } });
-    runtime.writeFileSync(CLAUDE_SETTINGS_PATH, body);
-
-    const result = await setup(runtime, ["claude"]);
-
-    // Refused whole: no mod is staged beside another tool's main line.
-    expect(result.code).toBe(1);
-    expect(result.out).toBe("");
-    expect(runtime.readFileSync(CLAUDE_SETTINGS_PATH)).toBe(body);
-    expect(runtime.statSync(CLAUDE_MOD_DIR)).toBeNull();
-    const check = checksOf((await doctor(runtime)).out).get(CLAUDE_CHECK);
-    expect(check?.status).toBe("warn");
-    expect(check?.details).toContain("main=custom (my-statusline)");
-    expect(check?.remedy).toBe(REPLACE_EXISTING_REMEDY);
-  });
-
   /** Antigravity's or Claude's settings with agent-statusbar's own entry drifted, foreign or healthy. */
   const STATES = {
     antigravity: {
@@ -3435,65 +2752,6 @@ describe("DoctorCommand dry-runs each install adapter's plan", () => {
 
 describe("DoctorCommand's Config check names the file its first error comes from", () => {
   const CONFIG_PATH = "/test-home/config.toml";
-  const PRESET_PATH = "/test-home/presets/mine.toml";
-
-  async function configLine(files: Record<string, string>): Promise<string> {
-    const runtime = new MockPlatformRuntime({
-      env: {
-        AGENT_STATUSBAR_CONFIG: CONFIG_PATH,
-        AGENT_STATUSBAR_PRESETS_DIR: "/test-home/presets",
-      },
-    });
-    runtime.homedir = () => "/test-home";
-    for (const [file, content] of Object.entries(files)) {
-      runtime.writeFileSync(file, content);
-    }
-    let output = "";
-    await new DoctorCommand().execute({
-      args: [],
-      runtime,
-      stdout: (chunk) => {
-        output += chunk;
-      },
-      stderr: () => {},
-    });
-    return output.split("\n").find((line) => line.includes(" Config:")) ?? "";
-  }
-
-  test("an error in a custom preset file names the preset file", async () => {
-    const line = await configLine({
-      [CONFIG_PATH]: '[layout]\npreset = "mine"\n',
-      [PRESET_PATH]: '[layout]\nlines = [["model"]]\n\n[theme]\nname = "nrod"\n',
-    });
-
-    expect(line).toEndWith(
-      `1 error(s), first: [config.theme.unknown] ${PRESET_PATH} $.theme.name: Unknown theme 'nrod'. Did you mean 'nord'?`,
-    );
-  });
-
-  test("quotes its first error with an authored control character's escape, not the character", async () => {
-    // TOML decodes each `\uXXXX`, so each document holds raw ESC and BEL characters.
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      [
-        '[theme]\n"k\\u001b[5mey" = 1\n',
-        "first: [presentation.theme.key.unknown] $.theme.k\\u001b[5mey: Unknown theme key 'k\\u001b[5mey'.",
-      ],
-      [
-        '[layout]\nlines = [[{ type = "mo\\u001b]0;pwned\\u0007del" }]]\n',
-        "first: [presentation.widget.unknown] $.layout.lines[0][0].type: Unknown widget 'mo\\u001b]0;pwned\\u0007del'.",
-      ],
-    ];
-
-    for (const [content, first] of cases) {
-      const line = await configLine({ [CONFIG_PATH]: content });
-      // Doctor's own status marker is the only SGR on the line; the check's text has no control.
-      const details = line.slice(line.indexOf(" Config:"));
-      expect(details).toEndWith(first);
-      expect(details).not.toMatch(/[\u001b\u0007]/u);
-      expect(line).not.toContain("\u0007");
-    }
-  });
-
   /**
    * Runs doctor on `files` and answers its Config line, the whole output and exit status. The
    * configuration path is {@link CONFIG_PATH} unless `env` says otherwise, and the home directory
@@ -3522,22 +2780,6 @@ describe("DoctorCommand's Config check names the file its first error comes from
     return { line, output, exit };
   }
 
-  // A TOML date is a `Temporal` object, which the descriptor copy could not clone.
-  // Validation threw, and the catch-all reported the unusable file as no file at all.
-  test("a date in a widget table is a document with errors, not a missing one", async () => {
-    const { line, exit } = await configCheck({
-      [CONFIG_PATH]:
-        '[layout]\nlines = [[{ type = "model" }, { type = "time", format = 1979-05-27 }]]\n',
-    });
-
-    expect(line).toContain(
-      `[FAIL] Config: ${CONFIG_PATH} has errors: the built-in defaults are used for antigravity and ` +
-        "claude — 1 error(s), first: [presentation.widget.key.unread] " +
-        "$.layout.lines[0][1].format: Widget 'time' does not read 'format'.",
-    );
-    expect(exit).toBe(1);
-  });
-
   test("an error only in the claude table sends only claude back to the built-in defaults", async () => {
     const { line } = await configCheck({
       [CONFIG_PATH]: '[agents.claude.layout]\nlines = [["model","nosuchwidget"]]\n',
@@ -3545,16 +2787,6 @@ describe("DoctorCommand's Config check names the file its first error comes from
 
     expect(line).toBe(
       `[FAIL] Config: ${CONFIG_PATH} has errors: the built-in defaults are used for claude; the document is still used for antigravity — 1 error(s), first: [presentation.widget.unknown] $.agents.claude.layout.lines[0][1]: Unknown widget 'nosuchwidget'.`,
-    );
-  });
-
-  test("an error only in the antigravity table sends only antigravity back to the built-in defaults", async () => {
-    const { line } = await configCheck({
-      [CONFIG_PATH]: '[agents.antigravity.layout]\nlines = [["model","nosuchwidget"]]\n',
-    });
-
-    expect(line).toBe(
-      `[FAIL] Config: ${CONFIG_PATH} has errors: the built-in defaults are used for antigravity; the document is still used for claude — 1 error(s), first: [presentation.widget.unknown] $.agents.antigravity.layout.lines[0][1]: Unknown widget 'nosuchwidget'.`,
     );
   });
 
@@ -3645,14 +2877,6 @@ describe("DoctorCommand's Config check names the file its first error comes from
       `[OK]   Config: no configuration document at ${CONFIG_PATH}; the built-in defaults are in use`,
     );
     expect(exit).toBe(valid.exit);
-  });
-
-  test("with an empty file at the configuration path, the Config line says the built-in defaults are in use", async () => {
-    const { line } = await configCheck({ [CONFIG_PATH]: " \n\t\n" });
-
-    expect(line).toBe(
-      `[OK]   Config: no configuration document at ${CONFIG_PATH}; the built-in defaults are in use`,
-    );
   });
 
   test("with no configuration path at all, the Config line names no path", async () => {

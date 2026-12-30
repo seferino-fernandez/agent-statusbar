@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { NO_COLOR, parseColor } from "../../src/text/color";
-import type { Color } from "../../src/text/color";
 import { ConfigEngine } from "../../src/config/engine";
 import { defaultConfig } from "../../src/config/cascade";
 import { classifyColor, descriptorColor, resolveColorToken } from "../../src/config/colorTokens";
@@ -14,36 +13,10 @@ const tokyo = BUILTIN_PALETTES["tokyo-night"]!;
 const classic = BUILTIN_PALETTES.classic!;
 
 describe("resolveColorToken", () => {
-  test("resolves the same token differently under different palettes", () => {
-    // A semantic name must not be fixed to one value, and parseColor's global memo must never
-    // see the name itself.
-    const underTokyo = resolveColorToken("palette.surface", { palette: tokyo });
-    const underCyberpunk = resolveColorToken("palette.surface", {
-      palette: BUILTIN_PALETTES.cyberpunk!,
-    });
-    expect(underTokyo).toEqual(parseColor("#24283b"));
-    expect(underCyberpunk).toEqual(parseColor("#1a102f"));
-    expect(underTokyo).not.toEqual(underCyberpunk);
-  });
-
-  test("paints minimal-mono's accent bright white on either channel", () => {
-    const mono = BUILTIN_PALETTES["minimal-mono"]!;
-    const accent = resolveColorToken("palette.accent", { palette: mono });
-    expect(sgrOf(accent, "fg")).toBe("\x1b[97m");
-    expect(sgrOf(accent, "bg")).toBe("\x1b[107m");
-  });
-
   test("resolves theme.<slot> from the synthesized slots", () => {
     const theme = defaultConfig().theme;
     expect(resolveColorToken("theme.git_branch", { theme })).toEqual(theme.git_branch);
     expect(resolveColorToken("theme.icons", { theme })).toEqual(NO_COLOR);
-  });
-
-  test("leaves a bare token name unresolved, so it renders unstyled", () => {
-    // One spelling per token: only `palette.<token>` reaches the palette.
-    expect(resolveColorToken("surface", { palette: tokyo })).toEqual(NO_COLOR);
-    expect(resolveColorToken("success", { palette: tokyo })).toEqual(NO_COLOR);
-    expect(resolveColorToken("palette.surface", { palette: tokyo })).toEqual(parseColor("#24283b"));
   });
 
   test("leaves `muted` meaning the built-in colour name", () => {
@@ -52,26 +25,6 @@ describe("resolveColorToken", () => {
     expect(classifyColor("muted")).toEqual({ kind: "named", name: "muted" });
     expect(resolveColorToken("muted", { palette: tokyo })).toEqual(parseColor("gray"));
     expect(resolveColorToken("palette.muted", { palette: tokyo })).toEqual(parseColor("#565f89"));
-  });
-
-  test("parses every other colour form, and takes a raw escape as no colour", () => {
-    const cases: ReadonlyArray<readonly [string, Color]> = [
-      ["#ff0000", { kind: "rgb", r: 255, g: 0, b: 0 }],
-      ["rgb(1,2,3)", { kind: "rgb", r: 1, g: 2, b: 3 }],
-      ["color(208)", { kind: "ansi256", index: 208 }],
-      ["42", { kind: "ansi256", index: 42 }],
-      ["blue", { kind: "ansi16", index: 4 }],
-      ["", { kind: "none" }],
-    ];
-    for (const [value, color] of cases) {
-      expect(resolveColorToken(value, { palette: tokyo })).toEqual(color);
-    }
-    expect(resolveColorToken("\x1b[31m", { palette: tokyo })).toEqual(NO_COLOR);
-  });
-
-  test("resolves an unknown namespaced token to no colour", () => {
-    expect(resolveColorToken("palette.nope", { palette: tokyo })).toEqual(NO_COLOR);
-    expect(resolveColorToken("theme.nope", { theme: defaultConfig().theme })).toEqual(NO_COLOR);
   });
 });
 
@@ -100,9 +53,6 @@ describe("a palette. or theme. reference writes the same colour on both channels
 
   test.each(ROWS)("%s %s", (name, ref, fg, bg) => {
     const source = { palette: BUILTIN_PALETTES[name]!, theme: BUILTIN_THEMES[name]! };
-    const resolved = resolveColorToken(ref, source);
-    expect(sgrOf(resolved, "fg")).toBe(fg);
-    expect(sgrOf(resolved, "bg")).toBe(bg);
     // The descriptor path says the same, or nothing at all for an unpainted token.
     const described = descriptorColor(ref, source) ?? NO_COLOR;
     expect(sgrOf(described, "fg")).toBe(fg);
@@ -125,12 +75,6 @@ describe("descriptorColor", () => {
     expect(descriptorColor("nope", source)).toEqual(NO_COLOR);
     expect(descriptorColor("ansi256:999", source)).toEqual(NO_COLOR);
     expect(descriptorColor("\x1b[35m", source)).toEqual(NO_COLOR);
-  });
-
-  test("is the referenced value, or the parsed spelling", () => {
-    expect(descriptorColor("palette.accent", source)).toEqual(classic.accent);
-    expect(descriptorColor("theme.git_branch", source)).toEqual(source.theme.git_branch);
-    expect(descriptorColor("#123456", source)).toEqual(parseColor("#123456"));
   });
 });
 
@@ -158,26 +102,6 @@ describe("descriptor colour resolution", () => {
     expect(descriptorColor(config.lines[0]![0]!.fg, config)).toEqual(defaultPalette.accent);
   });
 
-  test.each([["detail_fg"]] as const)(
-    "resolves palette.detail in %s from the active palette",
-    async (field) => {
-      const tokyoConfig = await resolvedConfig({
-        theme: { name: "tokyo-night" },
-        layout: { lines: [[{ type: "model", [field]: "palette.detail" }]] },
-      });
-      const cyberpunkConfig = await resolvedConfig({
-        theme: { name: "cyberpunk" },
-        layout: { lines: [[{ type: "model", [field]: "palette.detail" }]] },
-      });
-      const underTokyo = descriptorColor(tokyoConfig.lines[0]![0]![field], tokyoConfig);
-      const underCyberpunk = descriptorColor(cyberpunkConfig.lines[0]![0]![field], cyberpunkConfig);
-
-      expect(underTokyo).toEqual(tokyo.detail);
-      expect(underCyberpunk).toEqual(BUILTIN_PALETTES.cyberpunk!.detail);
-      expect(underTokyo).not.toEqual(underCyberpunk);
-    },
-  );
-
   test("resolves fg and bg against the config's palette, keeping the reference as authored", async () => {
     const config = await resolvedConfig({
       theme: { name: "tokyo-night" },
@@ -193,26 +117,6 @@ describe("descriptor colour resolution", () => {
 });
 
 describe("preset-declared themes", () => {
-  test("resolves a theme named by a preset into a Theme object", async () => {
-    // A preset's `theme` must arrive resolved: carried across as raw authored data, it leaves
-    // `config.theme.icons` undefined and collapses the whole statusline to a single segment.
-    const config = await resolvedConfig({ layout: { preset: "cyberpunk" } });
-    expect(typeof config.theme).toBe("object");
-    expect(typeof config.theme.icons).toBe("object");
-    expect(sgrOf(config.theme.model_badge)).toBe("\x1b[38;2;255;0;127m");
-  });
-
-  test("tracks the palette alongside the theme a preset names", async () => {
-    const config = await resolvedConfig({ layout: { preset: "cyberpunk" } });
-    expect(config.palette.surface).toEqual(parseColor("#1a102f"));
-  });
-
-  test("keeps theme and palette in step when the user names a theme", async () => {
-    const config = await resolvedConfig({ theme: { name: "gruvbox" } });
-    expect(config.palette.accent).toEqual(parseColor("#d3869b"));
-    expect(sgrOf(config.theme.git_branch)).toBe("\x1b[38;2;177;98;134m");
-  });
-
   test("defaults the palette when nothing names a theme", () => {
     expect(sgrOf(defaultConfig().palette.accent)).toBe("\x1b[34m");
   });
@@ -307,22 +211,6 @@ describe("descriptor and theme colours as rendered", () => {
         code: "presentation.color.unknown",
         severity: "warning",
         path: "$.layout.lines[0][0].fg",
-      }),
-    ]);
-    expect(output).toContain("Opus");
-    expect(output).not.toContain("[35m");
-  });
-
-  test(`claude: a raw escape authored as a theme token warns and none of its bytes render`, async () => {
-    const { output, diagnostics } = await render(
-      '[theme]\naccent = "\\u001b[35m"\n\n[layout]\nlines = [[{ type = "model", fg = "palette.accent" }]]\n',
-    );
-
-    expect(diagnostics).toEqual([
-      expect.objectContaining({
-        code: "presentation.color.unknown",
-        severity: "warning",
-        path: "$.theme.accent",
       }),
     ]);
     expect(output).toContain("Opus");

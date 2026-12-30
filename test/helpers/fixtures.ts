@@ -34,20 +34,6 @@ export function documentedPayload(provider: "claude" | "antigravity"): Record<st
   >;
 }
 
-/**
- * Fill `{{FIXTURE_DIR}}` and `{{CWD}}` placeholders inside a JSON scenario payload template,
- * JSON-escaping values so paths containing quotes, backslashes, or `$` parse back cleanly.
- */
-export function fillScenarioPlaceholders(
-  template: string,
-  values: { readonly fixtureDir?: string; readonly cwd?: string },
-): string {
-  return template.replaceAll(/\{\{(FIXTURE_DIR|CWD)\}\}/g, (placeholder, name: string) => {
-    const value = name === "FIXTURE_DIR" ? values.fixtureDir : values.cwd;
-    return value === undefined ? placeholder : JSON.stringify(value).slice(1, -1);
-  });
-}
-
 function runGit(args: Array<string>): void {
   const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) {
@@ -55,22 +41,15 @@ function runGit(args: Array<string>): void {
   }
 }
 
-/** Create a small temporary git working directory for scenario render tests. */
-export function createWorkingDir(tempRoot: string, scenario: string): string {
-  const cwd = path.join(tempRoot, scenario);
+/** Create a small temporary git working directory named `name`, holding one commit. */
+export function createWorkingDir(tempRoot: string, name: string): string {
+  const cwd = path.join(tempRoot, name);
   fs.mkdirSync(cwd, { recursive: true });
-  if (scenario === "no-git-repo") {
-    return cwd;
-  }
-
-  runGit(["-C", cwd, "init", "-b", `fixture-${scenario}`]);
+  runGit(["-C", cwd, "init", "-b", `fixture-${name}`]);
   runGit(["-C", cwd, "config", "user.name", "agent-statusbar Fixtures"]);
   runGit(["-C", cwd, "config", "user.email", "fixtures@example.test"]);
-  fs.writeFileSync(path.join(cwd, "README.md"), `# ${scenario}\n`);
+  fs.writeFileSync(path.join(cwd, "README.md"), `# ${name}\n`);
   runGit(["-C", cwd, "add", "README.md"]);
   runGit(["-C", cwd, "commit", "-m", "fixture seed"]);
-  if (scenario === "active-tools" || scenario === "long-session") {
-    fs.appendFileSync(path.join(cwd, "README.md"), "dirty fixture\n");
-  }
   return cwd;
 }

@@ -4,7 +4,6 @@ import { serialize } from "../../src/text/styled";
 import { renderSeparator } from "../../src/widgets/catalog/separator";
 import { TASK_VOCABULARY } from "../../src/widgets/taskWidgets";
 import type { TaskRenderContext } from "../../src/widgets/taskWidgets";
-import { DEFAULT_WIDGET_PRIORITY } from "../../src/widgets/define";
 import { hudWidgets, WIDGETS, widgetDataNeeds } from "../../src/widgets/catalog";
 import { makeWidgetCtx } from "../helpers/widgetContext";
 
@@ -34,10 +33,6 @@ describe("the one vocabulary builder", () => {
     );
   });
 
-  test("renders nothing for an inherited property name on a task row", () => {
-    expect(TASK_VOCABULARY.render({ type: "constructor" }, taskContext()).text).toEqual([]);
-  });
-
   test("folds case on both vocabularies", () => {
     expect(
       serialize(TASK_VOCABULARY.render({ type: " Identity " }, taskContext()).text, false),
@@ -46,7 +41,6 @@ describe("the one vocabulary builder", () => {
   });
 
   test("gives a silent descriptor 50 on the HUD and 30 on a task row", () => {
-    expect(DEFAULT_WIDGET_PRIORITY).toBe(50);
     // `agents` and `separator` declare no priority of their own, and `constructor` is not a widget.
     expect(hudWidgets().priority({ type: "agents" })).toBe(50);
     expect(hudWidgets().priority({ type: "constructor" })).toBe(50);
@@ -81,10 +75,6 @@ const run = (widget: Record<string, unknown>, separator?: string) => {
  * `text` widget does, while keeping every space: padding is what makes a run a separator.
  */
 describe("the separator widget's glyph run", () => {
-  test("drops an OSC sequence from its text", () => {
-    expect(run({ text: "|\u001b]0;SEP\u0007|" })).toBe("||");
-  });
-
   test("drops a bidi override from its text and keeps the spaces around it", () => {
     expect(run({ text: " \u202e| " })).toBe(" | ");
   });

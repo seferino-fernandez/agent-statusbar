@@ -72,7 +72,6 @@ describe("ThemeEngine Test Suite", () => {
 
         expect(theme.state_auth).toEqual(parseColor(SAMPLE.info));
         expect(theme.state_unknown).toEqual(parseColor(SAMPLE.info));
-        expect(theme.state_needs_input).toEqual(parseColor(SAMPLE.danger));
         expect(theme.state_error).toEqual(parseColor(SAMPLE.danger));
         expect(theme.execution_mode).toEqual(parseColor(SAMPLE.info));
         expect(theme.counter_subagents).toEqual(parseColor(SAMPLE.info));

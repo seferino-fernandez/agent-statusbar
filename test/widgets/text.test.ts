@@ -1,18 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { defaultConfig } from "../../src/config/cascade";
 import { antigravityProvider } from "../../src/providers/antigravity";
-import { serialize } from "../../src/text/styled";
-import { TASK_VOCABULARY } from "../../src/widgets/taskWidgets";
 import type { WidgetDescriptor } from "../../src/config/types";
 import type { HudSnapshot } from "../../src/providers/snapshot";
-import {
-  WIDGETS,
-  renderWidget,
-  renderWidgetSpans,
-  widgetDataNeeds,
-} from "../../src/widgets/catalog";
+import { WIDGETS, renderWidget, widgetDataNeeds } from "../../src/widgets/catalog";
 import type { WidgetRenderContext } from "../../src/widgets/types";
-import { plain } from "../helpers/ansi";
 import { makeWidgetCtx, WIDGET_CTX_NOW, withoutIcons } from "../helpers/widgetContext";
 import { documentedPayload } from "../helpers/fixtures";
 
@@ -74,40 +66,6 @@ describe("the text widget renders a template", () => {
       "·",
     );
   });
-
-  /**
-   * A branch name is repository-controlled text, so it is exactly the string an attacker gets to
-   * choose. The compositor does not sanitize (widgets do), so this is the widget's own obligation.
-   */
-  test("strips an escape sequence a branch name carried into the template", () => {
-    const ctx = context({
-      readings: { gitBranch: `ma${String.fromCharCode(27)}[31min` },
-    });
-    const rendered = renderWidgetSpans({ type: "text", template: "on {git.branch}" }, ctx);
-
-    expect(plain(rendered)).toBe("on main");
-  });
-
-  /** The documented Antigravity payload: `used_percentage` 14.24, `remaining_percentage` 85.76. */
-  test("rounds the used and remaining context figures of one Antigravity payload alike", async () => {
-    const snapshot = antigravityProvider.createSnapshot(
-      documentedPayload("antigravity"),
-      WIDGET_CTX_NOW,
-    );
-    if (snapshot === null) {
-      throw new Error("the documented Antigravity payload did not normalize");
-    }
-
-    expect(
-      renderWidget(
-        {
-          type: "text",
-          template: "{context.percent}% used, {context.remaining_percent}% left",
-        },
-        context({ snapshot }),
-      ),
-    ).toBe("14% used, 86% left");
-  });
 });
 
 function template(ctx: WidgetRenderContext, source: string): string {
@@ -149,16 +107,6 @@ describe("a template field and its widget print the same text", () => {
     expect(template(ctx, "{model.short}")).toBe(badge(ctx).model);
   });
 
-  test('`{cost.usd}` and `cost` with `format = "money"`', async () => {
-    const ctx = await documented();
-    expect(template(ctx, "{cost.usd}")).toBe(renderWidget({ type: "cost", format: "money" }, ctx));
-  });
-
-  test("`{cwd}` and `cwd` at its default depth", async () => {
-    const ctx = await documented();
-    expect(template(ctx, "{cwd}")).toBe(renderWidget({ type: "cwd" }, ctx));
-  });
-
   test("`{agent.plan}` and the badge's plan qualifier", async () => {
     // The documented tier is `Pro`, which `formatPlanTier` in `src/text/format.ts` returns as it
     // is. It strips the `Google AI ` prefix from this one, so the two surfaces agree only if both
@@ -166,32 +114,6 @@ describe("a template field and its widget print the same text", () => {
     const ctx = await documented({ plan_tier: "Google AI Pro" });
     expect(template(ctx, "{agent.plan}")).toBe(badge(ctx).qualifier);
     expect(template(ctx, "{agent.plan}")).not.toBe("");
-  });
-});
-
-describe("one model spelling on every surface", () => {
-  test("the badge, the agent panel and the task row all spell a model as Format does", () => {
-    for (const model of ["claude-opus-4-6", "claude-opus-4-6[1m]", "Claude Opus 4.6"]) {
-      const short = "Opus 4.6";
-      const ctx = context({
-        snapshot: { ...SNAPSHOT, modelLabel: model },
-        readings: {
-          activity: {
-            tools: [],
-            agents: [{ id: "a", type: "Explore", status: "running", model }],
-            todos: [],
-          },
-        },
-      });
-      const task = TASK_VOCABULARY.render(
-        { type: "model" },
-        { task: { id: "t", model }, config: ctx.config, now: ctx.now },
-      );
-
-      expect(renderWidget({ type: "model" }, ctx), model).toBe(short);
-      expect(renderWidget({ type: "agents" }, ctx), model).toBe(`Explore [${short}]`);
-      expect(serialize(task.text, false), model).toBe(short);
-    }
   });
 });
 

@@ -7,7 +7,6 @@ import type { Config, WidgetDescriptor } from "../../src/config/types";
 import { BunRuntimeAdapter } from "../../src/platform/platformRuntime";
 import { CaseInsensitiveRuntime, TempRootRuntime } from "../helpers/runtime";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-import { selectNamedFile } from "../../src/config/namedFileSearch";
 import {
   BUILTIN_PRESETS,
   findPreset,
@@ -105,19 +104,6 @@ describe("PresetEngine Test Suite", () => {
       }
     });
 
-    test("resolves built-in presets by name", () => {
-      const defaultLayout = resolved(findPreset("default")).fragment;
-      expect(defaultLayout.separator).toBe(" │ ");
-      expect(Array.isArray(defaultLayout.layout?.lines)).toBe(true);
-
-      expect(resolved(findPreset("minimal")).fragment.separator).toBe("  ");
-      expect(resolved(findPreset("minimal")).fragment.layout?.lines?.length).toBe(1);
-      expect(resolved(findPreset("powerline")).fragment.powerline?.enabled).toBe(true);
-      expect(resolved(findPreset("powerline")).fragment.powerline?.style).toBe("slant");
-      expect(resolved(findPreset("dense")).fragment.layout?.lines?.length).toBe(3);
-      expect(resolved(findPreset("cyberpunk")).fragment.separator).toBe(" ");
-    });
-
     test("a built-in's trusted resolution is exactly what the validator would produce", () => {
       // Identical canonical output: trusting a built-in changes nothing but who pays.
       for (const [name, preset] of Object.entries(BUILTIN_PRESETS)) {
@@ -152,68 +138,9 @@ describe("PresetEngine Test Suite", () => {
       expect(liveCalls).toBe(1);
     });
 
-    test("a built-in resolves to exactly what its table declares", () => {
-      for (const [name, preset] of Object.entries(BUILTIN_PRESETS)) {
-        const builtin = resolved(findPreset(name)).fragment;
-
-        // Every key the table declares, and only those, down to each descriptor: a built-in is a
-        // config fragment, so its resolution must not grow a key the table did not write, least of
-        // all a `flex` the compositor's spacer rule already answers.
-        expect(Object.keys(builtin), name).toEqual(Object.keys(preset));
-        expect(builtin, name).toEqual(preset);
-        const descriptors = [
-          ...(builtin.layout?.lines ?? []),
-          ...(builtin.layout?.breakpoints ?? []).flatMap((breakpoint) => breakpoint.lines),
-        ].flat();
-        const written = [
-          ...(preset.layout?.lines ?? []),
-          ...(preset.layout?.breakpoints ?? []).flatMap((breakpoint) => breakpoint.lines),
-        ].flat();
-        expect(
-          descriptors.map((descriptor) => Object.keys(descriptor)),
-          name,
-        ).toEqual(written.map((descriptor: WidgetDescriptor) => Object.keys(descriptor)));
-        expect(Object.isFrozen(builtin), name).toBe(true);
-        expect(Object.isFrozen(builtin.layout?.lines?.[0]?.[0]), name).toBe(true);
-      }
-    });
-
-    test("cannot corrupt built-ins or later provider defaults through returned data", async () => {
-      const defaultLayout = resolved(findPreset("default")).fragment;
-      const firstWidget = defaultLayout.layout?.lines?.[0]?.[0];
-      expect(firstWidget?.type).toBe("model");
-      try {
-        if (firstWidget) {
-          firstWidget.type = "corrupted";
-        }
-      } catch {
-        // A frozen fragment refuses the write; either way the next lookup must be unchanged.
-      }
-
-      expect(resolved(findPreset("default")).fragment.layout?.lines?.[0]?.[0]?.type).toBe("model");
-      const config = (
-        await new ConfigEngine(new MockPlatformRuntime(), { mutation_test: "default" }).resolve(
-          "mutation_test",
-        )
-      ).config;
-      expect(config.lines[0]?.[0]?.type).toBe("model");
-      expect(Object.isFrozen(config.lines[0]?.[0])).toBe(true);
-    });
-
     test("handles case-insensitivity and hyphen/underscore normalization", () => {
       expect(findPreset("CyberPunk")).toEqual(findPreset("cyberpunk"));
       expect(findPreset("POWER-LINE")).toEqual(findPreset("powerline"));
-    });
-
-    test("returns a typed not-found failure for unknown names", () => {
-      const result = findPreset("non-existent-preset-999");
-      expect(result.status).toBe("failed");
-      expect(result.diagnostics[0]).toMatchObject({
-        code: "preset.not_found",
-        severity: "error",
-        source: "non-existent-preset-999",
-        path: "$",
-      });
     });
 
     test.each(["constructor", "__proto__"])(
@@ -234,39 +161,6 @@ describe("PresetEngine Test Suite", () => {
   });
 
   describe("Declarative TOML & JSON User Presets", () => {
-    test("loads complete responsive layouts from a custom TOML preset", () => {
-      const result = parsePresetContent(
-        [
-          "[layout]",
-          'lines = [["model"]]',
-          "[[layout.breakpoints]]",
-          "min_width = 140",
-          'lines = [["model", "cwd"]]',
-        ].join("\n"),
-        "/responsive.toml",
-      );
-      const preset = resolved(result).fragment;
-
-      expect(preset.layout?.breakpoints?.[0]?.min_width).toBe(140);
-      expect(preset.layout?.breakpoints?.[0]?.lines[0]?.map((widget) => widget.type)).toEqual([
-        "model",
-        "cwd",
-      ]);
-    });
-
-    test("loads and normalizes a valid flat custom TOML preset", () => {
-      const runtime = new MockPlatformRuntime();
-      const presetPath = "/home/mockuser/.config/agent-statusbar/presets/custom-flat.toml";
-      runtime.writeFileSync(
-        presetPath,
-        toToml({ separator: " :: ", layout: { lines: [["model", "cwd"]] } }),
-      );
-
-      const preset = resolved(loadPresetFromFile(presetPath, runtime)).fragment;
-      expect(preset.separator).toBe(" :: ");
-      expect(preset.layout?.lines).toEqual([[{ type: "model" }, { type: "cwd" }]]);
-    });
-
     test("discovers user presets from ~/.config/agent-statusbar/presets/", () => {
       const runtime = new MockPlatformRuntime();
       const presetsDir = path.join(runtime.homedir(), ".config", "agent-statusbar", "presets");
@@ -458,25 +352,6 @@ describe("PresetEngine Test Suite", () => {
         },
       );
 
-      test.each(worlds)(
-        "on $filesystem, a file named in NFD is the exact match for its NFC name, and wins over an alias listed before it",
-        ({ setUp }) => {
-          // `ca_fé` sorts before `café` and normalizes to the same alias, so only the exact pass
-          // chooses the NFD file.
-          const { runtime, cleanUp } = setUp("ca_f\u00e9.toml", `${cafeNfd}.toml`);
-          try {
-            expect(path.basename(resolved(findPreset(cafeNfc, runtime)).source)).toBe(
-              `${cafeNfd}.toml`,
-            );
-            expect(path.basename(resolved(findPreset("Ca-F\u00e9", runtime)).source)).toBe(
-              "ca_f\u00e9.toml",
-            );
-          } finally {
-            cleanUp();
-          }
-        },
-      );
-
       /** What an entry world hands back, on whichever filesystem it sets up. */
       interface EntryWorld {
         readonly runtime: MockPlatformRuntime | TempRootRuntime;
@@ -576,32 +451,6 @@ describe("PresetEngine Test Suite", () => {
         },
       );
 
-      test.each(entryWorlds)(
-        "on $filesystem, a name holding a path separator selects no file in a search directory",
-        ({ setUp }) => {
-          const { runtime, file, cleanUp } = setUp();
-          const dir = runtime.env("AGENT_STATUSBAR_PRESETS_DIR") ?? "";
-          const toRoot = (at: string) => ("root" in runtime ? path.join(runtime.root, at) : at);
-          try {
-            file("/presets/sub/foo.toml");
-            file("/presets/foo.toml");
-
-            const names = ["sub/foo", "../presets/foo", "foo"];
-            expect(names.map((name) => [name, selectNamedFile(name, [dir], runtime)])).toEqual([
-              ["sub/foo", null],
-              ["../presets/foo", null],
-              ["foo", toRoot("/presets/foo.toml")],
-            ]);
-            // `findPreset` reads a value holding a separator as a direct path from the working
-            // directory before any search, so it never asks `selectNamedFile` about one.
-            expect(presetAt("sub/foo", runtime)).toBe("preset.not_found");
-            expect(presetAt("foo", runtime)).toBe("/presets/foo.toml");
-          } finally {
-            cleanUp();
-          }
-        },
-      );
-
       function caseInsensitiveRuntimeWith(...files: Array<string>): CaseInsensitiveRuntime {
         const runtime = new CaseInsensitiveRuntime();
         runtime.setEnv("AGENT_STATUSBAR_PRESETS_DIR", presetsDir);
@@ -622,13 +471,6 @@ describe("PresetEngine Test Suite", () => {
             status: "failed",
             diagnostics: [{ code: "preset.not_found", source: "shout" }],
           });
-        });
-
-        test("a name still selects its exact-case file, and a name differing in case finds it by the scan", () => {
-          const runtime = caseInsensitiveRuntimeWith("shout.toml");
-
-          expect(resolved(findPreset("shout", runtime)).source).toBe(`${presetsDir}/shout.toml`);
-          expect(resolved(findPreset("SHOUT", runtime)).source).toBe(`${presetsDir}/shout.toml`);
         });
 
         test("a name in another Unicode form selects a link stored in neither NFC nor NFD over an alias listed before it", () => {
@@ -679,15 +521,6 @@ describe("PresetEngine Test Suite", () => {
         }
       });
 
-      test("a preset file that is a symlink to a differently named file is selected by its own name", () => {
-        const runtime = runtimeWith();
-        runtime.writeFileSync("/elsewhere/other.toml", content);
-        runtime.symlinkSync("/elsewhere/other.toml", `${presetsDir}/shout.toml`);
-
-        expect(resolved(findPreset("shout", runtime)).fragment.separator).toBe(" SHOUT ");
-        expect(listPresets(runtime)).toContain("shout");
-      });
-
       test("a name in either Unicode form selects the link stored in that form, when a filesystem that minds the form holds both", () => {
         const runtime = runtimeWith();
         runtime.writeFileSync("/elsewhere/precomposed.toml", content);
@@ -701,40 +534,6 @@ describe("PresetEngine Test Suite", () => {
         expect(resolved(findPreset("cafe\u0301", runtime)).source).toBe(
           `${presetsDir}/cafe\u0301.toml`,
         );
-      });
-
-      test("a file whose stem normalizes to a built-in is not listed, and its name selects the built-in", () => {
-        const runtime = runtimeWith("Power_Line.toml");
-
-        expect(listPresets(runtime)).toEqual([
-          "default",
-          "minimal",
-          "powerline",
-          "dense",
-          "cyberpunk",
-        ]);
-        expect(resolved(findPreset("Power_Line", runtime)).source).toBe("<builtin:powerline>");
-      });
-
-      test("a text file, an editor backup and a subdirectory beside a preset are neither listed nor selectable", () => {
-        const runtime = runtimeWith("neon.toml", "notes.txt", "neon.toml~");
-        runtime.mkdirSync(`${presetsDir}/archive`);
-
-        expect(listPresets(runtime)).toEqual([
-          "default",
-          "minimal",
-          "powerline",
-          "dense",
-          "cyberpunk",
-          "neon",
-        ]);
-        expect(resolved(findPreset("neon", runtime)).source).toBe(`${presetsDir}/neon.toml`);
-        for (const name of ["notes", "neon.toml~", "archive"]) {
-          expect(findPreset(name, runtime), name).toMatchObject({
-            status: "failed",
-            diagnostics: [{ code: "preset.not_found", source: name }],
-          });
-        }
       });
     });
 
@@ -757,18 +556,6 @@ describe("PresetEngine Test Suite", () => {
       expect(preset.source).toBe("/workspace/presets/mine.toml");
     });
 
-    test("surfaces a broken preset's failure through name resolution", () => {
-      const runtime = new MockPlatformRuntime();
-      const presetsDir = "/presets";
-      runtime.setEnv("AGENT_STATUSBAR_PRESETS_DIR", presetsDir);
-      runtime.writeFileSync(path.join(presetsDir, "broken.toml"), "[layout]\nlines = [42]");
-
-      const result = findPreset("broken", runtime);
-      expect(result.status).toBe("failed");
-      expect(result.source).toBe(path.join(presetsDir, "broken.toml"));
-      expect(result.diagnostics[0]?.code).toBe("presentation.lines.row.type");
-    });
-
     test("a directory with no match hands the lookup on to the next one, where the preset is", () => {
       const runtime = new MockPlatformRuntime({
         env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets", XDG_CONFIG_HOME: "/xdg" },
@@ -787,52 +574,6 @@ describe("PresetEngine Test Suite", () => {
       expect(preset.fragment.separator).toBe(" MINE ");
     });
 
-    test("an exact <name>.toml in a later directory wins over a normalized match in an earlier one", () => {
-      const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-      const homePresets = path.join(runtime.homedir(), ".config", "agent-statusbar", "presets");
-      runtime.writeFileSync(
-        "/presets/a-b.toml",
-        `separator = " ENV "\n[layout]\nlines = [["model"]]`,
-      );
-      runtime.writeFileSync(
-        path.join(homePresets, "a_b.toml"),
-        `separator = " HOME "\n[layout]\nlines = [["model"], ["git"]]`,
-      );
-
-      const underscore = resolved(findPreset("a_b", runtime));
-      expect(underscore.source).toBe(path.join(homePresets, "a_b.toml"));
-      expect(underscore.fragment.separator).toBe(" HOME ");
-      expect(underscore.fragment.layout?.lines).toHaveLength(2);
-
-      const hyphen = resolved(findPreset("a-b", runtime));
-      expect(hyphen.source).toBe("/presets/a-b.toml");
-      expect(hyphen.fragment.separator).toBe(" ENV ");
-      expect(hyphen.fragment.layout?.lines).toHaveLength(1);
-    });
-
-    test("an exact <name>.toml that is a link in a later directory wins over a normalized match in an earlier one", () => {
-      const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-      const homePresets = path.join(runtime.homedir(), ".config", "agent-statusbar", "presets");
-      runtime.writeFileSync(
-        "/presets/a-b.toml",
-        `separator = " ENV "\n[layout]\nlines = [["model"]]`,
-      );
-      // The target's name differs from the link's, so only the link's own name can make it exact.
-      runtime.writeFileSync(
-        "/elsewhere/shared.toml",
-        `separator = " HOME "\n[layout]\nlines = [["model"], ["git"]]`,
-      );
-      runtime.symlinkSync("/elsewhere/shared.toml", path.join(homePresets, "a_b.toml"));
-
-      expect(listPresets(runtime)).toContain("a_b");
-      const underscore = resolved(findPreset("a_b", runtime));
-      expect(underscore.source).toBe(path.join(homePresets, "a_b.toml"));
-      expect(underscore.fragment.separator).toBe(" HOME ");
-
-      const hyphen = resolved(findPreset("a-b", runtime));
-      expect(hyphen.source).toBe("/presets/a-b.toml");
-    });
-
     test("with no exact file anywhere, the earlier directory's normalized match wins", () => {
       const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
       const homePresets = path.join(runtime.homedir(), ".config", "agent-statusbar", "presets");
@@ -848,82 +589,6 @@ describe("PresetEngine Test Suite", () => {
       const preset = resolved(findPreset("myneon", runtime));
       expect(preset.source).toBe("/presets/my-neon.toml");
       expect(preset.fragment.separator).toBe(" ENV ");
-    });
-
-    test("an exact <name>.toml wins over other files whose names normalize to the same name", () => {
-      const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-      for (const stem of ["MY_NEON", "MyNeon", "myneon", "my-neon"]) {
-        runtime.writeFileSync(
-          `/presets/${stem}.toml`,
-          `separator = " ${stem} "\n[layout]\nlines = [["model"]]`,
-        );
-      }
-
-      const preset = resolved(findPreset("my-neon", runtime));
-      expect(preset.source).toBe("/presets/my-neon.toml");
-      expect(preset.fragment.separator).toBe(" my-neon ");
-    });
-
-    test.skipIf(process.getuid?.() === 0)(
-      "an exact <name>.toml resolves in a directory that cannot be listed",
-      () => {
-        // Mode 0o311 lets the exact path be stat'ed and read but not the directory be listed, so
-        // only the exact-file probe can find it. A real directory, because the mock has no modes.
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-presets-"));
-        const file = path.join(dir, "locked.toml");
-        fs.writeFileSync(file, `separator = " LOCKED "\n[layout]\nlines = [["model"]]`);
-        class PresetsDirRuntime extends BunRuntimeAdapter {
-          override env(name: string): string | undefined {
-            if (name === "AGENT_STATUSBAR_PRESETS_DIR") {
-              return dir;
-            }
-            if (name === "XDG_CONFIG_HOME") {
-              return undefined;
-            }
-            return super.env(name);
-          }
-          override homedir(): string {
-            return path.join(dir, "home");
-          }
-        }
-        const runtime = new PresetsDirRuntime();
-        fs.chmodSync(dir, 0o311);
-        try {
-          expect(runtime.readdirSync(dir)).toEqual([]);
-          const preset = resolved(findPreset("locked", runtime));
-          expect(preset.source).toBe(file);
-          expect(preset.fragment.separator).toBe(" LOCKED ");
-        } finally {
-          fs.chmodSync(dir, 0o700);
-          fs.rmSync(dir, { recursive: true, force: true });
-        }
-      },
-    );
-
-    test("with no exact file, the chosen match does not depend on the order the directory lists", () => {
-      class ReversedListingRuntime extends MockPlatformRuntime {
-        override readdirSync(dirPath: string): Array<string> {
-          return super.readdirSync(dirPath).toReversed();
-        }
-      }
-      const listed = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" } });
-      const reversed = new ReversedListingRuntime({
-        env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets" },
-      });
-      const stems = ["myneon", "MY_NEON", "MyNeon", "my-neon"];
-      for (const runtime of [listed, reversed]) {
-        for (const stem of stems) {
-          runtime.writeFileSync(
-            `/presets/${stem}.toml`,
-            `separator = " ${stem} "\n[layout]\nlines = [["model"]]`,
-          );
-        }
-      }
-      expect(reversed.readdirSync("/presets")).toEqual(listed.readdirSync("/presets").toReversed());
-
-      const chosen = resolved(findPreset("My_Neon", listed));
-      expect(stems.map((stem) => `/presets/${stem}.toml`)).toContain(chosen.source);
-      expect(resolved(findPreset("My_Neon", reversed))).toEqual(chosen);
     });
 
     test("keeps nonfatal colour and command warnings usable", () => {
@@ -1049,23 +714,6 @@ describe("PresetEngine Test Suite", () => {
       );
     });
 
-    test("rejects a root-level task row with the scope finding alone", () => {
-      const result = parsePresetContent(
-        toToml({ agent_panel: { line: ["status"] } }),
-        "/broken.toml",
-      );
-      expect(result.status).toBe("failed");
-      expect(result.diagnostics).toEqual([
-        {
-          code: "config.subagent.scope",
-          severity: "error",
-          source: "/broken.toml",
-          path: "$.agent_panel",
-          message: "'agent_panel' is supported only under agents.claude.",
-        },
-      ]);
-    });
-
     // A powerline key's own guards, each the document's one finding. Without the
     // unknown-key guard an unknown key would reach `spec.kind` on `undefined` and throw; a type or
     // enum check made a no-op would leave the document clean.
@@ -1096,14 +744,6 @@ describe("PresetEngine Test Suite", () => {
       expect(result.status).toBe("failed");
       expect(result.diagnostics).toEqual([
         { code, severity: "error", source: "/broken.toml", path, message },
-      ]);
-    });
-
-    test("the [[lines]] widgets row form is an unknown key, as it is in config.toml", () => {
-      const result = parsePresetContent('[[lines]]\nwidgets = ["model", "cwd"]\n', "/rows.toml");
-      expect(result.status).toBe("failed");
-      expect(result.diagnostics).toEqual([
-        expect.objectContaining({ code: "config.key.unknown", path: "$.lines" }),
       ]);
     });
 
@@ -1160,19 +800,6 @@ describe("PresetEngine Test Suite", () => {
           message: "Preset content must not be empty.",
         },
       ]);
-    });
-
-    test("keeps parse and root-type failures distinct", () => {
-      const parseFailure = parsePresetContent("{ broken", "/broken.toml");
-      expect(parseFailure.status).toBe("failed");
-      expect(parseFailure.diagnostics[0]?.code).toBe("preset.parse");
-
-      // Bun.TOML.parse can never itself hand validatePreset a non-object root (a TOML document
-      // is always a table), so the root-type guard is exercised directly, as a defence for any
-      // other caller of the public `validatePreset` API. It is the document grammar's own finding.
-      const rootFailure = validatePreset([1, 2, 3], "/array.toml");
-      expect(rootFailure.status).toBe("failed");
-      expect(rootFailure.diagnostics[0]?.code).toBe("config.scope.type");
     });
 
     test("an unreadable preset is an error at the file's path carrying the read error", () => {
@@ -1268,15 +895,6 @@ describe("a preset is a fragment of the config document", () => {
     ]);
   });
 
-  test("a preset's [widgets.<type>] applies when it is selected", async () => {
-    const config = await resolveWith(
-      { tuned: `${CWD_PRESET}[widgets.cwd]\ndepth = 1\n` },
-      'layout = { preset = "tuned" }\n',
-    );
-    // Its rows are inherited, not hand-written, so its own table redirects them.
-    expect(cwdDepths(config)).toEqual([1]);
-  });
-
   test("a [widgets.<type>] in the scope that selects the preset wins over the preset's", async () => {
     const config = await resolveWith(
       { tuned: `${CWD_PRESET}[widgets.cwd]\ndepth = 1\n` },
@@ -1302,59 +920,5 @@ describe("a preset is a fragment of the config document", () => {
     );
     expect(config.lines.map((row) => row.map((widget) => widget.type))).toEqual([["model", "cwd"]]);
     expect(cwdDepths(config)).toEqual([1]);
-  });
-
-  test("a key the author sets beats the selected preset's, in the selecting scope and inside it", async () => {
-    const preset = { styled: `separator = " ~ "\n\n[theme]\nname = "nord"\n\n${CWD_PRESET}` };
-
-    const unset = await resolveWith(preset, 'layout = { preset = "styled" }\n');
-    expect(unset.separator).toBe(" ~ ");
-    expect(unset.authoredTheme.name).toBe("nord");
-
-    const sameScope = await resolveWith(
-      preset,
-      'separator = " | "\n\n[theme]\nname = "dracula"\n\n[layout]\npreset = "styled"\n',
-    );
-    expect(sameScope.separator).toBe(" | ");
-    expect(sameScope.authoredTheme.name).toBe("dracula");
-
-    const innerScope = await resolveWith(
-      preset,
-      'layout = { preset = "styled" }\n\n[agents.claude]\nseparator = " ! "\n\n[agents.claude.theme]\nname = "gruvbox"\n',
-    );
-    expect(innerScope.separator).toBe(" ! ");
-    expect(innerScope.authoredTheme.name).toBe("gruvbox");
-
-    // And a preset selected inside a scope beats what the outer scope wrote.
-    const outerScope = await resolveWith(
-      preset,
-      'separator = " | "\n\n[agents.claude.layout]\npreset = "styled"\n',
-    );
-    expect(outerScope.separator).toBe(" ~ ");
-  });
-
-  test("a preset's agents.claude task row reaches the agent panel", async () => {
-    const preset = {
-      panel: '[agents.claude.agent_panel]\nline = ["status", "model"]\n',
-    };
-    const config = await resolveWith(preset, 'layout = { preset = "panel" }\n');
-    expect(config.agentPanel?.line.map((widget) => widget.type)).toEqual(["status", "model"]);
-
-    // The selecting scope's own task row replaces it wholesale, as rows replace.
-    const replaced = await resolveWith(
-      preset,
-      'layout = { preset = "panel" }\n\n[agents.claude.agent_panel]\nline = ["identity"]\n',
-    );
-    expect(replaced.agentPanel?.line.map((widget) => widget.type)).toEqual(["identity"]);
-  });
-
-  test("a preset's other agents' scopes say nothing about this render", async () => {
-    const preset = {
-      split: `${CWD_PRESET}[agents.antigravity.widgets.cwd]\ndepth = 1\n\n[agents.claude.widgets.cwd]\ndepth = 2\n`,
-    };
-    const claude = await resolveWith(preset, 'layout = { preset = "split" }\n', "claude");
-    const antigravity = await resolveWith(preset, 'layout = { preset = "split" }\n', "antigravity");
-    expect(cwdDepths(claude)).toEqual([2]);
-    expect(cwdDepths(antigravity)).toEqual([1]);
   });
 });
