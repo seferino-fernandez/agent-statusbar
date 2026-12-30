@@ -21,7 +21,7 @@ const REPO_ROOT = path.resolve(import.meta.dir, "../..");
  * command. Not 80, which is the fallback width and would make a render that ignored `COLUMNS` look
  * like one that read it; not 84, which the Antigravity fixture pins as `terminal_width`.
  */
-export const CLAUDE_COLUMNS = 120;
+const CLAUDE_COLUMNS = 120;
 export const BLOCK_ORDERS = [
   ["ref", "tip"],
   ["tip", "ref"],
@@ -145,7 +145,7 @@ interface ComparisonBlock {
   deltaPercent: number;
 }
 
-export interface ScenarioResult {
+interface ScenarioResult {
   name: ScenarioName;
   blocks: [ComparisonBlock, ComparisonBlock, ComparisonBlock];
   aggregate: {
@@ -366,7 +366,7 @@ const BUILD_OUTFILE = "dist/agent-statusbar";
  * floor's source and every `dist/agent-statusbar` its binary, so the flags and the codesign step are the
  * ones the side's render was built with. Both tokens must appear for that to be true.
  */
-export function sideBuildCommand(
+function sideBuildCommand(
   script: unknown,
   bunBinary: string,
   floor?: { source: string; binary: string },

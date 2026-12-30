@@ -35,25 +35,15 @@ interface RenderConfig {
 interface HarnessOptions {
   ref?: Partial<RenderConfig>;
   tip?: Partial<RenderConfig>;
-  /** Render output overrides keyed by the fake Bun that compiled the render: harness, path, ref. */
-  renderByBun?: Record<string, Partial<RenderConfig>>;
   dirtyTip?: boolean;
   /**
    * Milliseconds per scenario, side and block (a number, or one per repeat). `floor` sets each
    * side's runtime-floor time; `instructions` overrides the counts the fake derives from time.
    */
   timings?: Record<string, unknown>;
-  /** The fixture's package.json `build` script. */
-  buildScript?: string;
-  /** A `.fake-bun-version` committed in the ref and tip trees, which every fake Bun reports. */
-  bunVersions?: { ref: string; tip: string };
-  /** The name of the temporary repository's directory; `repo` by default. */
-  repoName?: string;
-  /** The Claude payload template; by default one whose transcript is `{{TRANSCRIPT}}`. */
-  claudePayload?: string;
 }
 
-export interface Harness {
+interface Harness {
   repo: string;
   ref: string;
   fakeBin: string;
@@ -67,15 +57,14 @@ export interface Harness {
 }
 
 /** The fixture's build script: package.json's shape, with a fake `codesign` that logs. */
-const DEFAULT_BUILD_SCRIPT =
+const BUILD_SCRIPT =
   "bun build src/main.ts --compile --minify --outfile=dist/agent-statusbar && codesign --force --sign - dist/agent-statusbar";
 export const HARNESS_BUN_VERSION = "1.4.3";
 const PATH_BUN_VERSION = "9.9.9";
 export const REF_BUN_VERSION = "1.4.2";
 
 /**
- * A fake Bun named by `label`. `--version` reports `version`, or the tree's committed
- * `.fake-bun-version`, the way a version manager's shim answers per directory. `build` compiles a
+ * A fake Bun named by `label`. `--version` reports `version`. `build` compiles a
  * render (for `src/main.ts`) or a do-nothing program (anything else) at `--outfile`, and logs what
  * it was handed. `run build` behaves as Bun's does: the script runs in a shell, where `bun` is
  * whatever `PATH` finds. Everything else is the real Bun.
@@ -88,7 +77,7 @@ log() {
   printf '{"tool":"bun","bun":"%s","cwd":"%s","args":"%s"}\\n' "$label" "$PWD" "$*" >> "$PERF_TEST_EVENT_LOG"
 }
 if [ "\${1:-}" = "--version" ]; then
-  if [ -f .fake-bun-version ]; then cat .fake-bun-version; else echo '${version}'; fi
+  echo '${version}'
   exit 0
 fi
 if [ "\${1:-}" = "install" ]; then
@@ -109,7 +98,7 @@ if [ "\${1:-}" = "build" ]; then
   printf '{"tool":"compiled","bun":"%s","head":"%s","entry":"%s","content":"%s","outfile":"%s"}\\n' "$label" "$(git rev-parse HEAD 2>/dev/null || echo none)" "$entry" "$(cat "$entry" 2>/dev/null || echo missing)" "$outfile" >> "$PERF_TEST_EVENT_LOG"
   mkdir -p "$(dirname "$outfile")"
   if [ "$entry" = src/main.ts ]; then
-    printf '#!/bin/sh\\nPERF_TEST_BUILT_BY=%s exec node "%s/fake-render.cjs"\\n' "$label" "$PWD" > "$outfile"
+    printf '#!/bin/sh\\nexec node "%s/fake-render.cjs"\\n' "$PWD" > "$outfile"
   else
     printf '#!/bin/sh\\nexit 0\\n' > "$outfile"
   fi
@@ -124,14 +113,14 @@ export function git(cwd: string, ...args: Array<string>): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-export function writeExecutable(filePath: string, content: string): void {
+function writeExecutable(filePath: string, content: string): void {
   fs.writeFileSync(filePath, content, { mode: 0o755 });
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-performance-tooling-"));
   temporaryRoots.push(root);
-  const repo = path.join(root, options.repoName ?? "repo");
+  const repo = path.join(root, "repo");
   const fakeBin = path.join(root, "bin");
   const pathBin = path.join(root, "path-bin");
   const refBun = path.join(root, "bun-ref", "bun");
@@ -167,7 +156,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   );
   fs.writeFileSync(
     path.join(repo, "testdata", "bench", "claude-payload.json"),
-    options.claudePayload ?? '{"cwd":"{{REPO}}","transcript_path":"{{TRANSCRIPT}}"}\n',
+    '{"cwd":"{{REPO}}","transcript_path":"{{TRANSCRIPT}}"}\n',
   );
   // The committed authored-path document itself, not a stand-in, so `--config=authored` runs
   // against exactly what a real comparison would hand both sides.
@@ -177,11 +166,8 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   );
   fs.writeFileSync(
     path.join(repo, "package.json"),
-    `${JSON.stringify({ scripts: { build: options.buildScript ?? DEFAULT_BUILD_SCRIPT } })}\n`,
+    `${JSON.stringify({ scripts: { build: BUILD_SCRIPT } })}\n`,
   );
-  if (options.bunVersions) {
-    fs.writeFileSync(path.join(repo, ".fake-bun-version"), `${options.bunVersions.ref}\n`);
-  }
   fs.writeFileSync(path.join(repo, "bun.lock"), "");
 
   const defaultConfig: RenderConfig = {
@@ -190,10 +176,9 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     warm: "same warm\n",
     settlement: "current",
   };
-  const byBun = options.renderByBun ?? {};
   fs.writeFileSync(
     path.join(repo, "render-config.json"),
-    `${JSON.stringify({ ...defaultConfig, ...options.ref, byBun })}\n`,
+    `${JSON.stringify({ ...defaultConfig, ...options.ref })}\n`,
   );
   fs.writeFileSync(
     path.join(repo, "fake-render.cjs"),
@@ -240,8 +225,7 @@ if (phase === "seed") {
     }
   }
 }
-const builtBy = config.byBun[process.env.PERF_TEST_BUILT_BY] ?? {};
-process.stdout.write(builtBy[phase] ?? config[phase]);
+process.stdout.write(config[phase]);
 `,
   );
 
@@ -370,12 +354,9 @@ fs.writeFileSync(output, JSON.stringify({
   const ref = git(repo, "rev-parse", "HEAD");
   fs.writeFileSync(
     path.join(repo, "render-config.json"),
-    `${JSON.stringify({ ...defaultConfig, ...options.ref, ...options.tip, byBun })}\n`,
+    `${JSON.stringify({ ...defaultConfig, ...options.ref, ...options.tip })}\n`,
   );
   fs.writeFileSync(path.join(repo, "tip-marker.txt"), "tip\n");
-  if (options.bunVersions) {
-    fs.writeFileSync(path.join(repo, ".fake-bun-version"), `${options.bunVersions.tip}\n`);
-  }
   git(repo, "add", "-A");
   git(repo, "commit", "--quiet", "-m", "tip state");
   if (options.dirtyTip) {
@@ -390,14 +371,12 @@ export function runHarness(
   provider?: "claude" | "antigravity",
   repeatCount = diagnostic ? 1 : 3,
   overrides: NodeJS.ProcessEnv = {},
-  config?: string,
 ) {
   return runPerfCompare(
     harness,
     [
       ...(diagnostic ? ["--diagnostic"] : []),
       ...(provider ? [`--provider=${provider}`] : []),
-      ...(config ? [`--config=${config}`] : []),
       `--repeat=${repeatCount}`,
       harness.ref,
     ],
@@ -406,11 +385,7 @@ export function runHarness(
 }
 
 /** perf-compare.sh with these arguments, the harness's fakes, and `PATH` led by a decoy `bun`. */
-export function runPerfCompare(
-  harness: Harness,
-  args: Array<string>,
-  overrides: NodeJS.ProcessEnv = {},
-) {
+function runPerfCompare(harness: Harness, args: Array<string>, overrides: NodeJS.ProcessEnv = {}) {
   return spawnSync(path.join(harness.repo, "scripts", "perf", "perf-compare.sh"), args, {
     cwd: harness.repo,
     encoding: "utf8",

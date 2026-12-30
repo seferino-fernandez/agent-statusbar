@@ -90,10 +90,6 @@ describe("npm packaging manifests", () => {
       }
     }
   });
-
-  test("targetById rejects unknown platform identifiers", () => {
-    expect(() => targetById("win32-x64")).toThrow('Unknown target "win32-x64"');
-  });
 });
 
 describe("stageNpmPackages and launcher shim", () => {

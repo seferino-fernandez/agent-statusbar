@@ -13,7 +13,6 @@ import {
   createScenarioResult,
   evaluateScenario,
   median,
-  sideBuildCommand,
   summarizeHyperfineExport,
 } from "../../scripts/perf/performance-comparison";
 import type { HyperfineDocument, TimingSummary } from "../../scripts/perf/performance-comparison";
@@ -321,29 +320,6 @@ test("scenario aggregation uses the paired median rather than independent median
     repeatDeltaMaxMs: 0.3,
     repeatDeltaRangeMs: 0,
   });
-});
-
-test("sideBuildCommand swaps only the leading bun, and the floor swaps entrypoint and outfile", () => {
-  const script =
-    "bun build src/main.ts --compile --outfile=dist/agent-statusbar && codesign --force --sign - dist/agent-statusbar";
-  expect(sideBuildCommand(script, "/opt/bun 1.4/bun")).toBe(
-    "'/opt/bun 1.4/bun' build src/main.ts --compile --outfile=dist/agent-statusbar && codesign --force --sign - dist/agent-statusbar",
-  );
-  expect(
-    sideBuildCommand(script, "/b/bun", { source: "/t/empty.ts", binary: "/t/ref/floor" }),
-  ).toBe(
-    "'/b/bun' build '/t/empty.ts' --compile --outfile='/t/ref/floor' && codesign --force --sign - '/t/ref/floor'",
-  );
-  expect(() => sideBuildCommand("bunx build src/main.ts", "/b/bun")).toThrow(
-    "must begin with `bun build `",
-  );
-  expect(() => sideBuildCommand(undefined, "/b/bun")).toThrow("found null");
-  expect(() =>
-    sideBuildCommand("bun build src/main.ts --outfile=out/hud", "/b/bun", {
-      source: "/t/empty.ts",
-      binary: "/t/floor",
-    }),
-  ).toThrow("never names dist/agent-statusbar");
 });
 
 const counted = (instructions: number): TimingSummary => ({

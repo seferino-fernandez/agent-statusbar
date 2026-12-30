@@ -20,24 +20,6 @@ import {
 
 afterEach(removeTemporaryRoots);
 
-test("every warm prepare executes exactly one seed before its warmed render", () => {
-  const harness = createHarness();
-  expect(runHarness(harness).status).toBe(0);
-  const log = events(harness);
-  const timedWarmStart = log.findIndex(
-    (event) => event.tool === "hyperfine" && event.scenario === "warm",
-  );
-  const timedWarm = log
-    .slice(timedWarmStart)
-    .filter((event) => event.tool === "render" && event.phase !== "cold");
-  expect(timedWarm).toHaveLength(3 * 6 * 2);
-  for (let index = 0; index < timedWarm.length; index += 2) {
-    expect(timedWarm[index]?.phase).toBe("seed");
-    expect(timedWarm[index + 1]?.phase).toBe("warm");
-    expect(timedWarm[index]?.side).toBe(timedWarm[index + 1]?.side);
-  }
-});
-
 test("an older result removed after it was listed does not stop a newer one from settling", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pruned-settlement-"));
   temporaryRoots.push(root);

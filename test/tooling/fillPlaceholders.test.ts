@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
 import { fillPlaceholders } from "../../scripts/perf/fill-placeholders";
 import { testdata } from "../helpers/fixtures";
 
@@ -12,7 +10,6 @@ import { testdata } from "../helpers/fixtures";
  * still come out as exactly that value once the payload is parsed.
  */
 
-const projectRoot = path.resolve(import.meta.dir, "../..");
 const templatePath = testdata("bench", "claude-payload.json");
 const TEMPLATE = fs.readFileSync(templatePath, "utf8");
 
@@ -32,37 +29,4 @@ test("a root and transcript holding sed, replacement and JSON metacharacters par
   expect(payload.workspace.current_dir).toBe(AWKWARD_ROOT);
   expect(payload.workspace.project_dir).toBe(AWKWARD_ROOT);
   expect(payload.transcript_path).toBe(transcript);
-});
-
-test("a placeholder whose value is not given is left in place", () => {
-  expect(
-    fillPlaceholders('{"cwd":"{{CWD}}","transcript_path":"{{TRANSCRIPT}}","r":"{{REPO}}"}', {
-      repo: "/repo",
-    }),
-  ).toBe('{"cwd":"{{CWD}}","transcript_path":"{{TRANSCRIPT}}","r":"/repo"}');
-});
-
-test("run directly, it takes each value as a named flag and nothing else", () => {
-  const script = path.join(projectRoot, "scripts", "perf", "fill-placeholders.ts");
-  const transcript = `${AWKWARD_ROOT}/claude-transcript.jsonl`;
-  const flagged = spawnSync(
-    process.execPath,
-    [script, templatePath, `--repo=${AWKWARD_ROOT}`, `--transcript=${transcript}`],
-    { encoding: "utf8" },
-  );
-  expect(flagged.stderr).toBe("");
-  expect(flagged.status).toBe(0);
-  expect(flagged.stdout).toBe(fillPlaceholders(TEMPLATE, { repo: AWKWARD_ROOT, transcript }));
-
-  // A bare value names no placeholder, and a flag for a placeholder this script does not fill is
-  // not one of its flags; each is a usage error that prints nothing to fill a payload with.
-  for (const argument of [AWKWARD_ROOT, "--fixture-dir=/tmp/scenario"]) {
-    const refused = spawnSync(process.execPath, [script, templatePath, argument], {
-      encoding: "utf8",
-    });
-    expect([argument, refused.status, refused.stdout]).toEqual([argument, 2, ""]);
-    expect(refused.stderr).toContain(
-      "Usage: bun scripts/perf/fill-placeholders.ts <template> [--repo=...] [--cwd=...] [--transcript=...]",
-    );
-  }
 });

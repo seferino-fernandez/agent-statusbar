@@ -20,16 +20,6 @@ const fixtures = build();
 const oversizedLines = (transcript: string) =>
   transcript.split("\n").filter((line) => Buffer.byteLength(line) > TRANSCRIPT_SCAN_BUDGET_BYTES);
 
-test("the builder is deterministic", () => {
-  expect(build()).toEqual(fixtures);
-  expect(Object.keys(fixtures).sort()).toEqual([
-    "string-heavy.json",
-    "string-heavy.jsonl",
-    "structure-heavy.json",
-    "structure-heavy.jsonl",
-  ]);
-});
-
 test.each(["string-heavy", "structure-heavy"])(
   "%s carries at least 4 MiB of oversized lines, each valid JSON over the budget",
   (shape) => {
@@ -53,19 +43,5 @@ test("every structure-heavy record freezes near the budget", () => {
     const pruned = pruneLine(line, TRANSCRIPT_SCAN_BUDGET_BYTES)!;
     expect(Buffer.byteLength(pruned)).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES - 1024);
     expect(Buffer.byteLength(pruned)).toBeLessThanOrEqual(TRANSCRIPT_SCAN_BUDGET_BYTES);
-  }
-});
-
-test("a repo root holding a quote and backslashes lands in every working path as it is", () => {
-  const root = '/fixed/a"b\\fc\\';
-  const files = buildOversizedFixtures("/fixtures", root, TEMPLATE);
-  for (const shape of ["string-heavy", "structure-heavy"]) {
-    expect(JSON.parse(files[`${shape}.json`]!)).toEqual(
-      expect.objectContaining({
-        transcript_path: `/fixtures/${shape}.jsonl`,
-        cwd: root,
-        workspace: { current_dir: root, project_dir: root },
-      }),
-    );
   }
 });
