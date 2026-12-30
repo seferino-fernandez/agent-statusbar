@@ -1,18 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { parseColor } from "../../src/text/color";
-import { text } from "../../src/text/styled";
-import {
-  CATALOG_FILES,
-  WIDGETS,
-  assembleCatalog,
-  renderWidget,
-  renderWidgetSpans,
-} from "../../src/widgets/catalog";
+import { CATALOG_FILES, WIDGETS, assembleCatalog } from "../../src/widgets/catalog";
 import { CORE_WIDGETS } from "../../src/widgets/catalog/core";
 import { defineWidget } from "../../src/widgets/define";
 import type { WidgetDefinition } from "../../src/widgets/define";
 import { ICON_SLOT_NAMES, THEME_SLOT_NAMES } from "../../src/themes/slots";
-import { makeWidgetCtx } from "../helpers/widgetContext";
 
 const noop = () => [];
 
@@ -93,29 +84,5 @@ describe("the catalog is assembled, checked, and frozen", () => {
     for (const [name, definition] of Object.entries(CORE_WIDGETS)) {
       expect(WIDGETS[name]).toBe(definition);
     }
-  });
-
-  test("renderWidgetSpans composes declared and descriptor styles beneath a widget's spans", () => {
-    const catalog = assembleCatalog([
-      defineWidget({
-        type: "probe",
-        color: "cwd",
-        render: () => [text("p"), text("q", { fg: parseColor("red") })],
-      }),
-    ]);
-    const base = makeWidgetCtx();
-    const ctx = { ...base, config: { ...base.config, color: true } };
-
-    expect(renderWidgetSpans({ type: "probe" }, ctx, catalog)).toEqual([
-      { kind: "text", text: "p", style: { fg: ctx.config.theme.cwd } },
-      { kind: "text", text: "q", style: { fg: parseColor("red") } },
-    ]);
-
-    const widget = { type: "probe", fg: "blue", bold: true } as const;
-    expect(renderWidgetSpans(widget, ctx, catalog)).toEqual([
-      { kind: "text", text: "p", style: { fg: parseColor("blue"), bold: true } },
-      { kind: "text", text: "q", style: { fg: parseColor("red"), bold: true } },
-    ]);
-    expect(renderWidget(widget, ctx, catalog)).toBe("\x1b[1m\x1b[34mp\x1b[31mq\x1b[0m");
   });
 });

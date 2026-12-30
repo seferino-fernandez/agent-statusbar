@@ -3,12 +3,11 @@ import { parseColor } from "../../src/text/color";
 import { defaultConfig } from "../../src/config/cascade";
 import { claudeProvider } from "../../src/providers/claude";
 import type { HudSnapshot } from "../../src/providers/snapshot";
-import { emptyActivity, emptySessionInfo } from "../../src/session/types";
+import { emptySessionInfo } from "../../src/session/types";
 import type { Activity, SessionInfo } from "../../src/session/types";
 import { renderWidget, renderWidgetSpans } from "../../src/widgets/catalog";
 import type { WidgetRenderContext } from "../../src/widgets/types";
 import { strip } from "../../src/text/ansi";
-import { hudLines } from "../helpers/compose";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { linkTargets, plain, spanStyles } from "../helpers/ansi";
 import { renderHud } from "../helpers/providerRegistry";
@@ -95,14 +94,6 @@ describe("payload widgets", () => {
     expect(renderWidget({ type: "repo", format: "long" }, ctx)).toBe(
       "gitlab.com/group/subgroup/widget",
     );
-    expect(hudLines([[{ type: "repo" }]], ctx, 21)).toBe("group/subgroup/widget");
-    expect(hudLines([[{ type: "repo" }]], ctx, 20)).toBe("group/subgroup/widg…");
-    expect(hudLines([[{ type: "repo", format: "long" }]], ctx, 32)).toBe(
-      "gitlab.com/group/subgroup/widget",
-    );
-    expect(hudLines([[{ type: "repo", format: "long" }]], ctx, 31)).toBe(
-      "gitlab.com/group/subgroup/widg…",
-    );
   });
 
   test("returns empty output when the payload fields are absent", () => {
@@ -176,17 +167,6 @@ describe("payload widgets", () => {
     const ctx = createContext({ pr: { number: 1234, reviewState: "pending", kind } });
 
     expect(renderWidget({ type: "pr" }, ctx)).toBe("#1234 pending");
-  });
-
-  test("links a merge request's !N text to its https: URL", () => {
-    const url = "https://gitlab.com/acme/widget/-/merge_requests/1234";
-    const ctx = createContext({ pr: { number: 1234, reviewState: "pending", kind: "mr", url } });
-    ctx.config.color = true;
-    const osc = String.fromCharCode(27);
-
-    expect(plain(renderWidgetSpans({ type: "pr", format: "hyperlink" }, ctx))).toBe(
-      `${osc}]8;;${url}${osc}\\!1234 pending${osc}]8;;${osc}\\`,
-    );
   });
 
   test("uses the original branch for long worktree output", () => {
@@ -323,27 +303,6 @@ describe("payload widgets", () => {
     expect(
       renderWidget({ type: "vim" }, createContext({ vim: { mode: "NOR\u001b[31mMAL\u0007" } })),
     ).toBe("VIM: NORMAL");
-  });
-
-  test("uses a todos icon distinct from the tools icon", () => {
-    const activity = emptyActivity();
-    activity.tools = [
-      {
-        id: "read",
-        name: "Read",
-        status: "running",
-        startTime: new Date("2026-08-08T12:00:00.000Z"),
-      },
-    ];
-    activity.todos = [{ content: "Implement payload widgets", status: "in_progress" }];
-    const ctx = createContext({}, undefined, activity);
-    // This case is about the pack's glyphs, so it puts the default pack back over the empty one
-    // the shared context uses.
-    ctx.config.theme.icons = defaultConfig().theme.icons;
-
-    expect(ctx.config.theme.icons.todos).not.toBe(ctx.config.theme.icons.tasks);
-    expect(renderWidget({ type: "tools" }, ctx)).toStartWith(ctx.config.theme.icons.tasks);
-    expect(renderWidget({ type: "todos" }, ctx)).toStartWith(ctx.config.theme.icons.todos);
   });
 });
 

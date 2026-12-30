@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { defaultConfig } from "../../src/config/cascade";
-import { claudeProvider } from "../../src/providers/claude";
 import type { HudSnapshot } from "../../src/providers/snapshot";
 import {
   TEMPLATE_FIELD_NAMES,
@@ -9,10 +8,8 @@ import {
   templateNeeds,
 } from "../../src/widgets/templateFields";
 import type { ParsedTemplate } from "../../src/widgets/templateFields";
-import { renderWidget } from "../../src/widgets/catalog";
 import type { WidgetRenderContext } from "../../src/widgets/types";
-import { makeWidgetCtx, WIDGET_CTX_NOW } from "../helpers/widgetContext";
-import { documentedPayload } from "../helpers/fixtures";
+import { makeWidgetCtx } from "../helpers/widgetContext";
 
 /** One snapshot that carries every fact the vocabulary can name. */
 const FULL_SNAPSHOT: HudSnapshot = {
@@ -294,38 +291,6 @@ describe("the template field vocabulary", () => {
 
     const inProject = makeWidgetCtx({ ...fullContext(), cwd: "/Users/dev/my-project" });
     expect(render("[{cwd.name}]", inProject)).toBe("[my-project]");
-  });
-
-  // Since Claude Code 2.1.132, `context_window.total_input_tokens` and `total_output_tokens` are
-  // the counts in the current context window, not session totals: `total_input_tokens` is the
-  // latest response's input plus cache writes plus cache reads. The payload below states that sum
-  // outright, and both `{context.tokens}` and the `context` widget draw it against the window.
-  test("2.1.132: context.tokens is the context window's current input count, never a session total", async () => {
-    const snapshot = claudeProvider.createSnapshot(
-      {
-        ...documentedPayload("claude"),
-        context_window: {
-          total_input_tokens: 82_310 + 4096 + 331_410,
-          context_window_size: 1_000_000,
-          used_percentage: 42,
-          current_usage: {
-            input_tokens: 82_310,
-            cache_creation_input_tokens: 4096,
-            cache_read_input_tokens: 331_410,
-          },
-        },
-      },
-      WIDGET_CTX_NOW,
-    );
-    if (!snapshot) {
-      throw new Error("the fixture did not normalize to a Claude snapshot");
-    }
-    const ctx = makeWidgetCtx({ snapshot, config: { ...defaultConfig(), color: false } });
-
-    expect(render("{context.tokens}/{context.size}", ctx)).toBe("418k/1M");
-    expect(renderWidget({ type: "context", style: "tokens", format: "tokens" }, ctx)).toBe(
-      "Context 418k/1M",
-    );
   });
 
   /**

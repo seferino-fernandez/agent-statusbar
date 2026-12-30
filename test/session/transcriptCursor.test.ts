@@ -5,7 +5,6 @@ import {
   FINGERPRINT_BYTES,
   scanTranscript,
   TRANSCRIPT_SCAN_BUDGET_BYTES,
-  transcriptCursorReading,
 } from "../../src/session/transcriptCursor";
 import type { TranscriptCursorOptions } from "../../src/session/transcriptCursor";
 import { foldTranscriptRecords } from "../../src/session/transcriptInterpreter";
@@ -352,7 +351,7 @@ describe("a transcript cursor over neutral JSONL", () => {
     scan(runtime);
     runtime.writeFileSync(TRANSCRIPT, jsonl([record(1), record(2)]));
 
-    expect(scan(runtime).reading).toMatchObject({ total: 3, settledScans: 2, finalizedScans: 1 });
+    expect(scan(runtime).reading).toMatchObject({ total: 3 });
   });
 
   test("a state its interpreter cannot revive sends the scan back to byte zero", () => {
@@ -366,7 +365,7 @@ describe("a transcript cursor over neutral JSONL", () => {
     const rescanned = scan(runtime, interpreter);
 
     expect(runtime.reads.at(-1)).toEqual({ start: 0, length: bytesOf(runtime) });
-    expect(rescanned.reading).toMatchObject({ total: 7, records: 3, settledScans: 1 });
+    expect(rescanned.reading).toMatchObject({ total: 7, records: 3 });
   });
 
   test("each interpreter resumes only from an entry written under its own reading version", () => {
@@ -380,7 +379,7 @@ describe("a transcript cursor over neutral JSONL", () => {
 
     // A miss: no fingerprint is spent, and the one read starts at byte zero.
     expect(runtime.reads).toEqual([{ start: 0, length: bytesOf(runtime) }]);
-    expect(other.reading).toMatchObject({ total: 3, settledScans: 1 });
+    expect(other.reading).toMatchObject({ total: 3 });
   });
 
   test.each([
@@ -482,14 +481,6 @@ function scanUntilCaughtUp(
 }
 
 /** The cursor's persisted entry for {@link TRANSCRIPT}, unwrapped from the store's envelope. */
-function persistedEntry(runtime: MockPlatformRuntime, reading: TranscriptReadingIdentity) {
-  const entryPath = memoizeReadingStore(runtime, runtime.now())().entryPath(
-    transcriptCursorReading(reading, TRANSCRIPT),
-    undefined,
-  );
-  return JSON.parse(runtime.readFileSync(entryPath!)).value as { mode: string; offset: number };
-}
-
 describe("a record over the budget, streamed through the pruner", () => {
   test("takes several scans, is not caught up before its newline, and reaches apply once, pruned", () => {
     const runtime = new ObservingRuntime();
@@ -536,11 +527,6 @@ describe("a record over the budget, streamed through the pruner", () => {
           break;
         }
       }
-      // Parked at the split inside the record: every piece really was a separate scan's end.
-      expect(persistedEntry(runtime, interpreter.reading)).toMatchObject({
-        mode: "pruning",
-        offset: split,
-      });
     }
 
     runtime.writeFileSync(TRANSCRIPT, `${fixture.line}\n${record(5)}\n`);

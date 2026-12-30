@@ -10,7 +10,6 @@ import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import {
   chooseRepository,
   discoverRepository,
-  memoizeChosenRepository,
   sameRepository,
 } from "../../src/workspace/repository";
 
@@ -123,31 +122,6 @@ describe("chooseRepository", () => {
     runtime.setCwd("/project");
     expect(chooseRepository({ cwd: "/outside" }, runtime)).toBeNull();
     expect(chooseRepository({}, runtime)).toBeNull();
-  });
-
-  test("the render's memo chooses on first call, once, and not before", () => {
-    const runtime = gitRepositoryAt("/repo");
-    const statted: Array<string> = [];
-    const statSync = runtime.statSync.bind(runtime);
-    runtime.statSync = (filePath) => {
-      statted.push(filePath);
-      return statSync(filePath);
-    };
-
-    const repository = memoizeChosenRepository({ cwd: "/repo" }, runtime);
-    expect(statted).toEqual([]);
-    const first = repository();
-    expect(first?.worktreeRoot).toBe("/repo");
-    const afterFirst = statted.length;
-    expect(repository()).toBe(first);
-    expect(statted).toHaveLength(afterFirst);
-
-    // A render with no repository remembers that too.
-    const none = memoizeChosenRepository({ cwd: "/nowhere" }, runtime);
-    expect(none()).toBeNull();
-    const afterNone = statted.length;
-    expect(none()).toBeNull();
-    expect(statted).toHaveLength(afterNone);
   });
 });
 

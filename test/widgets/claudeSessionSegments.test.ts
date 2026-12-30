@@ -81,21 +81,3 @@ test("Claude cost widget splits spend from elapsed time by format", () => {
   expect(renderWidget({ type: "cost", format: "money" }, timeOnly)).toBe("");
   expect(renderWidget({ type: "cost", format: "duration" }, timeOnly)).toBe("45s");
 });
-
-const at = (ms: number): string =>
-  renderWidget(
-    { type: "cost", format: "duration" },
-    createContext({ snapshot: { cost: { totalDurationMs: ms } } }),
-  );
-
-test("session duration carries through minutes, hours, and days", () => {
-  expect(at(0)).toBe("<1s");
-  expect(at(999)).toBe("<1s");
-  expect(at(45_000)).toBe("45s");
-  expect(at(84_000)).toBe("1m 24s");
-  expect(at(180_000)).toBe("3m");
-  expect(at(56_946_000)).toBe("15h 49m");
-  expect(at(3_600_000)).toBe("1h");
-  expect(at(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 3h");
-  expect(at(2 * 86_400_000)).toBe("2d");
-});

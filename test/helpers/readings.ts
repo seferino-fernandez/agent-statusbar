@@ -153,8 +153,7 @@ export function outrunInlineGit(runtime: PlatformRuntime): void {
 /**
  * Where the store parks the cursor for `transcriptPath` under `reading`, the path resolved against
  * `runtime.cwd()` as the scan resolves it. Asked of the store rather than found by listing,
- * because several transcripts share one root: `test/providers/scenarioRender.test.ts` renders
- * every scenario against a single cache directory.
+ * because several transcripts can share one root.
  */
 function scanCacheEntryPath(
   transcriptPath: string,

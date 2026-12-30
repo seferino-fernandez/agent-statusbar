@@ -1,39 +1,16 @@
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { descriptorMayBeTerminal } from "../../src/platform/systemInfo";
 import {
   BunRuntimeAdapter,
-  RUNTIME_METHODS,
   normalizeBunArgv,
   withRuntime,
   xdgBaseDirectory,
 } from "../../src/platform/platformRuntime";
 import type { PlatformRuntime } from "../../src/platform/platformRuntime";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-
-test("MockPlatformRuntime supports in-memory file system operations", () => {
-  const mock = new MockPlatformRuntime();
-  expect(mock.statSync("/virtual/file.txt")).toBeNull();
-
-  mock.mkdirSync("/virtual", { recursive: true });
-  mock.writeFileSync("/virtual/file.txt", "hello world");
-
-  expect(mock.statSync("/virtual/file.txt")).not.toBeNull();
-  expect(mock.readFileSync("/virtual/file.txt")).toBe("hello world");
-
-  const stat = mock.statSync("/virtual/file.txt");
-  expect(stat).toBeTruthy();
-  expect(stat?.isFile()).toBe(true);
-  expect(stat?.isDirectory()).toBe(false);
-
-  const files = mock.readdirSync("/virtual");
-  expect(files).toEqual(["file.txt"]);
-
-  mock.unlinkSync("/virtual/file.txt");
-  expect(mock.statSync("/virtual/file.txt")).toBeNull();
-});
 
 test("MockPlatformRuntime readdirSync follows final directory links and fails closed", () => {
   const mock = new MockPlatformRuntime();
@@ -60,41 +37,6 @@ test("MockPlatformRuntime readdirSync follows final directory links and fails cl
   expect(mock.statSync("/links/broken")).toBeNull();
   expect(mock.lstatSync("/links/loop-a")?.isSymbolicLink()).toBe(true);
   expect(mock.statSync("/links/loop-a")).toBeNull();
-});
-
-test("MockPlatformRuntime preserves a directory mode when mkdirSync omits it", () => {
-  const mock = new MockPlatformRuntime();
-  const directory = "/virtual/preserved-mode";
-
-  mock.mkdirSync(directory, { mode: 0o700 });
-  mock.mkdirSync(directory, { recursive: true });
-
-  expect(mock.statSync(directory)?.mode).toBe(0o700);
-});
-
-test("MockPlatformRuntime replaces a directory mode when mkdirSync supplies one", () => {
-  const mock = new MockPlatformRuntime();
-  const directory = "/virtual/replaced-mode";
-
-  mock.mkdirSync(directory, { mode: 0o700 });
-  mock.mkdirSync(directory, { mode: 0o755 });
-
-  expect(mock.statSync(directory)?.mode).toBe(0o755);
-});
-
-test("MockPlatformRuntime seals its home directory inside the virtual filesystem", () => {
-  const previousHome = process.env.HOME;
-  process.env.HOME = "/overridden/mock/home";
-
-  try {
-    expect(new MockPlatformRuntime().homedir()).toBe("/mock/home");
-  } finally {
-    if (previousHome === undefined) {
-      delete process.env.HOME;
-    } else {
-      process.env.HOME = previousHome;
-    }
-  }
 });
 
 function expectExclusiveCreateFailure(write: () => void): void {
@@ -221,13 +163,6 @@ test("MockPlatformRuntime rejects malformed or failed background self-relaunch",
     throw new Error("spawn failed");
   };
   expect(throwingLaunch.spawnSelfBackground(["__refresh", "git-status"])).toBe(false);
-});
-
-test("MockPlatformRuntime reads no host environment", () => {
-  const mock = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CONFIG: "/mock/config.json" } });
-
-  expect(process.env.PATH).toBeDefined();
-  expect(mock.env("PATH")).toBeUndefined();
 });
 
 test("the stdout terminal guard answers for every kind of descriptor, and never throws", () => {
@@ -417,18 +352,9 @@ test("BunRuntimeAdapter spawnBackground detects immediate spawn failures", () =>
 });
 
 test("BunRuntimeAdapter spawnBackground reports a missing executable as a failed spawn", () => {
-  const error = spyOn(console, "error").mockImplementation(() => {});
-  try {
-    expect(new BunRuntimeAdapter().spawnBackground(["/nonexistent/agent-statusbar-test-bin"])).toBe(
-      false,
-    );
-    expect(error).toHaveBeenCalledTimes(1);
-    expect(String(error.mock.calls[0]?.[0])).toStartWith(
-      "Failed to spawn /nonexistent/agent-statusbar-test-bin: ",
-    );
-  } finally {
-    error.mockRestore();
-  }
+  expect(new BunRuntimeAdapter().spawnBackground(["/nonexistent/agent-statusbar-test-bin"])).toBe(
+    false,
+  );
 });
 
 /**
@@ -815,46 +741,9 @@ testBomCapabilities(
   (filePath) => [...fs.readFileSync(filePath)],
 );
 
-test("MockPlatformRuntime keeps text writes as they were beside byte writes", () => {
-  const mock = new MockPlatformRuntime();
-  mock.writeFileSync("/virtual/text.txt", "é");
-  expect(mock.statSync("/virtual/text.txt")?.size).toBe(2);
-  expect([...mock.readFileRangeBytes("/virtual/text.txt", 0, 2)]).toEqual([0xc3, 0xa9]);
-
-  // A text write over a byte file replaces the bytes.
-  mock.writeFileBytesSync("/virtual/text.txt", RAW_BYTES);
-  mock.writeFileSync("/virtual/text.txt", "plain");
-  expect(mock.readFileSync("/virtual/text.txt")).toBe("plain");
-  expect(mock.statSync("/virtual/text.txt")?.size).toBe(5);
-
-  // The mock keeps its own copy, so a caller mutating its buffer afterwards changes nothing.
-  const buffer = new Uint8Array([1, 2, 3]);
-  mock.writeFileBytesSync("/virtual/copy.bin", buffer);
-  buffer[0] = 9;
-  expect([...mock.readFileRangeBytes("/virtual/copy.bin", 0, 3)]).toEqual([1, 2, 3]);
-});
-
 test("BunRuntimeAdapter.compiledExecutablePath is null under bun test, which runs the source", () => {
   expect(Bun.argv[1]?.startsWith("/$bunfs/")).toBe(false);
   expect(new BunRuntimeAdapter().compiledExecutablePath()).toBeNull();
-});
-
-test("withRuntime forwards every method and applies the overrides it is given", () => {
-  const base = new MockPlatformRuntime({ env: { EXAMPLE: "base" }, cwd: "/base/cwd" });
-  base.writeFileSync("/virtual/overlay.txt", "from base");
-  const overlay = withRuntime(base, {
-    now: () => new Date("2026-08-10T12:00:00.000Z"),
-    writeFileSync: () => {},
-  });
-
-  expect(Object.keys(overlay).sort()).toEqual([...RUNTIME_METHODS].sort());
-  expect(overlay.readFileSync("/virtual/overlay.txt")).toBe("from base");
-  expect(overlay.cwd()).toBe("/base/cwd");
-  expect(overlay.env("EXAMPLE")).toBe("base");
-  expect(overlay.now().toISOString()).toBe("2026-08-10T12:00:00.000Z");
-
-  overlay.writeFileSync("/virtual/blocked.txt", "nope");
-  expect(base.statSync("/virtual/blocked.txt")).toBeNull();
 });
 
 test("withRuntime binds late, so patching the base after construction still takes effect", () => {

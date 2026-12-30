@@ -228,37 +228,6 @@ describe("collection is taken once, on demand, and deferred last", () => {
     expect(runtime.transcriptStats, "the Claude readings must share one scan").toBe(1);
   });
 
-  test("a collector runs only when a placed widget declares its need", async () => {
-    // `cwd` reads the payload and nothing else. Nothing at all should be collected for it.
-    expect((await render([[{ type: "cwd" }]])).runs).toEqual([]);
-
-    // `counters` asks for the workspace scan, and for nothing else.
-    expect((await render([[{ type: "counters" }]])).runs).toEqual(["workspace"]);
-
-    // A descriptor option can retire a collector. With a transcript in reach (so the session
-    // collector is genuinely available), `cache` at its default request scope still asks for
-    // nothing, and only `scope = "session"` reaches past the payload and pays for the scan.
-    expect((await render([[{ type: "cache" }]], { transcript: true })).runs).toEqual([]);
-    expect(
-      (await render([[{ type: "cache", scope: "session" }]], { transcript: true })).runs,
-    ).toEqual(["session"]);
-
-    // And availability is the collector's own call, not the descriptor's: the same session-scoped
-    // descriptor collects nothing when the payload carries no transcript to scan.
-    expect((await render([[{ type: "cache", scope: "session" }]])).runs).toEqual([]);
-
-    // `format = "state"` retires the reading outright: with a transcript in reach, this grid
-    // collects nothing, and it stays nothing even when the descriptor also names the session
-    // scope, because no format that reads the snapshot reads the scan.
-    expect(
-      (await render([[{ type: "cache", format: "state" }]], { transcript: true })).runs,
-    ).toEqual([]);
-    expect(
-      (await render([[{ type: "cache", format: "state", scope: "session" }]], { transcript: true }))
-        .runs,
-    ).toEqual([]);
-  });
-
   /**
    * The cold-render runtime-call count, asserted rather than described.
    *

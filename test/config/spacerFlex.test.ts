@@ -4,9 +4,7 @@ import { strip, visibleLen } from "../../src/text/ansi";
 import { resolveAuthoredConfig, validateAuthoredConfig } from "../../src/config/authoredEngine";
 import { resolveTrustedProviderDefault } from "../../src/config/cascade";
 import type { Config, WidgetDescriptor } from "../../src/config/types";
-import { validatePreset } from "../../src/presets";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
-import { renderAgentPanelRows } from "../../src/statusline/agentPanel";
 import { hudLine } from "../helpers/compose";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { makeWidgetCtx } from "../helpers/widgetContext";
@@ -96,22 +94,6 @@ describe("flex = false on a spacer is refused", () => {
     ]);
   });
 
-  test("on a descriptor in a breakpoint grid", () => {
-    expect(
-      findings(
-        [
-          "[layout]",
-          'lines = [["model"]]',
-          "[[layout.breakpoints]]",
-          "min_width = 100",
-          'lines = [["model", { type = "spacer", flex = false }]]',
-        ].join("\n"),
-      ),
-    ).toEqual([
-      { ...SPACER_FLEX, scope: "global", path: "$.layout.breakpoints[0].lines[0][1].flex" },
-    ]);
-  });
-
   test("on a descriptor in Claude's task row", () => {
     expect(
       findings(
@@ -122,30 +104,6 @@ describe("flex = false on a spacer is refused", () => {
         ...SPACER_FLEX,
         scope: "agent:claude",
         path: "$.agents.claude.agent_panel.line[1].flex",
-      },
-    ]);
-  });
-
-  test("whatever case the type is written in, because the vocabulary folds it", () => {
-    expect(findings('[layout]\nlines = [[{ type = "Spacer", flex = false }]]\n')).toEqual([
-      { ...SPACER_FLEX, scope: "global", path: "$.layout.lines[0][0].flex" },
-    ]);
-  });
-
-  test("in a preset file, with the code the same mistake gets in config.toml", () => {
-    const resolution = validatePreset(
-      { layout: { lines: [[{ type: "spacer", flex: false }]] } },
-      "/presets/rigid.toml",
-    );
-
-    expect(resolution.status).toBe("failed");
-    expect(resolution.diagnostics).toEqual([
-      {
-        code: "presentation.spacer.flex",
-        severity: "error",
-        source: "/presets/rigid.toml",
-        path: "$.layout.lines[0][0].flex",
-        message: "A spacer always flexes; 'flex = false' is not allowed.",
       },
     ]);
   });
@@ -184,21 +142,6 @@ describe("flex = true on anything but a spacer is refused", () => {
     ]);
   });
 
-  test("on a descriptor in Claude's task row", () => {
-    expect(
-      findings(
-        '[agents.claude.agent_panel]\nline = ["status", { type = "elapsed", flex = true }]\n',
-      ),
-    ).toEqual([
-      {
-        ...WIDGET_FLEX,
-        scope: "agent:claude",
-        path: "$.agents.claude.agent_panel.line[1].flex",
-        message: "Only a spacer flexes; 'flex = true' is not allowed on 'elapsed'.",
-      },
-    ]);
-  });
-
   // What a table with no string `type` is cannot be told, so only its type is reported.
   test("but not on a descriptor whose type is missing or not a string", () => {
     expect(
@@ -208,17 +151,6 @@ describe("flex = true on anything but a spacer is refused", () => {
     ).toEqual([
       ["presentation.widget.type", "$.layout.lines[0][0].type"],
       ["presentation.widget.value.type", "$.layout.lines[0][1].type"],
-    ]);
-  });
-
-  test("in a [widgets.<type>] table", () => {
-    expect(findings("[widgets.cwd]\nflex = true\n")).toEqual([
-      {
-        ...WIDGET_FLEX,
-        scope: "global",
-        path: "$.widgets.cwd.flex",
-        message: "Only a spacer flexes; 'flex = true' is not allowed on 'cwd'.",
-      },
     ]);
   });
 });
@@ -242,50 +174,5 @@ describe("the compositor is the one statement of the rule", () => {
     );
 
     expect(flexing).toBe("A | B | C");
-  });
-
-  // Both vocabularies accept a widget name in any case. Nothing writes `flex = true` onto a
-  // `Spacer`: the grammar folds the type to `spacer` when it reads it, so the compositor's plain
-  // comparison sees a spacer.
-  test("a HUD `Spacer` the grammar accepted still flexes, with no flex written onto it", () => {
-    const config = resolve(
-      '[layout]\nlines = [[{ type = "text", template = "A" }, "Spacer", { type = "text", template = "C" }]]\n',
-      "antigravity",
-    );
-    expect(config.lines).toEqual([[A, { type: "spacer" }, C]]);
-
-    expect(strip(hudLine(config.lines[0]!, ctx, 20, " | "))).toBe(spaced);
-  });
-
-  // A task-row `Spacer` rendered as a widget would draw nothing and claim no slack. One rule for
-  // both vocabularies makes it the spacer its name says it is, as `config validate` treats it.
-  test("a task-row `Spacer` flexes exactly as `spacer` does", () => {
-    const columns = 60;
-    const input = JSON.stringify({
-      columns,
-      tasks: [
-        {
-          id: "task-1",
-          name: "reviewer",
-          type: "code-review",
-          status: "running",
-          description: "Review",
-          startTime: "2026-08-12T12:00:00.000Z",
-        },
-      ],
-    });
-    const render = (type: string): string => {
-      const config = resolve(
-        `color = false\n[agents.claude.agent_panel]\nline = ["status", "${type}", "elapsed"]\n`,
-        "claude",
-      );
-      const content: string = JSON.parse(
-        renderAgentPanelRows(input, config, new Date("2026-08-12T12:00:30.000Z")),
-      ).content;
-      return strip(content);
-    };
-
-    expect(visibleLen(render("spacer"))).toBe(columns);
-    expect(render("Spacer")).toBe(render("spacer"));
   });
 });

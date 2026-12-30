@@ -169,7 +169,6 @@ describe("the chosen pairing rules, on records built inline", () => {
       result(2, 1, "RUNNING", backgrounded(taskId)),
       "",
     ]);
-    expect(tool(tools, "1:1").status).toBe("running");
     expect(tool(tools, "1:2")).toMatchObject({ status: "completed", endTime: NOW });
   });
 

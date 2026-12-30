@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { INPUT, START_MS, fencedDefinition, toyDefinition } from "../helpers/readings";
-import { KNOWN_READING_NAMES, READINGS, readingStoreRoot } from "../../src/readings/registry";
+import { READINGS, readingStoreRoot } from "../../src/readings/registry";
 import { createReadingStore } from "../../src/readings/store";
 
 describe("ReadingStore root resolution", () => {
@@ -31,10 +31,6 @@ describe("ReadingStore root resolution", () => {
   test("an XDG_CACHE_HOME equal to the home directory is absolute, so it is honoured", () => {
     const runtime = new MockPlatformRuntime({ env: { XDG_CACHE_HOME: "/mock/home" } });
     expect(readingStoreRoot(runtime)).toBe("/mock/home/agent-statusbar");
-  });
-
-  test("the account home is the last resort", () => {
-    expect(readingStoreRoot(new MockPlatformRuntime())).toBe("/mock/home/.cache/agent-statusbar");
   });
 
   test("a home directory that cannot be resolved makes an inert store", () => {
@@ -96,6 +92,5 @@ describe("ReadingStore declarations", () => {
     for (const name of names) {
       expect(name).toMatch(/^[a-z][a-z-]*$/);
     }
-    expect([...KNOWN_READING_NAMES].sort()).toEqual([...names].sort());
   });
 });

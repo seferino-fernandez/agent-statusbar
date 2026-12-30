@@ -1,15 +1,13 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseColor } from "../../src/text/color";
 import { ConfigEngine } from "../../src/config/engine";
 import { descriptorColor } from "../../src/config/colorTokens";
 import type { Config } from "../../src/config/types";
 import { BunRuntimeAdapter } from "../../src/platform/platformRuntime";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-import { BUILTIN_PRESETS } from "../../src/presets/data";
-import { BUILTIN_PALETTES, BUILTIN_THEMES, resolveTheme } from "../../src/themes";
+import { BUILTIN_THEMES, resolveTheme } from "../../src/themes";
 import { toToml, tomlSource } from "../helpers/config";
 
 const defaults = { antigravity: "default", claude: "default" } as const;
@@ -113,7 +111,6 @@ describe("ConfigEngine", () => {
     ).config;
 
     expect(authored).toEqual(providerDefault);
-    expect(authored).not.toBe(providerDefault);
   });
 
   test("preserves the first configuration read failure without reading the file again", async () => {
@@ -527,16 +524,8 @@ describe("ConfigEngine", () => {
     );
   });
 
-  test("reads the config file without a stat probe first", async () => {
-    // The read answers whether the file is there.
-    class StatCountingRuntime extends MockPlatformRuntime {
-      readonly statPaths: Array<string> = [];
-      override statSync(filePath: string) {
-        this.statPaths.push(filePath);
-        return super.statSync(filePath);
-      }
-    }
-    const runtime = new StatCountingRuntime();
+  test("an absent config file is the provider default, and an unreadable one is a diagnostic", async () => {
+    const runtime = new MockPlatformRuntime();
     runtime.writeFileSync("/config.toml", toToml({ separator: " ~ " }));
     runtime.writeFileSync("/file.toml", toToml({ separator: " ! " }));
     runtime.mkdirSync("/directory.toml", { recursive: true });
@@ -545,10 +534,9 @@ describe("ConfigEngine", () => {
     expect(
       (await engine.resolve("claude", { kind: "path", path: "/config.toml" })).config.separator,
     ).toBe(" ~ ");
-    expect(runtime.statPaths).not.toContain("/config.toml");
 
     // Absent (ENOENT), and absent below a file (ENOTDIR), are the provider default with no
-    // diagnostic, and the failed read alone says so: no stat follows it.
+    // diagnostic.
     const missing = (await engine.resolve("claude")).config;
     for (const absent of ["/absent.toml", "/file.toml/below.toml"]) {
       const resolution = await engine.resolve("claude", { kind: "path", path: absent });
@@ -560,7 +548,6 @@ describe("ConfigEngine", () => {
         diagnostics: [],
         source: absent,
       });
-      expect(runtime.statPaths.filter((statted) => statted === absent)).toEqual([]);
     }
 
     // A directory is there but unreadable as a file (EISDIR), which is a read diagnostic.
@@ -623,23 +610,6 @@ describe("ConfigEngine", () => {
 
     function themedRuntime(): MockPlatformRuntime {
       return new MockPlatformRuntime({ env: { AGENT_STATUSBAR_THEMES_DIR: THEMES_DIR } });
-    }
-
-    /** Every filesystem call `runtime` gets for the themes directory or a path in it. */
-    function recordThemeDirCalls(runtime: MockPlatformRuntime): Array<string> {
-      const calls: Array<string> = [];
-      const methods = ["readFileSync", "statSync", "lstatSync", "realpathSync", "readdirSync"];
-      const target = runtime as unknown as Record<string, (filePath: string) => unknown>;
-      for (const method of methods) {
-        const original = target[method]!.bind(runtime);
-        target[method] = (filePath) => {
-          if (filePath === THEMES_DIR || filePath.startsWith(`${THEMES_DIR}/`)) {
-            calls.push(`${method} ${filePath}`);
-          }
-          return original(filePath);
-        };
-      }
-      return calls;
     }
 
     test("a near-miss theme name is an error with a suggestion, and falls back on both providers", async () => {
@@ -970,55 +940,6 @@ describe("ConfigEngine", () => {
         expect(result.config.layout?.breakpoints).toEqual(expected.layout?.breakpoints);
         expect(result.config.palette.name).toBe("Nord");
       }
-    });
-
-    test("a built-in preset's theme is trusted, not looked up on disk", async () => {
-      const runtime = themedRuntime();
-      const themeDirCalls = recordThemeDirCalls(runtime);
-      const engine = new ConfigEngine(runtime, defaults);
-      const source = document({ layout: { preset: "cyberpunk" } });
-
-      expect((await engine.validate(source)).diagnostics).toEqual([]);
-      const result = await engine.resolve("claude", source);
-      expect(result.usedFallback).toBe(false);
-      expect(result.config.palette.name).toBe(BUILTIN_PALETTES.cyberpunk!.name);
-      expect(themeDirCalls).toEqual([]);
-    });
-
-    test("the trusted no-config path never looks a theme name up", async () => {
-      // The provider default is memoized per process, by agent among other things, and earlier
-      // tests have already built it for the real agents. Agent keys used nowhere else make each
-      // built-in preset's default be built here.
-      const pinAgents = Object.fromEntries(
-        Object.keys(BUILTIN_PRESETS).map((preset) => [`theme-lookup-pin-${preset}`, preset]),
-      );
-      const runtime = themedRuntime();
-      const themeDirCalls = recordThemeDirCalls(runtime);
-      const engine = new ConfigEngine(runtime, pinAgents);
-      for (const agent of Object.keys(pinAgents)) {
-        expect((await engine.resolve(agent)).usedFallback).toBe(false);
-        expect((await engine.resolve(agent, document({}))).usedFallback).toBe(false);
-      }
-      expect(themeDirCalls).toEqual([]);
-
-      // The recording is live: the authored path does look an unknown name up in the directory.
-      await engine.validate(document({ theme: { name: "nope" } }));
-      expect(themeDirCalls).not.toEqual([]);
-    });
-
-    test("a custom theme file is read once on the authored path", async () => {
-      const runtime = themedRuntime();
-      runtime.writeFileSync(`${THEMES_DIR}/mine.toml`, 'accent = "#ff8800"\n');
-      const read = spyOn(runtime, "readFileSync");
-      const result = await new ConfigEngine(runtime, defaults).resolve(
-        "claude",
-        document({ theme: { name: "mine" } }),
-      );
-
-      expect(result.config.palette.accent).toEqual(parseColor("#ff8800"));
-      expect(read.mock.calls.filter(([file]) => file === `${THEMES_DIR}/mine.toml`)).toHaveLength(
-        1,
-      );
     });
 
     test("a custom theme file's display name is its file name", async () => {

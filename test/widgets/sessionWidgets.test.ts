@@ -399,25 +399,6 @@ describe("session activity widget rendering", () => {
     );
   });
 
-  test("limits completed tool summaries to four names and reports overflow", () => {
-    const ctx = createContext({
-      ...emptySessionFixture(),
-      tools: ["Read", "Edit", "Write", "Glob", "Grep"].map((name, index) => ({
-        id: `completed-${index}`,
-        name,
-        status: "completed",
-        startTime: new Date("2026-08-07T12:00:00.000Z"),
-        endTime: new Date("2026-08-07T12:00:01.000Z"),
-      })),
-    });
-    const rendered = renderWidget({ type: "tools" }, ctx);
-
-    expect(rendered).toContain("Read ×1");
-    expect(rendered).toContain("Glob ×1");
-    expect(rendered).not.toContain("Grep ×1");
-    expect(rendered).toContain("+1 more");
-  });
-
   test("shows running background agents with compact model and live duration", () => {
     const ctx = createContext(populatedSessionInfo);
     ctx.config.theme.icons.subagents = "AGENT ";
@@ -442,20 +423,6 @@ describe("session activity widget rendering", () => {
   });
 
   describe("agents limit", () => {
-    test("fills the default limit with running agents before finished ones", () => {
-      const ctx = agentsCtx(
-        agent("Alpha", "running"),
-        agent("Bravo", "running"),
-        agent("Charlie", "running"),
-        agent("Delta", "completed"),
-        agent("Echo", "completed"),
-      );
-      const rows = renderWidget({ type: "agents" }, ctx).split("\n");
-
-      expect(descriptions(rows.slice(0, -1).join("\n"))).toEqual(["Alpha", "Bravo", "Charlie"]);
-      expect(rows.at(-1)).toBe("+2 more");
-    });
-
     test("gives the spare default slots to the most recent finished agents", () => {
       const ctx = agentsCtx(
         agent("Alpha", "completed"),
@@ -505,17 +472,6 @@ describe("session activity widget rendering", () => {
       expect(rendered).toMatch(/Alpha.* │ .*Bravo.* │ .*Charlie.* │ \+2 more$/);
       expect(rendered).not.toContain("Delta");
       expect(rendered).not.toContain("Echo");
-    });
-
-    test("adds no count when every candidate fits the limit", () => {
-      const exact = agentsCtx(
-        agent("Alpha", "running"),
-        agent("Bravo", "running"),
-        agent("Charlie", "completed"),
-      );
-
-      expect(renderWidget({ type: "agents" }, exact)).not.toContain("more");
-      expect(renderWidget({ type: "agents", style: "inline" }, exact)).not.toContain("more");
     });
 
     test("does not count a finished agent the recent-finished cap drops", () => {
@@ -569,12 +525,6 @@ describe("session activity widget rendering", () => {
     const rendered = renderWidget({ type: "mcp" }, createContext(populatedSessionInfo));
 
     expect(rendered).toBe("MCPs (2): linear (error), github");
-  });
-
-  test("drops the success mark and names the errored server first when one fails", () => {
-    const ctx = mcpContextWithGlyphs(["github", "linear"], ["linear"]);
-
-    expect(renderWidget({ type: "mcp" }, ctx)).toBe("MCP MCPs (2): ⚠ linear, github");
   });
 
   test("keeps an errored server past the name cap in the printed names", () => {

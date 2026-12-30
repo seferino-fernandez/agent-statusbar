@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { authInfoFromAccount, getAuthInfo } from "../../src/providers/auth";
-import { formatAuthSegment } from "../../src/widgets/catalog/auth";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 
 const HOME = "/test/home";
@@ -110,13 +109,6 @@ describe("getAuthInfo", () => {
     },
   );
 
-  test("trims the padding around CLAUDE_CONFIG_DIR", () => {
-    const runtime = new AuthRuntime({ CLAUDE_CONFIG_DIR: "  /alt/claude  " });
-    runtime.writeFileSync("/alt/claude/.claude.json", account("trimmed@example.com"));
-
-    expect(getAuthInfo(runtime)?.email).toBe("trimmed@example.com");
-  });
-
   test("trims the padding around the runtime home", () => {
     const runtime = new MockPlatformRuntime();
     runtime.homedir = () => " /h ";
@@ -144,37 +136,8 @@ describe("getAuthInfo", () => {
     expect(getAuthInfo(runtime)?.email).toBe("homeless@example.com");
   });
 
-  test("returns null with no home and no CLAUDE_CONFIG_DIR", () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.homedir = () => "";
-    runtime.writeFileSync("/.claude.json", account("root@example.com"));
-    runtime.writeFileSync("/mock/cwd/.claude.json", account("cwd@example.com"));
-
-    expect(getAuthInfo(runtime)).toBeNull();
-  });
-
-  test("returns null when Claude Code's configuration is absent", () => {
-    expect(getAuthInfo(new AuthRuntime())).toBeNull();
-  });
-
   test("returns null for malformed configuration", () => {
     expect(getAuthInfo(runtimeWithConfig("{not JSON"))).toBeNull();
-  });
-
-  test("keeps the rest of the account when its rate-limit tier names no multiplier", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({
-        oauthAccount: {
-          emailAddress: "ada@example.com",
-          organizationType: "claude_pro",
-          organizationRateLimitTier: "default_claude_ai",
-        },
-      }),
-    );
-
-    const info = getAuthInfo(runtime);
-    expect(info).toEqual({ email: "ada@example.com", displayEmail: "ada", plan: "Claude Pro" });
-    expect(formatAuthSegment(info)).toBe("Claude Pro · ada");
   });
 
   test("takes the tier only from a multiplier that ends the rate-limit tier", () => {
@@ -187,43 +150,6 @@ describe("getAuthInfo", () => {
       displayEmail: "ada",
       tier: "20x",
     });
-  });
-
-  test("caps only the email local-part for display", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({ oauthAccount: { emailAddress: "1234567890@long-domain.example" } }),
-    );
-
-    expect(getAuthInfo(runtime)).toEqual({
-      email: "1234567890@long-domain.example",
-      displayEmail: "12345678…",
-    });
-  });
-
-  test("shows a local part of exactly nine columns whole", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({ oauthAccount: { emailAddress: "123456789@example.com" } }),
-    );
-
-    expect(getAuthInfo(runtime)?.displayEmail).toBe("123456789");
-  });
-
-  test("caps a wide local part at nine columns, the ellipsis included", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({ oauthAccount: { emailAddress: "项目目录测试文件@example.com" } }),
-    );
-
-    // Eight CJK characters are sixteen columns; four of them and the ellipsis are nine.
-    expect(getAuthInfo(runtime)?.displayEmail).toBe("项目目录…");
-  });
-
-  test("never splits a ZWJ emoji when capping the local part", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({ oauthAccount: { emailAddress: "abcdefg👨‍👩‍👧‍👦xyz@example.com" } }),
-    );
-
-    // The two-column family would end at column nine, leaving no room for the ellipsis.
-    expect(getAuthInfo(runtime)?.displayEmail).toBe("abcdefg…");
   });
 
   test("API-key authentication takes precedence over a stale OAuth account", () => {

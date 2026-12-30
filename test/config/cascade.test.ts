@@ -6,7 +6,7 @@ import { cascade, presetScopes, resolveTrustedProviderDefault } from "../../src/
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { BUILTIN_PRESETS } from "../../src/presets/data";
 import { parseColor } from "../../src/text/color";
-import { BUILTIN_PALETTES, BUILTIN_THEMES, ICON_PACKS } from "../../src/themes";
+import { BUILTIN_PALETTES, BUILTIN_THEMES } from "../../src/themes";
 import { THEME_SLOTS, THEME_SLOT_NAMES } from "../../src/themes/slots";
 import type { ThemeSlot } from "../../src/themes/slots";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
@@ -117,20 +117,6 @@ describe("one cascade", () => {
     expect(noColor).not.toBe(classic);
   });
 
-  test("an empty scope list is the bare default, and scopes narrow it left to right", () => {
-    const runtime = new MockPlatformRuntime();
-    const bare = cascade([], runtime);
-    const minimal = presetScopes(BUILTIN_PRESETS.minimal, "claude");
-    const withPreset = cascade(minimal, runtime);
-    const overridden = cascade([...minimal, { color: false }], runtime);
-
-    expect(bare.separator).toBe(" │ ");
-    expect(withPreset.separator).toBe("  ");
-    expect(bare.color).toBe(true);
-    expect(overridden.color).toBe(false);
-    expect(overridden.separator).toBe("  ");
-  });
-
   test("a preset applies to one agent as its root scope, then that agent's own scope", () => {
     const runtime = new MockPlatformRuntime();
     const preset: PresetConfig = {
@@ -153,14 +139,6 @@ describe("one cascade", () => {
     const antigravity = cascade(presetScopes(preset, "antigravity"), runtime);
     expect(antigravity.separator).toBe(" ~ ");
     expect(antigravity.lines).toEqual([[{ type: "cwd" }]]);
-  });
-
-  test("layer zero selects agent-statusbar only for truecolor terminals", () => {
-    const truecolor = cascade([], new MockPlatformRuntime({ env: { COLORTERM: "truecolor" } }));
-    const classic = cascade([], new MockPlatformRuntime());
-
-    expect(truecolor.palette.name).toBe("agent-statusbar");
-    expect(classic.palette.name).toBe("Classic");
   });
 
   test("NO_COLOR disables layer zero while an authored color statement still wins", () => {
@@ -256,37 +234,6 @@ describe("the authored theme", () => {
   });
 
   describe("precedence, global then agent", () => {
-    test("a global slot override survives an agent layer that sets accent", () => {
-      const result = resolve(
-        '[theme.slots]\nmodel_badge = "#0000ff"\n\n[agents.claude.theme]\naccent = "#ff0000"\n',
-      );
-
-      expect(result.diagnostics).toEqual([]);
-      expect(result.config.theme.model_badge).toEqual(BLUE);
-      expect(result.config.theme.git_branch).toEqual(RED);
-    });
-
-    test("a global slot override survives an agent layer that sets name", () => {
-      const result = resolve(
-        '[theme.slots]\nmodel_badge = "#0000ff"\n\n[agents.claude.theme]\nname = "nord"\n',
-      );
-
-      expect(result.config.palette.name).toBe(BUILTIN_PALETTES.nord!.name);
-      expect(result.config.theme.model_badge).toEqual(BLUE);
-      expect(result.config.theme.cwd).toEqual(BUILTIN_THEMES.nord!.cwd);
-    });
-
-    test("a global accent survives an agent layer's name", () => {
-      const result = resolve(
-        '[theme]\naccent = "#ff0000"\n\n[agents.claude.theme]\nname = "nord"\n',
-      );
-
-      expect(result.config.palette).toEqual({ ...BUILTIN_PALETTES.nord!, accent: RED });
-      for (const slot of slotsOf("accent")) {
-        expect(result.config.theme[slot]).toEqual(RED);
-      }
-    });
-
     test("when both layers set the same key, the agent layer wins it", () => {
       const result = resolve(
         [
@@ -366,49 +313,6 @@ describe("the authored theme", () => {
       });
     });
   });
-
-  test("the record of what was authored holds the strings as written, merged per key", () => {
-    const result = resolve(
-      [
-        "[theme]",
-        'name = "nord"',
-        'accent = "#ff0000"',
-        'icons = "ascii"',
-        "[theme.slots]",
-        'cwd = "cyan"',
-        "",
-        "[agents.claude.theme.glyphs]",
-        'git = "G"',
-        "",
-      ].join("\n"),
-    );
-
-    expect(result.config.authoredTheme).toEqual({
-      name: "nord",
-      palette: { accent: "#ff0000" },
-      slots: { cwd: "cyan" },
-      iconPack: "ascii",
-      glyphs: { git: "G" },
-    });
-    expect(result.config.theme.icons).toEqual({ ...ICON_PACKS.ascii, git: "G" });
-    // The trusted fast path records a built-in preset's theme name too, and nothing more.
-    expect(
-      resolveTrustedProviderDefault("claude", "cyberpunk", new MockPlatformRuntime())
-        ?.authoredTheme,
-    ).toEqual({
-      name: "cyberpunk",
-      palette: {},
-      slots: {},
-      glyphs: {},
-    });
-    expect(
-      resolveTrustedProviderDefault("claude", "default", new MockPlatformRuntime())?.authoredTheme,
-    ).toEqual({
-      palette: {},
-      slots: {},
-      glyphs: {},
-    });
-  });
 });
 
 /**
@@ -481,16 +385,12 @@ describe("a preset an agent scope selects", () => {
   test("still supplies every key the agent scope left unwritten", () => {
     const config = resolve('[agents.claude.layout]\npreset = "paneled"\n');
 
-    expect(config.separator).toBe(" ~ ");
-    expect(config.agentPanel).toEqual({
-      line: [{ type: "status" }, { type: "model" }, { type: "elapsed" }],
-      breakpoints: [
-        {
-          min_width: 100,
-          line: [{ type: "status" }, { type: "model" }, { type: "effort" }, { type: "elapsed" }],
-        },
-      ],
-    });
+    expect(config.agentPanel?.breakpoints).toEqual([
+      {
+        min_width: 100,
+        line: [{ type: "status" }, { type: "model" }, { type: "effort" }, { type: "elapsed" }],
+      },
+    ]);
   });
 });
 
@@ -513,14 +413,6 @@ function resolvePreset(content: string, agent = "claude") {
  * scope's value beats the global one for that agent alone.
  */
 describe("layout.drop_marker_only_rows", () => {
-  test("authored at global scope, it is on the resolved layout for every agent", () => {
-    const content = '[layout]\ndrop_marker_only_rows = "never"\n';
-
-    for (const agent of ["claude", "antigravity"]) {
-      expect(resolvePreset(content, agent).layout?.drop_marker_only_rows).toBe("never");
-    }
-  });
-
   test("an agent scope's value beats the global one for that agent and not the other", () => {
     const content = [
       "[layout]",

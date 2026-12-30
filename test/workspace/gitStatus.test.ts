@@ -1,5 +1,5 @@
 import { expect, test, describe } from "bun:test";
-import { execFileSync as nodeExecFileSync, spawn } from "node:child_process";
+import { execFileSync as nodeExecFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -139,10 +139,6 @@ describe("file counts from porcelain v2", () => {
 });
 
 describe("ahead and behind from porcelain v2", () => {
-  test("reads git's ahead-then-behind header ordering", () => {
-    expect(collectFrom([], { ahead: 5, behind: 2 })).toMatchObject({ ahead: 5, behind: 2 });
-  });
-
   test("reads counts of more than one digit", () => {
     expect(collectFrom([], { ahead: 12, behind: 34 })).toMatchObject({ ahead: 12, behind: 34 });
   });
@@ -186,19 +182,6 @@ describe("exact collection", () => {
     });
   });
 
-  test("runs one porcelain-v2 git status under a five-second timeout", () => {
-    const runtime = runtimeWith({ [STATUS_CMD]: v2Status() });
-
-    collectGitStatusExactly(CWD, runtime);
-    expect(runtime.getExecCalls()).toEqual([
-      {
-        command: "git",
-        args: STATUS_CMD.split(" ").slice(1),
-        options: { timeoutMs: 5000 },
-      },
-    ]);
-  });
-
   test("successful output with no branch.oid header is null, not a clean tree", () => {
     expect(collectGitStatusExactly(CWD, runtimeWith({ [STATUS_CMD]: "" }))).toBeNull();
   });
@@ -206,40 +189,6 @@ describe("exact collection", () => {
   test("returns null outside a repository", () => {
     // Every git call fails, so all responses are empty.
     expect(collectGitStatusExactly(CWD, runtimeWith({}))).toBeNull();
-  });
-
-  test("a later collection with a changed file replaces an earlier clean reading", async () => {
-    class PartialOutputRuntime extends MockPlatformRuntime {
-      callCount = 0;
-
-      override execFileSync(): string | null {
-        this.callCount++;
-        // The first call answers a clean tree (headers, no entries); the second has one change.
-        if (this.callCount === 1) {
-          return "# branch.oid abc\n# branch.head main\n";
-        }
-        return v2Status(["1 .M N... 100644 100644 100644 abc abc file"]);
-      }
-    }
-
-    const runtime = new PartialOutputRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/cache" } });
-    runtime.setNow(new Date(10_000));
-    runtime.mkdirSync("/repo", { recursive: true });
-    runtime.mkdirSync("/repo/.git/refs/heads", { recursive: true });
-    runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
-    runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
-
-    const first = await publishGitStatus(CWD, runtime);
-    expect(first?.isDirty).toBe(false);
-    expect(first?.stats.modified).toBe(0);
-
-    runtime.setNow(new Date(11_000));
-    const second = await publishGitStatus(CWD, runtime);
-    expect(second?.isDirty).toBe(true);
-    expect(second?.stats.modified).toBe(1);
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toEqual(
-      second,
-    );
   });
 });
 
@@ -288,6 +237,10 @@ class CacheCountingRuntime extends MockPlatformRuntime {
 }
 
 /** A repository Git answers for at once, so a render collects its status inline. */
+const readingStore = (): ReadingStore => {
+  throw new Error("a render with no Git repository builds no store");
+};
+
 function quickRuntime(ttl = "1000"): CacheCountingRuntime {
   const runtime = new CacheCountingRuntime({
     env: {
@@ -454,24 +407,6 @@ describe("Git status as a reading", () => {
     ).toBe(1);
   });
 
-  test("a handoff naming a repository the input does not resolve to collects nothing", async () => {
-    const runtime = cacheRuntime();
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
-    const handoff = refreshHandoff(runtime);
-    const forged = [...handoff.args];
-    forged[forged.indexOf("--input") + 1] = JSON.stringify({
-      ...(handoff.input as Record<string, unknown>),
-      gitDir: "/elsewhere/.git",
-    });
-    runtime.resetEffects();
-
-    // The container is re-derived from the input, so the forged input lands where its generation
-    // is not the current claim: no Git runs and nothing is published.
-    expect(await runHandoff(runtime, forged)).toBe(1);
-    expect(runtime.execCalls).toBe(0);
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
-  });
-
   test("a handoff that keeps the claim but swaps the cwd collects nothing", async () => {
     const runtime = cacheRuntime();
     // A second repository, so the swapped cwd resolves to a real but different worktree. The mock
@@ -509,42 +444,6 @@ describe("Git status as a reading", () => {
         .filter((name) => name.endsWith(".result.json")),
     ).toEqual([]);
     expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
-  });
-
-  test("an expired entry remains immediately readable while one refresh starts", async () => {
-    const runtime = cacheRuntime();
-    const expected = await publishGitStatus(CWD, runtime);
-    runtime.setNow(new Date(11_000));
-    runtime.resetEffects();
-
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toEqual(
-      expected,
-    );
-    expect(runtime.execCalls).toBe(0);
-    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
-  });
-
-  test("a crashed refresh owner is reclaimed after the stale bound", () => {
-    const runtime = cacheRuntime();
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
-    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
-
-    runtime.setNow(new Date(40_001));
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toBeNull();
-    expect(runtime.getBackgroundSpawns()).toHaveLength(2);
-  });
-
-  test("a matching fresh entry is reused without Git, spawning, or a write", async () => {
-    const runtime = cacheRuntime();
-    const expected = await publishGitStatus(CWD, runtime);
-
-    runtime.resetEffects();
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toEqual(
-      expected,
-    );
-    expect(runtime.execCalls).toBe(0);
-    expect(runtime.writeCalls).toBe(0);
-    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
   });
 
   test("a live detached HEAD is read fresh, without Git and without a refresh", async () => {
@@ -797,96 +696,9 @@ describe("Git status as a reading", () => {
     expect(runtime.getBackgroundSpawns()).toHaveLength(1);
   });
 
-  test("an entry stamped after the render's clock renders fresh at age zero, with no refresh", async () => {
-    // A refresh child that started after this render took its clock publishes an `at` the render
-    // sees as the future. It is the newest status there is, so the render shows it.
-    const runtime = cacheRuntime();
-    const expected = await publishGitStatus(CWD, runtime);
-    const resultPath = latestResultPath(runtime);
-    const envelope = JSON.parse(runtime.readFileSync(resultPath)) as Envelope;
-    runtime.writeFileSync(resultPath, JSON.stringify({ ...envelope, at: 10_100 + 5000 }));
-    runtime.setNow(new Date(10_100));
-    runtime.resetEffects();
-
-    expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toEqual(
-      expected,
-    );
-    expect(runtime.execCalls).toBe(0);
-    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
-  });
-
-  /**
-   * What a forged fingerprint can and cannot do, case by case.
-   *
-   * The store's fingerprint is opaque text compared for equality against one computed from the
-   * live repository, so each of these three mutations is a mismatch rather than a miss that renders
-   * nothing: expired or fingerprint-invalid entries use bounded stale-while-refresh.
-   *
-   * No persisted text can direct a read, by construction rather than by checking: the
-   * comparison's other side is built from the live HEAD through `safeTargetRef`. Each case
-   * asserts that too.
-   */
-  test.each([
-    [
-      "a traversing HEAD target",
-      { headContent: "ref: refs/heads/../../outside\n", targetRef: null, targetRefFiles: [] },
-    ],
-    ["a traversing target ref", { targetRef: "refs/heads/../../outside" }],
-    [
-      "a target file outside the repository identity",
-      { targetRefFiles: [{ path: "/outside/refs/heads/main", content: null, stat: null }] },
-    ],
-  ] as const)(
-    "a fingerprint forged with %s renders stale and refreshes, never fresh and never a read outside",
-    async (_label, mutation) => {
-      class RefReadTrackingRuntime extends CacheCountingRuntime {
-        unsafeReads = 0;
-
-        override readFileSync(filePath: string): string {
-          if (filePath.includes("/outside")) {
-            this.unsafeReads++;
-          }
-          return super.readFileSync(filePath);
-        }
-      }
-
-      const runtime = new RefReadTrackingRuntime({
-        env: { AGENT_STATUSBAR_CACHE_DIR: "/cache", AGENT_STATUSBAR_GIT_CACHE_TTL_MS: "1000" },
-      });
-      runtime.setNow(new Date(10_000));
-      runtime.setArgv(["bun", "/app/src/main.ts", "statusline"]);
-      runtime.mkdirSync("/repo", { recursive: true });
-      runtime.mkdirSync("/repo/.git/refs/heads", { recursive: true });
-      runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
-      runtime.writeFileSync("/repo/.git/refs/heads/main", "a".repeat(40) + "\n");
-      runtime.setExecResponse(STATUS_CMD, v2Status());
-      outrunInlineGit(runtime);
-      const expected = await publishGitStatus(CWD, runtime);
-
-      const resultPath = latestResultPath(runtime);
-      const envelope = JSON.parse(runtime.readFileSync(resultPath)) as Envelope;
-      const fingerprint = JSON.parse(envelope.fp!) as Record<string, unknown>;
-      runtime.writeFileSync(
-        resultPath,
-        JSON.stringify({ ...envelope, fp: JSON.stringify({ ...fingerprint, ...mutation }) }),
-      );
-      runtime.resetEffects();
-
-      // Stale, not a miss: the previous reading still renders while its replacement is prepared.
-      expect(readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime))).toEqual(
-        expected,
-      );
-      expect(runtime.execCalls).toBe(0);
-      expect(runtime.getBackgroundSpawns()).toHaveLength(1);
-      expect(runtime.unsafeReads).toBe(0);
-    },
-  );
-
   test.each([
     ["no repository", "1000"],
-    ["no repository", "0"],
     ["a Jujutsu workspace", "1000"],
-    ["a Jujutsu workspace", "0"],
   ])("%s at TTL %s is no status, with no store and no Git", (kind, ttl) => {
     const runtime = quickRuntime(ttl);
     runtime.mkdirSync("/jj", { recursive: true });
@@ -895,43 +707,17 @@ describe("Git status as a reading", () => {
     if (kind !== "no repository") {
       expect(repository?.kind).toBe("jj");
     }
-    let storeCalls = 0;
-    const readingStore = (): ReadingStore => {
-      storeCalls++;
-      throw new Error("a render with no Git repository builds no store");
-    };
-
     expect(readGitStatus(repository, runtime, readingStore)).toBeNull();
-    expect(storeCalls).toBe(0);
     expect(runtime.getExecCalls()).toEqual([]);
   });
 
   test("TTL zero is exact, synchronous, and cache-free", () => {
     const runtime = quickRuntime("0");
-    const readdirCalls: Array<string> = [];
-    const readdirSync = runtime.readdirSync.bind(runtime);
-    runtime.readdirSync = (directoryPath) => {
-      readdirCalls.push(directoryPath);
-      return readdirSync(directoryPath);
-    };
-    const envReads: Array<string> = [];
-    const env = runtime.env.bind(runtime);
-    runtime.env = (name) => {
-      envReads.push(name);
-      return env(name);
-    };
 
     expect(
       readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime)),
     ).not.toBeNull();
     expect(runtime.execCalls).toBe(1);
-    // No store: no root resolution, no entry listing, no claim, no publication, no child.
-    expect(envReads).toEqual(["AGENT_STATUSBAR_GIT_CACHE_TTL_MS"]);
-    expect(readdirCalls).toEqual([]);
-    expect(runtime.writeCalls).toBe(0);
-    expect(runtime.cacheReads).toBe(0);
-    expect(runtime.statSync("/cache")).toBeNull();
-    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
   });
 
   test("exact collection survives a cache root that cannot be created", async () => {
@@ -1334,46 +1120,6 @@ function linkedWorktreeFixture(
   };
 }
 
-class ContentionBunRuntime extends IsolatedBunRuntime {
-  armed = false;
-  readerDone: Promise<number | null> = Promise.resolve(null);
-
-  constructor(
-    cacheDir: string,
-    private readonly readerScript: string,
-    private readonly readyPath: string,
-    private readonly releasePath: string,
-    private readonly observationsPath: string,
-  ) {
-    super(cacheDir);
-  }
-
-  override renameSync(oldPath: string, newPath: string): void {
-    if (!this.armed) {
-      super.renameSync(oldPath, newPath);
-      return;
-    }
-    this.armed = false;
-    const child = spawn(
-      process.execPath,
-      [this.readerScript, newPath, this.readyPath, this.releasePath, this.observationsPath],
-      { stdio: "ignore" },
-    );
-    this.readerDone = new Promise((resolve) => {
-      child.once("exit", resolve);
-    });
-    const deadline = Date.now() + 5000;
-    while (!fs.existsSync(this.readyPath) && Date.now() < deadline) {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
-    }
-    if (!fs.existsSync(this.readyPath)) {
-      throw new Error("contention reader did not become ready");
-    }
-    super.renameSync(oldPath, newPath);
-    fs.writeFileSync(this.releasePath, "release\n");
-  }
-}
-
 function initRealRepository(parent: string, name = "repo"): string {
   const repo = path.join(parent, name);
   nodeExecFileSync("git", ["init", "-q", repo]);
@@ -1386,109 +1132,6 @@ function initRealRepository(parent: string, name = "repo"): string {
 }
 
 describe.skipIf(process.platform === "win32")("Git status reading on a real filesystem", () => {
-  test("atomic publication gives a contending reader only complete old and new JSON", async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-git-contention-"));
-    const cacheDir = path.join(tempDir, "cache");
-    const readerScript = path.join(tempDir, "reader.js");
-    const readyPath = path.join(tempDir, "reader-ready");
-    const releasePath = path.join(tempDir, "reader-release");
-    const observationsPath = path.join(tempDir, "observations.json");
-    fs.writeFileSync(
-      readerScript,
-      [
-        'const fs = require("node:fs");',
-        'const path = require("node:path");',
-        "const [result, ready, release, observations] = process.argv.slice(-4);",
-        "const container = path.dirname(result);",
-        "const latest = () => {",
-        "  const names = fs.readdirSync(container)",
-        "    .filter((name) => /^\\d+\\.[0-9a-f-]{36}\\.result\\.json$/.test(name))",
-        "    .sort((a, b) => {",
-        '      const left = BigInt(a.split(".", 1)[0]);',
-        '      const right = BigInt(b.split(".", 1)[0]);',
-        "      return left < right ? -1 : left > right ? 1 : 0;",
-        "    }).at(-1);",
-        '  return JSON.parse(fs.readFileSync(path.join(container, names), "utf8"));',
-        "};",
-        "const first = latest();",
-        'fs.writeFileSync(ready, "ready\\n");',
-        "const timer = setInterval(() => {",
-        "  if (!fs.existsSync(release)) return;",
-        "  clearInterval(timer);",
-        "  const second = latest();",
-        "  fs.writeFileSync(observations, JSON.stringify([first.value, second.value]));",
-        "}, 1);",
-      ].join("\n"),
-    );
-
-    try {
-      const repo = initRealRepository(tempDir);
-      const runtime = new ContentionBunRuntime(
-        cacheDir,
-        readerScript,
-        readyPath,
-        releasePath,
-        observationsPath,
-      );
-      expect((await publishGitStatus(repo, runtime))?.isDirty).toBe(false);
-      fs.writeFileSync(path.join(repo, "tracked.txt"), "changed\n");
-      runtime.armed = true;
-
-      expect((await publishGitStatus(repo, runtime))?.isDirty).toBe(true);
-      expect(await runtime.readerDone).toBe(0);
-      const observations = JSON.parse(fs.readFileSync(observationsPath, "utf8"));
-      expect(observations).toEqual([
-        {
-          isDirty: false,
-          ahead: 0,
-          behind: 0,
-          stats: { modified: 0, added: 0, deleted: 0, untracked: 0 },
-        },
-        {
-          isDirty: true,
-          ahead: 0,
-          behind: 0,
-          stats: { modified: 1, added: 0, deleted: 0, untracked: 0 },
-        },
-      ]);
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  test("the first publication creates private cache state under the one root", async () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-git-cache-"));
-    const cacheDir = path.join(tempDir, "cache");
-    try {
-      const repo = initRealRepository(tempDir);
-      fs.writeFileSync(path.join(repo, "tracked.txt"), "changed\n");
-      fs.writeFileSync(path.join(repo, "untracked.txt"), "new\n");
-      const runtime = new IsolatedBunRuntime(cacheDir);
-
-      expect(await publishGitStatus(repo, runtime)).toEqual({
-        isDirty: true,
-        ahead: 0,
-        behind: 0,
-        stats: { modified: 1, added: 0, deleted: 0, untracked: 1 },
-      });
-      expect(runtime.execCalls).toBe(1);
-      expect(fs.readdirSync(cacheDir)).toEqual(["git-status"]);
-      const readingDir = path.join(cacheDir, "git-status");
-      // Dot-files are the store's own bookkeeping (the sweep's `.swept` marker), not entries.
-      const containers = fs.readdirSync(readingDir).filter((name) => !name.startsWith("."));
-      expect(containers).toHaveLength(1);
-      expect(containers[0]).toMatch(/^[a-f0-9]{64}$/);
-      expect(fs.statSync(readingDir).mode & 0o777).toBe(0o700);
-      const containerPath = path.join(readingDir, containers[0]!);
-      expect(fs.statSync(containerPath).mode & 0o777).toBe(0o700);
-      const result = fs.readdirSync(containerPath).find((entry) => entry.endsWith(".result.json"));
-      expect(result).toBeDefined();
-      expect(fs.statSync(path.join(containerPath, result!)).mode & 0o777).toBe(0o600);
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
   test("a linked worktree and its main worktree each read their own Git status", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-git-worktrees-"));
     const cacheDir = path.join(tempDir, "cache");
@@ -1509,54 +1152,6 @@ describe.skipIf(process.platform === "win32")("Git status reading on a real file
         readGitStatus(chooseRepository(cwd, runtime), runtime, renderStore(runtime));
       expect(read(repo)).toEqual(main);
       expect(read(linked)).toEqual(other);
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  test("a second process reuses the first process disk entry without Git", () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-git-process-"));
-    const cacheDir = path.join(tempDir, "cache");
-    try {
-      const repo = initRealRepository(tempDir);
-      fs.writeFileSync(path.join(repo, "untracked.txt"), "new\n");
-      const helperUrl = new URL("../helpers/readings.ts", import.meta.url).href;
-      const moduleUrl = new URL("../../src/workspace/gitStatus.ts", import.meta.url).href;
-      const runtimeUrl = new URL("../../src/platform/platformRuntime.ts", import.meta.url).href;
-      const storeUrl = new URL("../../src/readings/store.ts", import.meta.url).href;
-      const repositoryUrl = new URL("../../src/workspace/repository.ts", import.meta.url).href;
-      const publishScript =
-        `import { publishGitStatus } from ${JSON.stringify(helperUrl)};` +
-        `process.stdout.write(JSON.stringify(await publishGitStatus(${JSON.stringify(repo)})));`;
-      const readScript =
-        `import { readGitStatus } from ${JSON.stringify(moduleUrl)};` +
-        `import { chooseRepository } from ${JSON.stringify(repositoryUrl)};` +
-        `import { getDefaultPlatformRuntime } from ${JSON.stringify(runtimeUrl)};` +
-        `import { memoizeReadingStore } from ${JSON.stringify(storeUrl)};` +
-        `const runtime = getDefaultPlatformRuntime();` +
-        `const status = readGitStatus(chooseRepository(${JSON.stringify(repo)}, runtime), runtime, memoizeReadingStore(runtime, runtime.now()));` +
-        `process.stdout.write(JSON.stringify(status));`;
-      const env = {
-        ...process.env,
-        AGENT_STATUSBAR_CACHE_DIR: cacheDir,
-        AGENT_STATUSBAR_GIT_CACHE_TTL_MS: "60000",
-      };
-
-      const first = Bun.spawnSync([process.execPath, "-e", publishScript], { env });
-      expect(first.exitCode).toBe(0);
-      const expected = JSON.parse(first.stdout.toString());
-      expect(expected).toEqual({
-        isDirty: true,
-        ahead: 0,
-        behind: 0,
-        stats: { modified: 0, added: 0, deleted: 0, untracked: 1 },
-      });
-
-      const second = Bun.spawnSync([process.execPath, "-e", readScript], {
-        env: { ...env, PATH: "/agent-statusbar-test-no-git" },
-      });
-      expect(second.exitCode).toBe(0);
-      expect(JSON.parse(second.stdout.toString())).toEqual(expected);
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }

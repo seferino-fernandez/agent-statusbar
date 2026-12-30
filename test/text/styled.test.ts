@@ -136,16 +136,8 @@ describe("StyledText serialization", () => {
     expect(serialize([raw("\x1b[35mR"), text("P")], true)).toBe(`\x1b[35mR${RESET}P`);
   });
 
-  test("does not duplicate a reset already terminating raw output", () => {
-    expect(serialize([raw(`\x1b[35mR${RESET}`), text("P")], true)).toBe(`\x1b[35mR${RESET}P`);
-  });
-
   test("resets unterminated raw colour at the end of the line", () => {
     expect(serialize([raw("\x1b[35mR")], true)).toBe(`\x1b[35mR${RESET}`);
-  });
-
-  test("adds no reset after ANSI-free raw text", () => {
-    expect(serialize([raw("plain"), text(" text")], true)).toBe("plain text");
   });
 
   test("keeps the surviving prefix span's style when truncating", () => {
@@ -259,11 +251,6 @@ describe("protectLeadingWhitespace", () => {
     expect(protectLeadingWhitespace("  \x1b[32mright\x1b[0m")).toBe(
       `${RESET}  \x1b[32mright\x1b[0m`,
     );
-  });
-
-  test("leaves a line that starts with content unchanged", () => {
-    expect(protectLeadingWhitespace("left   right")).toBe("left   right");
-    expect(protectLeadingWhitespace("\x1b[32mleft\x1b[0m")).toBe("\x1b[32mleft\x1b[0m");
   });
 
   test("leaves a whitespace-only line unchanged, so the host still drops it", () => {

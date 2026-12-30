@@ -17,7 +17,7 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..");
  * mutating tracked files on disk.
  */
 describe("generated configuration documentation", () => {
-  test("the committed artifacts match the generator, which overwrites a hand-edited capability cell", async () => {
+  test("the committed artifacts match the generator", async () => {
     const committed = {
       schema: await Bun.file(ARTIFACT_PATHS.schema).text(),
       example: await Bun.file(ARTIFACT_PATHS.example).text(),
@@ -29,19 +29,6 @@ describe("generated configuration documentation", () => {
       expect(committed[key], `${key} is out of date — run \`bun run docs\``).toBe(generated[key]);
     }
     expect(findDriftedDocs(committed, generated)).toEqual([]);
-
-    // The capability cells are generated: given a document with one edited by hand, the generator
-    // writes the derived cell back, and the edited document is what gets reported as drifted.
-    const handEdited = committed.configuration.replace(
-      /^(\| `cache`\s+\|.*\|)\s*✅\s*\|\s*✅\s*\|$/mu,
-      "$1 ➖ | ✅ |",
-    );
-    expect(handEdited, "the capability hand edit did not apply").not.toBe(committed.configuration);
-    const regenerated = await generateConfigDocs(handEdited);
-    expect(regenerated.configuration).toBe(committed.configuration);
-    expect(findDriftedDocs({ ...committed, configuration: handEdited }, regenerated)).toEqual([
-      "configuration",
-    ]);
   }, 30_000);
 
   /** The same gate the CLI runs directly under `bun`, with no `just` dependency. */

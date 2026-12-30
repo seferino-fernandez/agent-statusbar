@@ -250,7 +250,7 @@ export interface PlatformRuntime {
  * an interface method that is missing from the list, so the two cannot drift apart without failing
  * the typecheck.
  */
-export const RUNTIME_METHODS = [
+const RUNTIME_METHODS = [
   "readFileSync",
   "writeFileSync",
   "writeFileBytesSync",

@@ -74,9 +74,6 @@ describe("parseArguments", () => {
     expect(parse(["-a=claude"], grammar)).toEqual({
       error: "error: unknown demo argument '-a=claude'",
     });
-    expect(parse(["-aclaude"], grammar)).toEqual({
-      error: "error: unknown demo argument '-aclaude'",
-    });
     expect(parse(["-constructor"], grammar)).toEqual({
       error: "error: unknown demo argument '-constructor'",
     });

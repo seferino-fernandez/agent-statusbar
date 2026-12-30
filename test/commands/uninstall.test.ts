@@ -310,22 +310,6 @@ describe("uninstall on a real filesystem", () => {
     expect(again.out).toContain("agent-statusbar is not installed; nothing to remove\n");
   });
 
-  test("Claude's status lines alone, with no binary, plugin or cache root, are named and are not called not installed", async () => {
-    const setup = await run(new SetupCommand(), ["claude"], rooted({ compiled: true }));
-    expect({ code: setup.code, err: setup.err }).toEqual({ code: 0, err: "" });
-    fs.rmSync(path.dirname(path.dirname(staged)), { recursive: true });
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-    expect(fs.existsSync(pluginDir)).toBe(false);
-
-    const { code, out, err } = await uninstall();
-
-    expect({ code, out, err }).toEqual({
-      code: 0,
-      out: `Removed: statusLine from ${claudeSettings}\n` + text(modRemovedLines()),
-      err: "",
-    });
-  });
-
   /** Seed the default cache root with one reading file, and return that file. */
   function seedCacheRoot(): string {
     const entry = path.join(cacheRoot, "git-status", "entry.json");

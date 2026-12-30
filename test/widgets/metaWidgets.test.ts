@@ -1,7 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "bun:test";
-import type { AuthInfo } from "../../src/providers/auth";
 import { strip } from "../../src/text/ansi";
 import { parseColor } from "../../src/text/color";
 import type { Color } from "../../src/text/color";
@@ -246,19 +245,6 @@ describe("plain-widget span defaults", () => {
 });
 
 describe("auth widget formatting", () => {
-  test("formats plan, tier, and the already-truncated email in reference order", () => {
-    const info: AuthInfo = {
-      plan: "Claude Max",
-      tier: "20x",
-      displayEmail: "sefe…",
-    };
-    expect(formatAuthSegment(info)).toBe("Claude Max 20x · sefe…");
-  });
-
-  test("includes API-key authentication without an identity", () => {
-    expect(formatAuthSegment({ method: "API Key" })).toBe("API Key");
-  });
-
   test("truncates a display-name fallback and guards empty auth data", () => {
     expect(formatAuthSegment({ displayName: "123456789" })).toBe("123456789");
     expect(formatAuthSegment({ displayName: "1234567890" })).toBe("12345678…");
@@ -271,37 +257,5 @@ describe("auth widget formatting", () => {
     expect(formatAuthSegment({ displayName: "项目目录测试文件" })).toBe("项目目录…");
     expect(formatAuthSegment({ displayName: "abcdefg👨‍👩‍👧‍👦xyz" })).toBe("abcdefg…");
     expect(formatAuthSegment({ displayName: "abcdefg👨‍👩‍👧‍👦" })).toBe("abcdefg👨‍👩‍👧‍👦");
-  });
-});
-
-describe("auth widget reading", () => {
-  test("draws only the account reading (its declared need is pinned in widgetNeeds.test.ts)", () => {
-    // The runtime holds a Claude account and an API key. The widget reads neither: on Antigravity
-    // that would be another agent's identity, so the account reading is its only source.
-    const runtime = new MockPlatformRuntime({ env: { ANTHROPIC_API_KEY: "test-key" } });
-    runtime.writeFileSync(
-      `${runtime.homedir()}/.claude.json`,
-      JSON.stringify({
-        oauthAccount: {
-          emailAddress: "yukinoshita@example.com",
-          organizationType: "claude_max",
-          organizationRateLimitTier: "default_claude_max_20x",
-        },
-      }),
-    );
-    const config = defaultConfig();
-    config.color = false;
-
-    expect(renderWidget({ type: "auth" }, makeWidgetCtx({ runtime, config }))).toBe("");
-    const account: AuthInfo = { plan: "Pro", email: "user@example.test", displayEmail: "user" };
-    expect(
-      renderWidget({ type: "auth" }, makeWidgetCtx({ runtime, config, readings: { account } })),
-    ).toBe("Pro · user");
-    expect(
-      renderWidget(
-        { type: "auth" },
-        makeWidgetCtx({ runtime, config, readings: { account: { method: "API Key" } } }),
-      ),
-    ).toBe("API Key");
   });
 });

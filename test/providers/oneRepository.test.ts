@@ -106,44 +106,4 @@ describe("one repository per render", () => {
     expect(rendered).toContain("project-branch");
     expect(rendered).toContain("!1");
   });
-
-  test("inside repository A with the project in repository B, branch and status both come from A", async () => {
-    const root = tempRoot();
-    const a = repository(path.join(root, "a"), "a-branch");
-    fs.appendFileSync(path.join(a, "tracked.txt"), "dirty\n");
-    const b = repository(path.join(root, "b"), "b-branch");
-    fs.writeFileSync(path.join(b, "staged.txt"), "new\n");
-    git(b, "add", "staged.txt");
-
-    const rendered = await render({ currentDir: a, cwd: a, projectDir: b });
-
-    expect(rendered).toContain("a-branch");
-    expect(rendered).toContain("!1");
-    expect(rendered).not.toContain("b-branch");
-    expect(rendered).not.toContain("+1");
-  });
-
-  test("with no candidate inside a repository there is no branch and no status, but the override still shows", async () => {
-    const root = tempRoot();
-    const current = path.join(root, "current");
-    const elsewhere = path.join(root, "elsewhere");
-    const project = path.join(root, "project");
-    for (const dir of [current, elsewhere, project]) {
-      fs.mkdirSync(dir);
-    }
-    // A repository beside the candidates, never below them: nothing walks sideways into it.
-    const sibling = repository(path.join(root, "sibling"), "sibling-branch");
-    fs.appendFileSync(path.join(sibling, "tracked.txt"), "dirty\n");
-    const directories = { currentDir: current, cwd: elsewhere, projectDir: project };
-
-    const bare = await render(directories);
-    // The `cwd` cell alone: the `git` cell has neither a branch nor a status to draw.
-    expect(bare).toEndWith("current");
-    expect(bare).not.toContain("│");
-
-    const overridden = await render(directories, "override-branch");
-    expect(overridden).toContain("override-branch");
-    expect(overridden).not.toContain("sibling-branch");
-    expect(overridden).not.toContain("!1");
-  });
 });

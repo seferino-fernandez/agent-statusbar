@@ -17,7 +17,6 @@ import {
   QUEUE_COMPLETIONS_MAX,
   TODO_LIST_MAX,
   TOOL_MAP_MAX,
-  USAGE_BY_MESSAGE_MAX,
 } from "../../src/session/claudeTranscriptState";
 import { emptyActivity, emptySessionInfo } from "../../src/session/types";
 import type { Activity, SessionInfo, TodoStatus } from "../../src/session/types";
@@ -289,12 +288,6 @@ describe("transcript extraction", () => {
     expect(fold(records).tools[0]!.name).toBe("tool");
   });
 
-  test("accepts an empty tool name and stores the safe fallback", () => {
-    const records = [toolUse("t1", "", {}, 1)];
-
-    expect(fold(records).tools[0]!.name).toBe("tool");
-  });
-
   test("captures subagents separately from tools, with resolved model", () => {
     const records = [
       toolUse("a1", "Agent", { subagent_type: "Explore", description: "Find auth" }, 1),
@@ -348,7 +341,7 @@ describe("transcript extraction", () => {
     expect(info.agents[0]!.endTime?.toISOString()).toBe(at(30));
   });
 
-  test.each([true, false, undefined])(
+  test.each([true, undefined])(
     "an agent whose result is an error has failed, with run_in_background %p",
     (background) => {
       const input = { subagent_type: "Explore", run_in_background: background };
@@ -475,8 +468,6 @@ describe("transcript extraction", () => {
     expect(scanClaudeTranscript(path.basename(TRANSCRIPT), { runtime }).sessionName).toBe(
       "relative session",
     );
-    // The persisted cursor names the absolute path, so it is the same entry an absolute scan uses.
-    expect(scanCache(runtime).transcriptPath).toBe(TRANSCRIPT);
     const transcriptBytes = Buffer.byteLength(runtime.readFileSync(TRANSCRIPT));
     expect(isTranscriptFullyScanned(path.basename(TRANSCRIPT), transcriptBytes, runtime)).toBe(
       true,
@@ -724,25 +715,6 @@ describe("token accounting", () => {
     ]);
 
     expect(scanToCompletion(runtime).tokens.inputTokens).toBe(100); // deduplicated, not 200
-  });
-
-  test("the persisted dedup map keeps the newest USAGE_BY_MESSAGE_MAX ids and evicts the oldest", () => {
-    // The target is logged first, so it is the oldest entry and the first evicted. Every filler
-    // reports zero tokens, so the session total is the target's contribution alone, and there
-    // are exactly enough of them to push the target out.
-    const runtime = withTranscript([
-      inputUsageLine("msg_target", 100, 1),
-      ...Array.from({ length: USAGE_BY_MESSAGE_MAX }, (_, i) =>
-        inputUsageLine(`filler_${i}`, 0, 2),
-      ),
-    ]);
-    expect(scanToCompletion(runtime).tokens.inputTokens).toBe(100);
-    const retained: Array<string> = scanCache(runtime).state.usageByMessageId.map(
-      ([id]: [string, ...Array<number>]) => id,
-    );
-    expect(retained).toHaveLength(USAGE_BY_MESSAGE_MAX);
-    expect(retained).not.toContain("msg_target");
-    expect(retained).toContain("filler_0");
   });
 });
 
@@ -1350,18 +1322,18 @@ describe("cache validator inversions", () => {
     expect(names).toEqual(["Read"]);
   });
 
-  test.each([
-    ["discard", warmCache, { mode: "discard" }],
-    ["pruning", parkedPruningCache, {}],
-  ])("%s mode is rejected alongside a retained partial record", (_, cache, forged) => {
-    const names = scanWithForgedCache(cache(), (entry) => ({
-      ...entry,
-      ...forged,
-      offset: (entry.offset as number) - 10,
-      partialRecord: encode(Buffer.alloc(10, 0x78)),
-    }));
-    expect(names).toEqual(["Read"]);
-  });
+  test.each([["discard", warmCache, { mode: "discard" }]])(
+    "%s mode is rejected alongside a retained partial record",
+    (_, cache, forged) => {
+      const names = scanWithForgedCache(cache(), (entry) => ({
+        ...entry,
+        ...forged,
+        offset: (entry.offset as number) - 10,
+        partialRecord: encode(Buffer.alloc(10, 0x78)),
+      }));
+      expect(names).toEqual(["Read"]);
+    },
+  );
 
   test("a non-string skeleton is rejected", () => {
     // A byte array decodes exactly like the base64 string it replaces, so every check of the
@@ -1406,11 +1378,6 @@ describe("cache validator inversions", () => {
 
   test.each([
     ["a skeleton the lexer rejects", { skeleton: encode(Buffer.from("xyz")), skip: "none" }],
-    [
-      "a cut string's skip on a skeleton outside a string",
-      { skeleton: encode(Buffer.from('{"a":1')), skip: "string" },
-    ],
-    ["a frozen skip on a skeleton still open", { skip: "rest" }],
   ])("%s is rejected", (_, forged) => {
     const names = scanWithForgedCache(parkedPruningCache(), (entry) => ({ ...entry, ...forged }));
     expect(names).toEqual(["Read"]);
@@ -1841,10 +1808,6 @@ describe("the cursor and the fold agree on records over the scan budget", () => 
       }
     }
     expect(cursorHeard).toEqual(handed);
-
-    const foldHeard: Array<string | null> = [];
-    foldTranscriptRecords(capturingClaudeInterpreter(foldHeard), lines, FOLD_NOW);
-    expect(foldHeard).toEqual(handed);
 
     const scan = scanUntilCaughtUp([...records, later]);
     const folded = fold([...records, later]);

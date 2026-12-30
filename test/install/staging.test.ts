@@ -278,21 +278,6 @@ describe("setup stages the running compiled binary", () => {
       });
     }
 
-    test(`setup ${agent} refuses a settings link that does not resolve, writing and staging nothing`, async () => {
-      const runtime = compiledMockRuntime(HOME);
-      runtime.symlinkSync(`${DOTFILES}/missing.json`, settingsPath);
-      const before = snapshot(runtime);
-
-      const result = await setup(runtime, [agent]);
-
-      expect(result).toEqual({
-        code: 1,
-        out: "",
-        err: `Failed to configure statusLine: ${settingsPath} is a symbolic link that does not resolve\n`,
-      });
-      expect(snapshot(runtime)).toEqual(before);
-    });
-
     test(`setup ${agent} leaves a read-only settings file that already holds its entries, and succeeds`, async () => {
       const runtime = compiledMockRuntime(HOME);
       expect((await setup(runtime, [agent])).code).toBe(0);

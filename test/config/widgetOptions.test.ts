@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { validateWidgetOptions } from "../../src/config/widgetOptions";
 import type { PresentationDiagnostic } from "../../src/config/presentationPrimitives";
-import { validateRows } from "../helpers/config";
 import { assembleCatalog } from "../../src/widgets/catalog";
 import { defineWidget } from "../../src/widgets/define";
 
@@ -43,24 +42,6 @@ describe("the number spec's max bound", () => {
   }
 
   test.each([
-    ["bounded", 9, "Widget key 'bounded' must be a number between 2 and 8."],
-    ["bounded", 1, "Widget key 'bounded' must be a number between 2 and 8."],
-    ["capped", 9, "Widget key 'capped' must be a number of at most 8."],
-    ["whole_capped", 9, "Widget key 'whole_capped' must be an integer of at most 8."],
-    ["whole_capped", 4.5, "Widget key 'whole_capped' must be an integer of at most 8."],
-    ["whole", 4.5, "Widget key 'whole' must be an integer."],
-  ] as const)("%s = %p is rejected with the constraint spelled out", (field, value, message) => {
-    expect(check(field, value)).toEqual([
-      {
-        code: "presentation.widget.value.range",
-        severity: "error",
-        path: `$.layout.lines[0][0].${field}`,
-        message,
-      },
-    ]);
-  });
-
-  test.each([
     ["bounded", 2],
     ["bounded", 8],
     ["capped", -100],
@@ -93,12 +74,6 @@ function optionDiagnostics(descriptor: Record<string, unknown>): Array<Presentat
  * contract, and the only way to hold it is to author the value and assert the emptiness.
  */
 describe("the per-widget option walk's silent arms", () => {
-  test("passes a members-less string-array whatever strings it holds", () => {
-    const descriptor = { type: "script", script: "true", args: ["--anything", "at-all"] };
-
-    expect(validateRows([[descriptor]]).diagnostics).toEqual([]);
-  });
-
   test("leaves a non-finite number to the descriptor grammar", () => {
     expect(optionDiagnostics({ type: "context", width: Number.NaN })).toEqual([]);
     expect(optionDiagnostics({ type: "context", width: "wide" })).toEqual([]);

@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { SetupCommand, readSetupSelections } from "../../src/commands/setup";
 import type { SetupSelections } from "../../src/commands/setup";
+import { stagedBinaryPath } from "../../src/install/staging";
 import { compiledMockRuntime, mockBuild } from "../helpers/installFixtures";
 
 const DEFAULTS: SetupSelections = { agentArg: "antigravity", replaceExisting: false };
@@ -117,6 +118,66 @@ describe("readSetupSelections", () => {
 
 describe("SetupCommand argument errors", () => {
   const usage = `usage: agent-statusbar ${new SetupCommand().usage}\n`;
+  // A settings file outside every provider's own path, which no refused run may create.
+  const elsewhere = "/mock/home/work/.claude/settings.json";
+
+  test.each([
+    [["claude", "--settings-path", elsewhere], "error: unknown setup argument '--settings-path'"],
+    [
+      ["claude", "antigravity"],
+      "error: setup takes one agent, and 'claude' and 'antigravity' were both named",
+    ],
+    [
+      ["claude", "claude"],
+      "error: setup takes one agent, and 'claude' and 'claude' were both named",
+    ],
+    [
+      ["claude", "--agent", "antigravity"],
+      "error: setup takes one agent, and 'claude' and 'antigravity' were both named",
+    ],
+    [
+      ["--agent", "claude", "antigravity"],
+      "error: setup takes one agent, and 'claude' and 'antigravity' were both named",
+    ],
+    [
+      ["-a", "claude", "--agent", "claude"],
+      "error: setup takes one agent, and 'claude' and 'claude' were both named",
+    ],
+    [
+      ["--agent=claude", "--agent=antigravity"],
+      "error: setup takes one agent, and 'claude' and 'antigravity' were both named",
+    ],
+  ])(
+    "%p prints the error and usage on stderr only, writes nothing, and exits 1",
+    async (args, error) => {
+      const runtime = compiledMockRuntime("/mock/home");
+      const writes = [
+        spyOn(runtime, "writeFileSync"),
+        spyOn(runtime, "writeFileBytesSync"),
+        spyOn(runtime, "mkdirSync"),
+        spyOn(runtime, "renameSync"),
+      ];
+      let stdout = "";
+      let stderr = "";
+      const code = await new SetupCommand().execute({
+        args,
+        runtime,
+        stdout: (s) => (stdout += s),
+        stderr: (s) => (stderr += s),
+      });
+      expect({ code, stdout, stderr }).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `${error}\n${usage}`,
+      });
+      for (const write of writes) {
+        expect(write).not.toHaveBeenCalled();
+      }
+      expect(runtime.statSync(elsewhere)).toBeNull();
+      expect(runtime.statSync(stagedBinaryPath(runtime)!)).toBeNull();
+    },
+  );
+
   test("an unknown --agent value's control code points print as visible escapes", async () => {
     let stdout = "";
     let stderr = "";

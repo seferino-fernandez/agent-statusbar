@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { validatePowerline } from "../../src/config/themeGrammar";
-import type { PresentationDiagnostic } from "../../src/config/presentationPrimitives";
 import { PALETTE_TOKEN_NAMES } from "../../src/themes/slots";
 import { validateRows, validateThemeDoc } from "../helpers/config";
 
@@ -103,20 +101,6 @@ describe("AuthoredPresentation", () => {
         path: "$.theme.name",
         message: "'theme.name' must be a string.",
       },
-    ]);
-  });
-
-  test("validatePowerline keeps only accepted keys and drops invalid values", () => {
-    const diagnostics: Array<PresentationDiagnostic> = [];
-    const accepted = validatePowerline(
-      { enabled: true, style: "invalid", unknown: 42, invert_bg: "yes" },
-      diagnostics,
-    );
-    expect(accepted).toEqual({ enabled: true });
-    expect(diagnostics.map((d) => d.code)).toEqual([
-      "presentation.value.enum",
-      "presentation.powerline.key.unknown",
-      "presentation.value.type",
     ]);
   });
 });

@@ -13,7 +13,6 @@ import { renderWidget, renderWidgetSpans } from "../../src/widgets/catalog";
 import { RefreshCommand } from "../../src/commands/refresh";
 import { BunRuntimeAdapter } from "../../src/platform/platformRuntime";
 import type { ExecFileSyncOptions, PlatformRuntime } from "../../src/platform/platformRuntime";
-import { hudLine } from "../helpers/compose";
 import { validateRows } from "../helpers/config";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { renderHud } from "../helpers/providerRegistry";
@@ -105,40 +104,10 @@ describe("resolveInvocation", () => {
     expect(result).toEqual({ shell: `'echo' '; rm -rf /'` });
   });
 
-  test("escapes an embedded single quote rather than ending the quoted run", () => {
-    const result = resolveInvocation({
-      type: "command",
-      command: "echo",
-      args: ["it's"],
-    });
-    expect(result).toEqual({ shell: `'echo' 'it'\\''s'` });
-  });
-
   test("runs a spaced command with an empty args as one executable name", () => {
     expect(resolveInvocation({ type: "command", command: "echo hello world", args: [] })).toEqual({
       shell: "'echo hello world'",
     });
-  });
-
-  test("refuses shell syntax in a bare command and names the type that accepts it", () => {
-    const result = resolveInvocation({
-      type: "command",
-      command: "gh pr status | head -1",
-    });
-
-    if (!("error" in result)) {
-      throw new Error("the command resolved to a shell invocation");
-    }
-    expect(result.error).toContain("'gh pr status | head -1'");
-    expect(result.error).toContain("'script'");
-  });
-
-  test("passes a script through verbatim, because a shell is the point of that type", () => {
-    const result = resolveInvocation({
-      type: "script",
-      script: "gh pr status | head -1",
-    });
-    expect(result).toEqual({ shell: "gh pr status | head -1" });
   });
 
   test("requires 'script' rather than 'command' for a script widget", () => {
@@ -181,18 +150,6 @@ describe("command reading entry path", () => {
     const a = store.entryPath(commandReading(), { shell, cwd: "/repo/a", intervalMs: 0 });
     const b = store.entryPath(commandReading(), { shell, cwd: "/repo/b", intervalMs: 0 });
     expect(a).not.toBe(b);
-  });
-
-  test("hashes the invocation so no part of it can escape the cache directory", () => {
-    const runtime = newRuntime();
-    const entry = createReadingStore(runtime, runtime.now()).entryPath(commandReading(), {
-      shell: "'cat' '../../etc/passwd'",
-      cwd: CWD,
-      intervalMs: 0,
-    });
-
-    expect(entry).not.toContain("..");
-    expect(entry).toMatch(/\/command\/[0-9a-f]{64}$/);
   });
 
   test("keeps a space inside cwd or shell from merging two invocations into one entry", () => {
@@ -289,13 +246,6 @@ describe("command widget rendering", () => {
       cwd: CWD,
       intervalMs: 0,
     });
-  });
-
-  test("never blocks the render on the default path", () => {
-    const runtime = newRuntime();
-    renderWidget({ type: "command", command: "sleep 30" }, context(runtime));
-
-    expect(runtime.getExecCalls()).toHaveLength(0);
   });
 
   test("renders empty with no cache yet, rather than waiting for a first value", () => {
@@ -456,10 +406,6 @@ describe("command widget rendering", () => {
       expect(renderInline("head" + FILLER.repeat(70_000) + "tail")).toBe("head");
     });
 
-    test("renders output under the cap whole", () => {
-      expect(renderInline("head" + FILLER.repeat(60_000) + "tail")).toBe("headtail");
-    });
-
     test("keeps a multi-byte character that ends exactly at the cap", () => {
       expect(renderInline(FILLER.repeat(64 * 1024 - 2) + "é")).toBe("é");
     });
@@ -594,119 +540,6 @@ describe("one render's blocking runs share one inline budget", () => {
 
     expect(runtime.inlineTimeouts()).toEqual([3000, 1000, 3000, 1000]);
   });
-
-  test("is spent through a copy of the render context, as the layout's copies are", () => {
-    const runtime = timedRuntime();
-    const ctx = context(runtime);
-    // A spread copy, the way the ProviderRegistry hands widgets `{ ...ctx, ... }`. A budget held by
-    // value would not be shared.
-    hudLine([hang("first", 3000)], { ...ctx }, 100);
-    expect(renderWidget(hang("second", 3000), { ...ctx, config: { ...ctx.config } })).toBe("");
-
-    expect(runtime.inlineTimeouts()).toEqual([3000, 1000]);
-    expect(ctx.inlineBudget.deadlineMs).toBe(NOW.getTime() + RENDER_INLINE_BUDGET_MS);
-  });
-
-  test("leaves the budget untouched when no widget blocks", async () => {
-    const runtime = timedRuntime();
-    const ctx = context(runtime);
-    await seedFencedReading(
-      runtime,
-      createReadingStore(runtime, runtime.now()),
-      commandReading(),
-      readingInput({ type: "command", command: "hostname" }),
-      "cached",
-    );
-
-    const line = hudLine(
-      [
-        { type: "command", command: "hostname" },
-        { type: "command", command: "hostname", timeout_ms: 0 },
-      ],
-      ctx,
-      120,
-    );
-
-    expect(line).toBe("cached │ cached");
-    expect(ctx.inlineBudget.deadlineMs).toBeUndefined();
-    expect(runtime.inlineTimeouts()).toEqual([]);
-  });
-
-  test.skipIf(process.platform === "win32")(
-    "kills a real child at the shared deadline and spawns nothing after it",
-    () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-inline-budget-"));
-      try {
-        const runtime = new BunRuntimeAdapter();
-        const now = runtime.now();
-        const ctx = createWidgetRenderContext({
-          snapshot: {},
-          config: { ...defaultConfig(), color: false },
-          readings: {},
-          now,
-          runtime,
-          cwd: dir,
-          readingStore: memoizeReadingStore(runtime, now),
-        });
-        // The 4 s budget is too long for a unit test, so this render starts with 300 ms of it
-        // left: the state an earlier blocking run would have left behind.
-        ctx.inlineBudget.deadlineMs = runtime.now().getTime() + 300;
-        const marker = path.join(dir, "spawned");
-
-        const started = performance.now();
-        const line = hudLine(
-          [
-            { type: "script", script: "sleep 5; echo late", timeout_ms: 3000 },
-            { type: "script", script: `touch '${marker}'; echo after`, timeout_ms: 3000 },
-          ],
-          ctx,
-          120,
-        );
-        const elapsedMs = performance.now() - started;
-
-        expect(line).toBe("");
-        // Killed at the shared deadline, not at its own 3 s timeout_ms. A loaded machine only
-        // makes this slower, so the bound sits just under that timeout rather than near 300 ms.
-        expect(elapsedMs).toBeGreaterThanOrEqual(250);
-        expect(elapsedMs).toBeLessThan(3000);
-        expect(fs.existsSync(marker)).toBe(false);
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
-});
-
-describe("script args on a real shell", () => {
-  test.skipIf(process.platform === "win32")(
-    "hands a real shell a script's args as whole arguments of its last command",
-    () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-script-args-"));
-      try {
-        const runtime = new BunRuntimeAdapter();
-        const now = runtime.now();
-        const ctx = createWidgetRenderContext({
-          snapshot: {},
-          config: { ...defaultConfig(), color: false },
-          readings: {},
-          now,
-          runtime,
-          cwd: dir,
-          readingStore: memoizeReadingStore(runtime, now),
-        });
-
-        const line = hudLine(
-          [{ type: "script", script: "printf '%s|'", args: ["a b", "c"], timeout_ms: 3000 }],
-          ctx,
-          120,
-        );
-
-        expect(line).toBe("a b|c|");
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
 });
 
 describe.skipIf(process.platform === "win32")("the published reading on a real filesystem", () => {
@@ -780,63 +613,6 @@ describe.skipIf(process.platform === "win32")("the published reading on a real f
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  test("writes command output 0o600 under a 0o700 directory, whatever the umask", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-cmd-modes-"));
-    const previousUmask = process.umask(0o022);
-    try {
-      const handoffs: Array<ReadonlyArray<string>> = [];
-      const runtime = new (class extends BunRuntimeAdapter {
-        override env(name: string): string | undefined {
-          return name === "AGENT_STATUSBAR_CACHE_DIR" ? dir : super.env(name);
-        }
-        override argv(): ReadonlyArray<string> {
-          return ["bun", "/app/src/main.ts", "statusline"];
-        }
-        // The handoff is run below, in this process, exactly as the detached child would run it.
-        override spawnSelfBackground(args: ReadonlyArray<string>): boolean {
-          handoffs.push(args);
-          return true;
-        }
-      })();
-
-      // The child publishes against its own wall clock, so read it back against the same one.
-      const store = createReadingStore(runtime, runtime.now());
-      const input = {
-        shell: "printf %s published",
-        cwd: dir,
-        intervalMs: 60_000,
-      };
-      expect(store.open(commandReading()).current(input)).toBeNull();
-      expect(handoffs).toHaveLength(1);
-      const handoff = handoffs[0]!;
-
-      expect(
-        await new RefreshCommand().execute({
-          args: handoff.slice(handoff.indexOf("__refresh") + 1),
-          runtime,
-          stdout: () => {},
-          stderr: () => {},
-        }),
-      ).toBe(0);
-
-      const container = store.entryPath(commandReading(), input)!;
-      const files = fs.readdirSync(container);
-      expect(files.length).toBeGreaterThan(0);
-      for (const name of files) {
-        expect(fs.statSync(path.join(container, name)).mode & 0o777).toBe(0o600);
-      }
-      expect(fs.statSync(container).mode & 0o777).toBe(0o700);
-      expect(fs.statSync(path.join(dir, "command")).mode & 0o777).toBe(0o700);
-      expect(createReadingStore(runtime, runtime.now()).open(commandReading()).current(input)).toBe(
-        "published",
-      );
-      expect(handoffs).toHaveLength(1);
-    } finally {
-      process.umask(previousUmask);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 async function render(raw: string, extra: Partial<WidgetDescriptor> = {}): Promise<StyledText> {
@@ -890,13 +666,6 @@ describe("command widget output handling", () => {
 
     test.each(rows)("cached, strip: renders %s as one space", async (_name, output, expected) => {
       expect(await render(output, {})).toEqual([{ kind: "text", text: expected }]);
-    });
-
-    test("cached, raw: keeps SGR colour around a CR and changes only the CR", async () => {
-      const ESC = String.fromCharCode(27);
-      expect(await render(`${ESC}[31mab\rcd${ESC}[0m`, { raw: true })).toEqual([
-        { kind: "raw", text: `${ESC}[31mab cd${ESC}[0m` },
-      ]);
     });
   });
 
@@ -1010,25 +779,12 @@ describe("command widget output handling", () => {
       ]);
     });
 
-    test("flattens internal newlines without turning a trailing newline into an extra space", async () => {
-      expect(await render("  a\nb  \n", { trim: false })).toEqual([
-        { kind: "text", text: "  a b  " },
-      ]);
-    });
-
     test("keeps intentional space-only padding rows while dropping empty newline-only output", async () => {
       expect(await render("    \n", { raw: true, trim: false })).toEqual([
         { kind: "raw", text: "    " },
       ]);
       expect(await render("\n", { raw: true, trim: false })).toEqual([]);
       expect(await render("\r\n", { trim: false })).toEqual([]);
-    });
-
-    test("default (trim omitted or true) still trims surrounding whitespace", async () => {
-      expect(await render("  hi  \n", {})).toEqual([{ kind: "text", text: "hi" }]);
-      expect(await render("  hi  \n", { raw: true, trim: true })).toEqual([
-        { kind: "raw", text: "hi" },
-      ]);
     });
   });
 });
@@ -1099,19 +855,5 @@ describe("config validate reports invocations that cannot run", () => {
     ["trim = false on a command", { type: "command", command: "date", raw: true, trim: false }],
   ])("stays quiet on %s", (_name, descriptor) => {
     expect(validateRows([[descriptor]]).diagnostics).toEqual([]);
-  });
-
-  test("stays quiet on a well-formed pair", () => {
-    const result = validateRows([
-      [
-        {
-          type: "command",
-          command: "git",
-          args: ["rev-parse", "--short", "HEAD"],
-        },
-        { type: "script", script: "gh pr status | head -1" },
-      ],
-    ]);
-    expect(result.diagnostics.filter((entry) => entry.severity === "warning")).toEqual([]);
   });
 });

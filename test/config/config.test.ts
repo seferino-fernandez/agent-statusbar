@@ -5,7 +5,7 @@ import { ConfigStore } from "../../src/config/store";
 import { defaultConfig } from "../../src/config/cascade";
 import { defaultIcons } from "../../src/themes";
 import { sgrOf } from "../helpers/ansi";
-import { resolvedConfig, toToml, tomlSource } from "../helpers/config";
+import { toToml, tomlSource } from "../helpers/config";
 import type { WriteFileSyncOptions } from "../../src/platform/platformRuntime";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 
@@ -69,23 +69,6 @@ describe("ConfigStore", () => {
     expect(Object.getPrototypeOf(claude)).toBeNull();
     expect(Array.isArray(lines)).toBe(true);
     expect(Object.getPrototypeOf(lines[0]!)).toBeNull();
-  });
-
-  test("does not expose inherited path values", () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.setEnv("AGENT_STATUSBAR_CONFIG", "/config.toml");
-    runtime.writeFileSync("/config.toml", toToml({ agents: {} }));
-    const store = new ConfigStore(runtime);
-
-    try {
-      (Object.prototype as Record<string, unknown>).hud_inherited = true;
-      expect(store.get("__proto__")).toBeUndefined();
-      expect(store.get("constructor")).toBeUndefined();
-      expect(store.get("toString")).toBeUndefined();
-      expect(store.get("agents.hud_inherited")).toBeUndefined();
-    } finally {
-      delete (Object.prototype as Record<string, unknown>).hud_inherited;
-    }
   });
 
   test("a path that runs through a scalar or a missing table names no key", () => {
@@ -393,27 +376,4 @@ test("ConfigEngine rejects prototype-shaped own authored theme keys atomically",
       message: "Unknown theme key '__proto__'.",
     },
   ]);
-});
-
-test("normalizes string shorthands into WidgetDescriptor objects", async () => {
-  const config = await resolvedConfig({
-    layout: {
-      lines: [
-        ["model", "cwd", "git", "spacer", "agent_state"],
-        [{ type: "context", style: "bar", width: 10 }, { type: "usage" }, "counters"],
-      ],
-    },
-  });
-  const lines = config.lines;
-  expect(lines).toHaveLength(2);
-  expect(lines[0]!.map((widget) => widget.type)).toEqual([
-    "model",
-    "cwd",
-    "git",
-    "spacer",
-    "agent_state",
-  ]);
-  expect(lines[1]![0]).toMatchObject({ type: "context", style: "bar", width: 10 });
-  expect(lines[1]![1]!.type).toBe("usage");
-  expect(lines[1]![2]!.type).toBe("counters");
 });

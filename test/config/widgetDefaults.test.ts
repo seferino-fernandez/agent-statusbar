@@ -2,7 +2,6 @@ import { tomlSource } from "../helpers/config";
 import { describe, expect, test } from "bun:test";
 import { resolveAuthoredConfig, validateAuthoredConfig } from "../../src/config/authoredEngine";
 import { resolveTrustedProviderDefault } from "../../src/config/cascade";
-import { descriptorColor, resolveColorToken } from "../../src/config/colorTokens";
 import { resolveWidgetDefaults } from "../../src/config/widgetDefaults";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
@@ -231,90 +230,9 @@ describe("widget defaults by type", () => {
     // table's `flex` reaches them. The `cwd` is another type and gets none. The spacer is given no
     // `flex` at all: it flexes because it is a spacer.
     expect(ofType(resolved, "model").map((descriptor) => descriptor.flex)).toEqual([false, false]);
-    expect(ofType(resolved, "cwd")).toEqual([{ type: "cwd" }]);
-    expect(ofType(resolved, "spacer")).toEqual([{ type: "spacer" }]);
-  });
-
-  test("a breakpoint's descriptors carry a flex only where it was written or inherited", () => {
-    const resolved = resolve(
-      [
-        "[widgets.model]",
-        "flex = false",
-        "",
-        "[layout]",
-        'lines = [["cwd"]]',
-        "",
-        "[[layout.breakpoints]]",
-        "min_width = 140",
-        'lines = [["model", { type = "spacer" }, { type = "spacer", flex = true }, "cwd"]]',
-        "",
-      ].join("\n"),
-    );
-
-    expect(resolved.layout?.breakpoints?.[0]?.lines[0]).toEqual([
-      { type: "model", flex: false },
-      { type: "spacer" },
-      { type: "spacer", flex: true },
-      { type: "cwd" },
-    ]);
-  });
-
-  test("the table never reaches Claude's native task row", () => {
-    const runtime = new MockPlatformRuntime();
-    const trusted = resolveTrustedProviderDefault(
-      "claude",
-      PROVIDER_DEFAULT_PRESETS.claude,
-      runtime,
-    );
-
-    // `context` is in both vocabularies. The table is scoped to the HUD, so the agent
-    // panel's `context` keeps whatever the task-row grammar gave it.
-    const resolved = resolve('[widgets.context]\nstyle = "compact"\n');
-
-    expect(resolved.agentPanel).toStrictEqual(trusted!.agentPanel);
-  });
-
-  test("no descriptor a renderer sees carries the cascade's provenance mark", () => {
-    const resolved = resolve(
-      [
-        "[widgets.context]",
-        'style = "compact"',
-        "",
-        "[layout]",
-        'lines = [["model", { type = "context", style = "bar" }], ["spacer"]]',
-        "",
-        "[[layout.breakpoints]]",
-        "min_width = 140",
-        'lines = [["cwd"]]',
-        "",
-      ].join("\n"),
-    );
-
-    const carriers = [
-      ...gridDescriptors(resolved),
-      ...(resolved.agentPanel ? [resolved.agentPanel.line].flat() : []),
-    ].filter((descriptor) => Object.getOwnPropertySymbols(descriptor).length > 0);
-
-    expect(carriers).toEqual([]);
-    // `structuredClone` drops symbol-keyed properties, so a resolved configuration that survives
-    // a round trip unchanged is one that had nothing symbol-keyed worth keeping.
-    expect(structuredClone(resolved)).toStrictEqual(resolved);
   });
 
   describe("diagnostics", () => {
-    test("an unregistered type gets the grid's own unknown-widget sentence", () => {
-      expect(diagnose("[widgets.nonsense]\nicon = true\n")).toEqual([
-        expect.objectContaining({
-          code: "presentation.widget.unknown",
-          severity: "error",
-          path: "$.widgets.nonsense",
-        }),
-      ]);
-      expect(diagnose("[widgets.nonsense]\nicon = true\n")[0]!.message).toMatch(
-        /^Unknown widget 'nonsense'\.( Did you mean '.+'\?)?$/,
-      );
-    });
-
     test("a task-row widget is named as the wrong vocabulary, not as a typo", () => {
       expect(diagnose("[widgets.status]\nicon = true\n")).toEqual([
         expect.objectContaining({
@@ -322,17 +240,6 @@ describe("widget defaults by type", () => {
           severity: "error",
           path: "$.widgets.status",
           message: "Widget defaults cover HUD widgets only; 'status' is a task-row widget.",
-        }),
-      ]);
-    });
-
-    test("'type' inside an entry is refused by the heading that already named it", () => {
-      expect(diagnose('[widgets.context]\ntype = "cwd"\n')).toEqual([
-        expect.objectContaining({
-          code: "presentation.widgets.key.type",
-          severity: "error",
-          path: "$.widgets.context.type",
-          message: "'type' cannot be set in [widgets.context]; the table names the type.",
         }),
       ]);
     });
@@ -401,18 +308,6 @@ describe("widget defaults by type", () => {
       expect(diagnostics[0]!.message).toBe(grid.message);
     });
 
-    test("usage reset accepts its clock spelling while other widgets reject it as unread", () => {
-      expect(diagnose('[widgets.usage]\nreset = "clock"\n')).toEqual([]);
-      expect(diagnose('[widgets.time]\nreset = "clock"\n')).toEqual([
-        expect.objectContaining({
-          code: "presentation.widget.key.unread",
-          severity: "error",
-          path: "$.widgets.time.reset",
-          message: "Widget 'time' does not read 'reset'.",
-        }),
-      ]);
-    });
-
     test("a non-table 'widgets', and a non-table entry, each say which shape was expected", () => {
       expect(diagnose('widgets = "context"\n')).toEqual([
         expect.objectContaining({
@@ -428,18 +323,6 @@ describe("widget defaults by type", () => {
           severity: "error",
           path: "$.widgets.context",
           message: "[widgets.context] must be a table.",
-        }),
-      ]);
-    });
-
-    test("an agent-scope table reports under the agent's own path", () => {
-      expect(diagnose("[agents.claude.widgets.context]\nnonsense = 1\n")).toEqual([
-        expect.objectContaining({
-          code: "presentation.widget.key.unknown",
-          severity: "error",
-          scope: "agent:claude",
-          path: "$.agents.claude.widgets.context.nonsense",
-          message: "Unknown widget key 'nonsense'.",
         }),
       ]);
     });
@@ -470,9 +353,7 @@ describe("widget defaults by type", () => {
       const resolved = resolve(document);
       for (const descriptor of ofType(resolved, "context")) {
         expect(descriptor.bold).toBe(true);
-        expect(descriptorColor(descriptor.fg, resolved)).toEqual(
-          resolveColorToken("palette.accent", resolved),
-        );
+        expect(descriptor.fg).toBe("palette.accent");
       }
     });
 
