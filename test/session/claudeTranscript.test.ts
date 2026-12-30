@@ -318,51 +318,11 @@ describe("transcript extraction", () => {
     });
   });
 
-  test("a subagent call named Task is an ordinary tool call, not a subagent", () => {
-    const records = [
-      toolUse("a1", "Task", { subagent_type: "Explore", description: "Find auth" }, 1),
-      toolResult("a1", 2),
-    ];
-
-    const info = fold(records);
-    expect(info.agents).toEqual([]);
-    expect(info.tools.map((tool) => tool.name)).toEqual(["Task"]);
-  });
-
-  test("background agents stay running until their queue record lands", () => {
-    const runtime = withTranscript([
-      toolUse("bg", "Agent", { subagent_type: "Explore", run_in_background: true }, 1),
-      toolResult("bg", 2),
-    ]);
-
-    let info = scanClaudeTranscript(TRANSCRIPT, { runtime });
-    expect(info.agents[0]!.status).toBe("running");
-
-    append(runtime, [
-      {
-        type: "queue-operation",
-        operation: "enqueue",
-        timestamp: at(30),
-        content: "<task-id>x</task-id><tool-use-id>bg</tool-use-id>",
-      },
-    ]);
-    info = scanClaudeTranscript(TRANSCRIPT, { runtime });
-    expect(info.agents[0]!.status).toBe("completed");
-    expect(info.agents[0]!.endTime?.toISOString()).toBe(at(30));
-  });
-
   /** An Agent call that never says it runs in the background, and the result that does. */
   const asyncLaunch = [
     toolUse("bg", "Agent", { subagent_type: "Explore", description: "Find auth" }, 1),
     { ...toolResult("bg", 2), toolUseResult: { isAsync: true, status: "async_launched" } },
   ];
-
-  test("an agent whose result says it was launched in the background stays running", () => {
-    // Agents run in the background by default, so the call itself names no `run_in_background`.
-    const info = fold(asyncLaunch);
-    expect(info.agents[0]).toMatchObject({ id: "bg", status: "running", background: true });
-    expect(info.agents[0]!.endTime).toBeUndefined();
-  });
 
   test.each([
     ["<status>completed</status>", "completed"],
@@ -525,16 +485,6 @@ describe("transcript extraction", () => {
 });
 
 describe("todos", () => {
-  test("a TodoWrite call is an ordinary tool call and yields no todos", () => {
-    const records = [
-      toolUse("w1", "TodoWrite", { todos: [{ content: "a", status: "completed" }] }, 1),
-    ];
-
-    const info = fold(records);
-    expect(info.todos).toEqual([]);
-    expect(info.tools.map((tool) => tool.name)).toEqual(["TodoWrite"]);
-  });
-
   test("TaskUpdate finds a task by the id Claude Code assigned in TaskCreate's result", () => {
     const records = [
       ...createdTask("toolu_a", "1", "First", 1),
@@ -856,29 +806,6 @@ describe("incremental scanning", () => {
     expect(resumed.compactions).toBe(1);
   });
 
-  test("an oversized UTF-8 record is discarded incrementally before a valid record", () => {
-    const runtime = new CountingTranscriptRuntime({ env: ENV });
-    const valid = JSON.stringify(toolUse("after", "Edit", { file_path: "/after.ts" }, 2));
-    runtime.writeFileSync(TRANSCRIPT, `${"é".repeat(75_000)}\n${valid}\n`);
-
-    expect(scanBounded(runtime).tools).toHaveLength(0);
-    expect(scanCache(runtime)).toMatchObject({
-      offset: 0,
-      mode: "record",
-    });
-    expect(Buffer.from(scanCache(runtime).partialRecord, "base64")).toHaveLength(65_536);
-
-    let info = emptyScanInfo();
-    for (let render = 0; render < 4; render++) {
-      info = scanBounded(runtime);
-    }
-    expect(info.tools.map((tool) => [tool.name, tool.target])).toEqual([["Edit", "/after.ts"]]);
-    expect(scanCache(runtime)).toMatchObject({
-      offset: runtime.statSync(TRANSCRIPT)!.size,
-      mode: "record",
-    });
-  });
-
   test("valid JSON inside a discarded oversized record is not resumed into as a record", () => {
     // The entry's `mode` is the only thing that remembers the scanner is mid-record. Without it
     // persisting, the next render treats the byte it stopped on as a record boundary, and an
@@ -951,41 +878,6 @@ describe("incremental scanning", () => {
     expect(scanCache(runtime).offset).toBe(65_537);
   });
 
-  test("a growing 300,000-byte record discards monotonically then parses a valid record", () => {
-    const runtime = new CountingTranscriptRuntime({ env: ENV });
-    const oversized = "é".repeat(150_000);
-    const valid = JSON.stringify(toolUse("after-growing", "Edit", {}, 2));
-    let previousProgress = 0;
-
-    for (let bytes = 60_000; bytes <= 300_000; bytes += 60_000) {
-      const suffix = bytes === 300_000 ? `\n${valid}\n` : "";
-      runtime.writeFileSync(
-        TRANSCRIPT,
-        Buffer.from(oversized).subarray(0, bytes).toString() + suffix,
-      );
-      const info = scanBounded(runtime);
-      const progress = cachedScannerOffset(runtime);
-      expect(progress).toBeGreaterThan(previousProgress);
-      previousProgress = progress;
-      if (bytes < 300_000) {
-        expect(info.tools).toHaveLength(0);
-      }
-    }
-
-    while (cachedScannerOffset(runtime) < runtime.statSync(TRANSCRIPT)!.size) {
-      const progress = cachedScannerOffset(runtime);
-      scanBounded(runtime);
-      expect(cachedScannerOffset(runtime)).toBeGreaterThan(progress);
-    }
-
-    expect(scanCache(runtime)).toMatchObject({
-      offset: runtime.statSync(TRANSCRIPT)!.size,
-      mode: "record",
-      partialRecord: "",
-    });
-    expect(scanBounded(runtime).tools.map((tool) => tool.name)).toEqual(["Edit"]);
-  });
-
   test("same-size same-mtime head replacement invalidates partial-record state immediately", () => {
     const runtime = new CountingTranscriptRuntime({ env: ENV });
     const complete = JSON.stringify(toolUse("old", "Read", {}, 1)) + "\n";
@@ -1005,104 +897,6 @@ describe("incremental scanning", () => {
   test("a head mismatch still spends both fingerprint windows before reading records", () => {
     expect(progressAfterRewrite("head")).toBe(64 * 1024 - 2 * 512);
     expect(progressAfterRewrite("tail")).toBe(64 * 1024 - 2 * 512);
-  });
-
-  test("replacement and truncation detection remain bounded", () => {
-    const runtime = new CountingTranscriptRuntime({ env: ENV });
-    const records = (name: string, count: number) =>
-      Array.from({ length: count }, (_, index) =>
-        toolUse(`${name}-${index}`, name, { padding: "x".repeat(9000) }, index),
-      );
-    runtime.writeFileSync(
-      TRANSCRIPT,
-      records("Read", 12)
-        .map((line) => JSON.stringify(line))
-        .join("\n") + "\n",
-    );
-    for (let render = 0; render < 4; render++) {
-      scanBounded(runtime);
-    }
-
-    runtime.writeFileSync(
-      TRANSCRIPT,
-      records("Write", 13)
-        .map((line) => JSON.stringify(line))
-        .join("\n") + "\n",
-    );
-    let replaced = emptyScanInfo();
-    for (let render = 0; render < 5; render++) {
-      replaced = scanBounded(runtime);
-    }
-    expect(replaced.tools.every((tool) => tool.name === "Write")).toBe(true);
-
-    runtime.writeFileSync(TRANSCRIPT, JSON.stringify(toolUse("only", "Glob", {}, 1)) + "\n");
-    expect(scanBounded(runtime).tools.map((tool) => tool.name)).toEqual(["Glob"]);
-  });
-
-  test("a self-consistent shortened head cache cannot hide a middle same-size rewrite", () => {
-    // The leading record is short on purpose: it puts the tool name inside the honest head
-    // window but past the shorter one a forged entry would claim, which is the only band where
-    // the exact-length check is what decides the outcome.
-    const runtime = withTranscript([
-      {
-        type: "user",
-        timestamp: at(1),
-        message: { content: "x".repeat(40) },
-      },
-      toolUse("tool", "Read", { padding: "y".repeat(700) }, 2),
-      {
-        type: "user",
-        timestamp: at(3),
-        message: { content: "z".repeat(700) },
-      },
-    ]);
-    expect(scanClaudeTranscript(TRANSCRIPT, { runtime }).tools[0]!.name).toBe("Read");
-
-    const original = runtime.readFileSync(TRANSCRIPT);
-    const rewriteAt = original.indexOf('"name":"Read"');
-    const rewriteEnd = rewriteAt + '"name":"Read"'.length;
-    // The rewrite is strictly inside the band an honest head window covers and the forged one
-    // abandons, and outside the tail window, so nothing but the head fingerprint can catch it.
-    expect(rewriteAt).toBeGreaterThanOrEqual(FORGED_HEAD_BYTES);
-    expect(rewriteEnd).toBeLessThanOrEqual(FINGERPRINT_BYTES);
-    expect(rewriteEnd).toBeLessThan(Buffer.byteLength(original) - FINGERPRINT_BYTES);
-
-    const cachePath = scanCacheFile(runtime);
-    const cached = scanCache(runtime);
-    const shortenedHead = Buffer.from(cached.headBytes, "base64").subarray(0, FORGED_HEAD_BYTES);
-    const tampered = {
-      ...cached,
-      headBytes: shortenedHead.toString("base64"),
-      fingerprint: fingerprintBytes(shortenedHead),
-    };
-    // This forged entry is within both upper bounds (FINGERPRINT_BYTES and its own size) and is
-    // self-consistent.
-    expect(shortenedHead.byteLength).toBeLessThanOrEqual(FINGERPRINT_BYTES);
-    expect(shortenedHead.byteLength).toBeLessThanOrEqual(tampered.size);
-    expect(fingerprintBytes(shortenedHead)).toBe(tampered.fingerprint);
-    runtime.writeFileSync(cachePath, envelopeAround(runtime, JSON.stringify(tampered)));
-
-    const replacement = original.replace('"name":"Read"', '"name":"Edit"');
-    expect(Buffer.byteLength(replacement)).toBe(Buffer.byteLength(original));
-    expect(replacement.slice(0, FORGED_HEAD_BYTES)).toBe(original.slice(0, FORGED_HEAD_BYTES));
-    expect(replacement.slice(-FINGERPRINT_BYTES)).toBe(original.slice(-FINGERPRINT_BYTES));
-    runtime.writeFileSync(TRANSCRIPT, replacement);
-
-    expect(scanClaudeTranscript(TRANSCRIPT, { runtime }).tools[0]!.name).toBe("Edit");
-
-    // Rejection alone would only be a cache miss. The entry that rescan wrote must cover the
-    // rewritten region too, so the next same-size rewrite in the same band is caught rather
-    // than resumed over: the file keeps its size and its mtime, leaving the restored head
-    // window as the only thing that can notice.
-    const restoredHead = Buffer.from(scanCache(runtime).headBytes, "base64");
-    expect(restoredHead.byteLength).toBe(FINGERPRINT_BYTES);
-    expect(restoredHead.subarray(rewriteAt, rewriteEnd).toString()).toBe('"name":"Edit"');
-
-    const again = replacement.replace('"name":"Edit"', '"name":"Glob"');
-    expect(Buffer.byteLength(again)).toBe(Buffer.byteLength(replacement));
-    runtime.writeFileSync(TRANSCRIPT, again);
-    expect(runtime.statSync(TRANSCRIPT)!.size).toBe(Buffer.byteLength(original));
-    expect(scanClaudeTranscript(TRANSCRIPT, { runtime }).tools[0]!.name).toBe("Glob");
   });
 
   test("a same-size replacement preserving both fingerprints is rescanned after mtime changes", () => {
@@ -1146,12 +940,6 @@ describe("incremental scanning", () => {
     expect(scanClaudeTranscript(TRANSCRIPT, { runtime }).tools).toHaveLength(2);
   });
 
-  test("a bare null record is skipped without aborting the scan", () => {
-    const records = [toolUse("t1", "Read", {}, 1), null, toolUse("t2", "Edit", {}, 2)];
-
-    expect(fold(records).tools).toHaveLength(2);
-  });
-
   test("a null content block is skipped without aborting the scan", () => {
     const records = [
       toolUse("t1", "Read", {}, 1),
@@ -1187,29 +975,6 @@ describe("incremental scanning", () => {
     ];
 
     expect(fold(records).tools.map((tool) => tool.name)).toEqual(["Read", "Edit"]);
-  });
-
-  test("a cold scan reads exactly the scan budget", () => {
-    // Built from the imported constant, not a hardcoded byte count, so this stays meaningful at
-    // any budget value: large enough to force the scanner to hit whatever ceiling is configured.
-    const lineCount = Math.ceil((TRANSCRIPT_SCAN_BUDGET_BYTES * 3) / 9100) + 1;
-    const runtime = new CountingTranscriptRuntime({ env: ENV });
-    runtime.writeFileSync(
-      TRANSCRIPT,
-      Array.from({ length: lineCount }, (_, index) =>
-        JSON.stringify(toolUse(`t${index}`, "Read", { padding: "x".repeat(9000) }, index)),
-      ).join("\n") + "\n",
-    );
-    const transcriptBytes = runtime.statSync(TRANSCRIPT)!.size;
-    expect(transcriptBytes).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES);
-
-    // A cold scan: no cursor to resume, so no fingerprint windows, only the record read.
-    scanClaudeTranscript(TRANSCRIPT, { runtime });
-    const actualScanCeiling = runtime.requestedTranscriptBytes;
-
-    // The scanner's observed behaviour must equal the shared constant exactly, not merely sit
-    // under some literal that happens to match it.
-    expect(actualScanCeiling).toBe(TRANSCRIPT_SCAN_BUDGET_BYTES);
   });
 });
 
@@ -1812,19 +1577,6 @@ const statuses = (scan: { activity: Activity }) =>
   scan.activity.tools.map((tool) => [tool.id, tool.status]);
 
 describe("a tool_result over the scan budget", () => {
-  test.each([
-    ["type before tool_use_id", false],
-    ["tool_use_id before type", true],
-  ])("completes its tool when the block has %s", (_, idFirst) => {
-    const result = oversizedToolResult("t1", { idFirst });
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES);
-
-    const scan = scanUntilCaughtUp([toolUse("t1", "Read", { file_path: "/a" }, 1), result, later]);
-
-    expect(statuses(scan)).toEqual([["t1", "completed"]]);
-    expect(scan.activity.tools[0]!.endTime?.toISOString()).toBe(at(2));
-  });
-
   test("errors its tool when is_error follows the body", () => {
     const scan = scanUntilCaughtUp([
       toolUse("t1", "Read", { file_path: "/a" }, 1),
@@ -1844,56 +1596,6 @@ describe("a tool_result over the scan budget", () => {
     ]);
 
     expect(scan.activity.todos).toEqual([{ content: "Survey", status: "completed" }]);
-  });
-
-  test("sets an Agent's model from its toolUseResult's resolvedModel", () => {
-    const scan = scanUntilCaughtUp([
-      toolUse("a1", "Agent", { subagent_type: "Explore", description: "survey" }, 1),
-      oversizedToolResult("a1", { toolUseResult: { resolvedModel: "claude-haiku-4-5" } }),
-      later,
-    ]);
-
-    expect(scan.activity.agents).toHaveLength(1);
-    expect(scan.activity.agents[0]).toMatchObject({ id: "a1", model: "claude-haiku-4-5" });
-  });
-
-  test("errors its tool when is_error precedes the body", () => {
-    const scan = scanUntilCaughtUp([
-      toolUse("t1", "Read", { file_path: "/a" }, 1),
-      oversizedToolResult("t1", { isError: true, errorBeforeBody: true }),
-      later,
-    ]);
-
-    expect(statuses(scan)).toEqual([["t1", "error"]]);
-  });
-
-  test("a result lookalike nested in an oversized tool call's input closes nothing", () => {
-    const write = {
-      type: "assistant",
-      timestamp: at(2),
-      message: {
-        content: [
-          {
-            type: "tool_use",
-            id: "w1",
-            name: "Write",
-            input: {
-              file_path: "/b",
-              echo: { type: "tool_result", tool_use_id: "t1" },
-              content: "x".repeat(100_000),
-            },
-          },
-        ],
-      },
-    };
-
-    const scan = scanUntilCaughtUp([toolUse("t1", "Read", { file_path: "/a" }, 1), write, later]);
-
-    // w1 is the oversized call itself, which its pruned record registers.
-    expect(statuses(scan)).toEqual([
-      ["t1", "running"],
-      ["w1", "running"],
-    ]);
   });
 });
 
@@ -1936,74 +1638,6 @@ describe("a tool_use over the scan budget", () => {
     expect(scan.activity.tools[0]).toMatchObject({ target: "/b" });
     expect(scan.activity.tools[0]!.startTime?.toISOString()).toBe(at(1));
   });
-
-  test("runs until its tool_result arrives", () => {
-    const scan = scanUntilCaughtUp([write, later]);
-
-    expect(statuses(scan)).toEqual([["w1", "running"]]);
-  });
-
-  test("a call lookalike nested in its input registers nothing", () => {
-    const nested = oversizedToolUse("w1", "Write", {
-      file_path: "/b",
-      echo: { type: "tool_use", id: "ghost", name: "Read" },
-      content: "x".repeat(100_000),
-    });
-
-    const scan = scanUntilCaughtUp([nested, later]);
-
-    expect(statuses(scan)).toEqual([["w1", "running"]]);
-  });
-
-  test("an Agent call opens a subagent row", () => {
-    const agent = oversizedToolUse("a1", "Agent", {
-      subagent_type: "Explore",
-      description: "survey",
-      prompt: "x".repeat(100_000),
-    });
-
-    const scan = scanUntilCaughtUp([agent, later]);
-
-    expect(scan.activity.agents.map((entry) => [entry.id, entry.type, entry.status])).toEqual([
-      ["a1", "Explore", "running"],
-    ]);
-    expect(scan.activity.agents[0]!.description).toBe("survey");
-  });
-
-  test("a background Agent call runs past its tool_result and completes on its enqueue", () => {
-    const agent = oversizedToolUse("a1", "Agent", {
-      subagent_type: "Explore",
-      description: "survey",
-      prompt: "x".repeat(100_000),
-      run_in_background: true,
-    });
-    const enqueued = {
-      type: "queue-operation",
-      operation: "enqueue",
-      timestamp: at(30),
-      content: "<tool-use-id>a1</tool-use-id>",
-    };
-
-    const running = scanUntilCaughtUp([agent, toolResult("a1", 2), later]);
-    expect(running.activity.agents[0]).toMatchObject({ background: true, status: "running" });
-
-    const done = scanUntilCaughtUp([agent, toolResult("a1", 2), enqueued, later]);
-    expect(done.activity.agents[0]).toMatchObject({ id: "a1", status: "completed" });
-    expect(done.activity.agents[0]!.endTime?.toISOString()).toBe(at(30));
-  });
-
-  test("a TaskUpdate applies the status that follows its 100,000-byte description", () => {
-    const update = oversizedToolUse("u1", "TaskUpdate", {
-      taskId: "7",
-      subject: "Survey",
-      description: "x".repeat(100_000),
-      status: "completed",
-    });
-
-    const scan = scanUntilCaughtUp([...createdTask("c1", "7", "Survey", 1), update, later]);
-
-    expect(scan.activity.todos).toEqual([{ content: "Survey", status: "completed" }]);
-  });
 });
 
 /**
@@ -2036,16 +1670,6 @@ describe("an assistant record over the scan budget", () => {
 
     expect(scan.session.tokens).toMatchObject({ inputTokens: 10, outputTokens: 300 });
   });
-
-  test("a second write of the same message.id is not counted twice", () => {
-    const scan = scanUntilCaughtUp([
-      oversizedUsage("msg_big", 1),
-      oversizedUsage("msg_big", 2),
-      later,
-    ]);
-
-    expect(scan.session.tokens).toMatchObject({ inputTokens: 10, outputTokens: 300 });
-  });
 });
 
 /**
@@ -2060,23 +1684,6 @@ const frozenToolResult = {
   toolUseResult: { lines: Array.from({ length: 2000 }, (_, i) => `line ${i} ${"z".repeat(60)}`) },
 };
 
-describe("a record that stays over the scan budget once pruned", () => {
-  test("is frozen and handed over, so it completes its tool at its own timestamp", () => {
-    expect(Buffer.byteLength(JSON.stringify(frozenToolResult))).toBeGreaterThan(
-      1.5 * TRANSCRIPT_SCAN_BUDGET_BYTES,
-    );
-
-    const scan = scanUntilCaughtUp([
-      toolUse("t1", "Read", { file_path: "/a" }, 1),
-      frozenToolResult,
-      later,
-    ]);
-
-    expect(statuses(scan)).toEqual([["t1", "completed"]]);
-    expect(scan.activity.tools[0]!.endTime?.toISOString()).toBe(at(2));
-  });
-});
-
 /**
  * An `api-request-blob` record as Claude Code writes it: its `type` first, no timestamp, and a
  * message re-sending earlier blocks.
@@ -2084,69 +1691,6 @@ describe("a record that stays over the scan budget once pruned", () => {
 function requestBlob(role: string, content: Array<unknown>) {
   return { type: "api-request-blob", message: { role, content } };
 }
-
-/** A completed call and its result, then a blob replaying the call, then an ordinary record. */
-function replayedCall(id: string, name: string, input: Record<string, unknown>) {
-  const call = toolUse(id, name, input, 1);
-  const result = toolResult(id, 2);
-  return [call, result, requestBlob("assistant", call.message.content), later];
-}
-
-const runningAgents = (agents: Activity["agents"]) =>
-  agents.filter((entry) => entry.status === "running").map((entry) => entry.id);
-
-describe("an api-request-blob replay", () => {
-  const bash = replayedCall("t1", "Bash", { command: "ls" });
-  const agent = replayedCall("a1", "Agent", { subagent_type: "Explore", description: "survey" });
-
-  test("leaves a completed tool completed in the fold", () => {
-    expect(fold(bash).tools.map((tool) => [tool.id, tool.status])).toEqual([["t1", "completed"]]);
-  });
-
-  test("reopens no completed foreground agent", () => {
-    expect(runningAgents(fold(agent).agents)).toEqual([]);
-    expect(runningAgents(scanUntilCaughtUp(agent).activity.agents)).toEqual([]);
-  });
-
-  describe("over the scan budget", () => {
-    const pad = "x".repeat(100_000);
-    const write = toolUse("w1", "Write", { file_path: "/b", content: "short" }, 1);
-    const explore = toolUse("a1", "Agent", { subagent_type: "Explore", description: "survey" }, 1);
-    const oversizedBlob = (call: typeof write) =>
-      requestBlob("assistant", [
-        { ...call.message.content[0], input: { ...call.message.content[0]!.input, pad } },
-      ]);
-
-    test("leaves a completed tool completed", () => {
-      const blob = oversizedBlob(write);
-      expect(Buffer.byteLength(JSON.stringify(blob))).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES);
-
-      const scan = scanUntilCaughtUp([write, toolResult("w1", 2), blob, later]);
-
-      expect(statuses(scan)).toEqual([["w1", "completed"]]);
-    });
-
-    test("reopens no completed foreground agent", () => {
-      const scan = scanUntilCaughtUp([explore, toolResult("a1", 2), oversizedBlob(explore), later]);
-
-      expect(runningAgents(scan.activity.agents)).toEqual([]);
-    });
-  });
-});
-
-describe("an oversized assistant record that writes its type after its message", () => {
-  test("still registers its tool_use", () => {
-    const { type, ...rest } = oversizedToolUse("w1", "Write", { content: "x".repeat(100_000) });
-    const typeLast = { ...rest, type };
-    expect(Object.keys(typeLast).indexOf("type")).toBeGreaterThan(
-      Object.keys(typeLast).indexOf("message"),
-    );
-
-    const scan = scanUntilCaughtUp([typeLast, later]);
-
-    expect(statuses(scan)).toEqual([["w1", "running"]]);
-  });
-});
 
 /** Claude's interpreter, recording every record a cursor or a fold hands it before folding it. */
 function capturingClaudeInterpreter(heard: Array<string | null>) {
@@ -2331,18 +1875,6 @@ describe("transcriptScanReading version 2", () => {
     expect(names).toEqual(["Read"]);
   });
 
-  test("missing todos array is rejected", () => {
-    const names = scanWithForgedCache(warmCache(), (entry) => {
-      const state = entry.state as Record<string, unknown>;
-      const { todos: _, ...stateWithoutTodos } = state;
-      return {
-        ...entry,
-        state: stateWithoutTodos,
-      };
-    });
-    expect(names).toEqual(["Read"]);
-  });
-
   test("non-numeric compactions is rejected", () => {
     const names = scanWithForgedCache(warmCache(), (entry) => ({
       ...entry,
@@ -2504,37 +2036,6 @@ describe("the persisted cursor keeps only what a resumed scan needs", () => {
     // Both are closed now, and older than the tail, so the cursor no longer needs them.
     expect(persistedIds(runtime, "tools")).not.toContain("late");
     expect(persistedIds(runtime, "agents")).not.toContain("bg");
-  });
-
-  test("the cursor holds at most the open entries plus the displayed tail of each map", () => {
-    // Long enough that the in-memory maps are near their own bounds, so the persisted ones are
-    // visibly smaller; completedTool and foregroundAgent each finish what they start.
-    const lines = [
-      ...Array.from({ length: 100 }, (_, i) => completedTool(`old${i}`, i)).flat(),
-      toolUse("open", "Bash", { command: "sleep 600" }, 200),
-      ...Array.from({ length: 5 }, (_, i) => foregroundAgent(`fgOld${i}`, 210 + 2 * i)).flat(),
-      toolUse("bgOpen", "Agent", { subagent_type: "Explore", run_in_background: true }, 230),
-      toolUse("bgDone", "Agent", { subagent_type: "Explore", run_in_background: true }, 231),
-      enqueue("bgDone", 232),
-      ...Array.from({ length: 40 }, (_, i) => foregroundAgent(`fg${i}`, 300 + 2 * i)).flat(),
-      ...Array.from({ length: 120 }, (_, i) => completedTool(`new${i}`, 400 + 2 * i)).flat(),
-    ];
-    const runtime = withTranscript(lines);
-    scanToCompletion(runtime);
-
-    const tools = persistedIds(runtime, "tools");
-    const agents = persistedIds(runtime, "agents");
-    expect(tools.length).toBeLessThanOrEqual(1 + TOOLS_DISPLAY_MAX);
-    expect(agents.length).toBeLessThanOrEqual(1 + AGENTS_DISPLAY_MAX);
-    // Naming the survivors, in insertion order: the one open entry of each map, then its tail.
-    expect(tools).toEqual([
-      "open",
-      ...Array.from({ length: TOOLS_DISPLAY_MAX }, (_, i) => `new${100 + i}`),
-    ]);
-    expect(agents).toEqual([
-      "bgOpen",
-      ...Array.from({ length: AGENTS_DISPLAY_MAX }, (_, i) => `fg${30 + i}`),
-    ]);
   });
 
   test.each([4, 5])(

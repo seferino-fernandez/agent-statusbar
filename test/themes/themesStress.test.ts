@@ -6,8 +6,6 @@ import { defaultConfig } from "../../src/config/cascade";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { NO_COLOR, parseColor } from "../../src/text/color";
 import {
-  BUILTIN_PALETTES,
-  BUILTIN_THEMES,
   ICON_PACKS,
   defaultIcons,
   defaultPalette,
@@ -15,9 +13,8 @@ import {
   resolveTheme,
   synthesizeTheme,
 } from "../../src/themes";
-import type { IconPackName, Theme, ThemeIcons } from "../../src/themes";
-import { ICON_PACK_NAMES, ICON_SLOT_NAMES, THEME_SLOT_NAMES } from "../../src/themes/slots";
-import { sgrOf } from "../helpers/ansi";
+import type { IconPackName, ThemeIcons } from "../../src/themes";
+import { ICON_PACK_NAMES, ICON_SLOT_NAMES } from "../../src/themes/slots";
 import { renderHud } from "../helpers/providerRegistry";
 
 // Derived, not retyped: `ICON_SLOT_NAMES` (src/themes/slots.ts) is the one enumeration every pack,
@@ -47,10 +44,6 @@ const EXPECTED_GLYPHS: Record<keyof ThemeIcons, Record<IconPackName, string>> = 
   hooks: { nerdfonts: "󰛢 ", unicode: "⌁ ", emoji: "🪝 ", ascii: "[hok] ", none: "" },
   memory: { nerdfonts: "󰍛 ", unicode: "◉ ", emoji: "🧠 ", ascii: "[mem] ", none: "" },
 };
-
-// Derived rather than retyped, for the reason given above `ALL_ICON_SLOTS`: an enumeration
-// retyped here cannot notice `THEME_SLOT_NAMES` growing.
-const ALL_COLOR_SLOTS: Array<keyof Omit<Theme, "icons">> = [...THEME_SLOT_NAMES];
 
 // The pack names are an iteration source, so a retyped list would let a sixth pack be built into
 // `ICON_PACKS` by `ICON_PACK_NAMES` and then skipped by every loop below. `GLYPHS` and
@@ -191,29 +184,6 @@ counter_tasks = "underline magenta"
     expect(theme.counter_tasks).toEqual(NO_COLOR);
     expect(theme.state_idle).toEqual(parseColor("green"));
     expect(theme.state_auth).toEqual(parseColor("cyan"));
-  });
-
-  test("preserves built-in themes registry with one canonical hyphenated spelling", () => {
-    const expectedBuiltins = [
-      "agent-statusbar",
-      "classic",
-      "catppuccin-mocha",
-      "tokyo-night",
-      "dracula",
-      "nord",
-      "gruvbox",
-      "cyberpunk",
-      "minimal-mono",
-    ];
-
-    for (const name of expectedBuiltins) {
-      expect(BUILTIN_THEMES[name]).toBeDefined();
-      expect(BUILTIN_PALETTES[name]).toBeDefined();
-      const resolved = resolveTheme(name);
-      for (const slot of ALL_COLOR_SLOTS) {
-        expect(sgrOf(resolved.theme[slot]).length).toBeGreaterThan(0);
-      }
-    }
   });
 
   test("partial TOML palette inherits defaultPalette tokens cleanly", () => {

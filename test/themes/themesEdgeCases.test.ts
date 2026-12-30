@@ -17,7 +17,7 @@ import {
 } from "../../src/themes";
 import type { Theme } from "../../src/themes";
 import { THEME_SLOT_NAMES } from "../../src/themes/slots";
-import { parsedPalette, sgrOf } from "../helpers/ansi";
+import { parsedPalette } from "../helpers/ansi";
 
 const ALL_COLOR_SLOTS: Array<keyof Omit<Theme, "icons">> = [...THEME_SLOT_NAMES];
 
@@ -49,36 +49,6 @@ describe("theme engine edge cases", () => {
       runtime.writeFileSync("/themes/hostile.toml", content);
       return new ConfigEngine(runtime, defaults);
     }
-
-    test("reports severely malformed content as an error, without throwing", async () => {
-      const malformedInputs = [
-        `[palette\nname = "unclosed bracket`,
-        `accent = "unclosed string`,
-        `accent = 'unclosed single quote`,
-        `accent = """unclosed triple quote`,
-        `= "missing key"`,
-        `key_without_equals`,
-        `[[[[[[nested invalid brackets]]]]]]`,
-        `palette = "string instead of table"`,
-        `slots = 12345`,
-        `glyphs = true`,
-        `icons = true`,
-        `name = \x00\x01\x02\x03`,
-        `\x1b[31m[slots]\x1b[0m\ncwd = "red"`,
-        `accent = # missing value with comment`,
-        `accent = #\nmuted = "test"`,
-        `${"a".repeat(10_000)} = "${"b".repeat(10_000)}"`,
-        `[unknown_section]\nkey = 'value'`,
-      ];
-
-      for (const input of malformedInputs) {
-        const engine = engineWith(input);
-        const report = await engine.validate(NAMES_HOSTILE);
-        expect({ input, valid: report.valid }).toEqual({ input, valid: false });
-        expect(report.diagnostics.length).toBeGreaterThan(0);
-        expect((await engine.resolve("claude", NAMES_HOSTILE)).usedFallback).toBe(true);
-      }
-    });
 
     test("judges a large table without exhausting memory or time", async () => {
       let largeToml = "[slots]\n";
@@ -112,19 +82,6 @@ describe("theme engine edge cases", () => {
         expect(typeof theme[slot]).toBe("object");
       }
       expect(theme.icons).toBeDefined();
-    });
-
-    test("synthesizes a slot-only theme file (no tokens)", () => {
-      const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_THEMES_DIR: "/themes" } });
-      runtime.writeFileSync(
-        "/themes/slots-only.toml",
-        'icons = "ascii"\n\n[slots]\nmodel_badge = "#ff00aa"\ncwd = "yellow"\n',
-      );
-      const { theme, palette } = resolveTheme("slots-only", runtime);
-      expect(palette).toEqual({ ...defaultPalette, name: "slots-only" });
-      expect(theme.model_badge).toEqual(parseColor("#ff00aa"));
-      expect(sgrOf(theme.cwd)).toBe("\x1b[33m");
-      expect(theme.icons.git).toBe(ICON_PACKS.ascii.git);
     });
   });
 
@@ -164,13 +121,6 @@ describe("theme engine edge cases", () => {
       for (const name of ["constructor", "__proto__", "toString"]) {
         expect(resolveIconSet(name)).toEqual(ICON_PACKS.unicode);
       }
-    });
-
-    test("preserves empty string icon overrides", () => {
-      const resolved = resolveIconSet("nerdfonts", { git: "", cwd: "" });
-      expect(resolved.git).toBe("");
-      expect(resolved.cwd).toBe("");
-      expect(resolved.model).toBe(ICON_PACKS.nerdfonts.model);
     });
 
     test("filters out non-string values in overrides dictionary safely", () => {

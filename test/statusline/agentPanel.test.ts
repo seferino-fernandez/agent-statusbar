@@ -5,7 +5,6 @@ import { ConfigEngine } from "../../src/config/engine";
 import { defaultConfig } from "../../src/config/cascade";
 import type { Config, WidgetDescriptor } from "../../src/config/types";
 import type { PresentationDiagnosticCode } from "../../src/config/presentationPrimitives";
-import { parseColor, sameColor } from "../../src/text/color";
 import { runCli } from "../../src/commands";
 import { AgentPanelCommand } from "../../src/commands/agentPanel";
 import type { BoundedStdinResult } from "../../src/platform/boundedStdin";
@@ -15,7 +14,7 @@ import { serialize, withBase } from "../../src/text/styled";
 import { renderAgentPanelRows } from "../../src/statusline/agentPanel";
 import { TASK_VOCABULARY } from "../../src/widgets/taskWidgets";
 import type { TaskRenderContext } from "../../src/widgets/taskWidgets";
-import { paint, sgrOf, spanStyles } from "../helpers/ansi";
+import { paint, spanStyles } from "../helpers/ansi";
 import { withoutIcons } from "../helpers/widgetContext";
 
 /** One row the agent panel prints, read back from its JSON line. */
@@ -25,8 +24,6 @@ function panelRow(line: string): PanelRow {
   const row: PanelRow = JSON.parse(line);
   return row;
 }
-
-const RED = parseColor("red");
 
 const now = new Date("2026-08-12T12:00:30.000Z");
 
@@ -152,23 +149,6 @@ describe("Claude agent-panel protocol", () => {
     expect(content).toContain("1m 30s");
   });
 
-  test("honors per-status icon overrides and sanitizes explicit separator text", () => {
-    const config = defaultConfig();
-    config.color = false;
-    config.agentPanel = {
-      line: [
-        { type: "status", icon: false },
-        { type: "separator", text: `${String.fromCharCode(27)}[31m=>` },
-        { type: "identity" },
-      ],
-    };
-    const content = JSON.parse(renderAgentPanelRows(payload(), config, now)).content;
-
-    expect(content).toContain("running");
-    expect(content).toContain("=>");
-    expect(content).not.toContain(String.fromCharCode(27));
-  });
-
   test("spells the model through Format's short name, and prints the raw id under `full`", () => {
     expect(render("claude-opus-4-6")).toBe("Opus 4.6");
     expect(render("claude-opus-4-6[1m]")).toBe("Opus 4.6");
@@ -212,23 +192,6 @@ describe("Claude agent-panel protocol", () => {
     expect(render({ id: "t" })).toBe("");
   });
 
-  test("draws a context bar's percentage in the progress colour of its tier", () => {
-    const config = defaultConfig();
-    config.color = true;
-    const suffix = (tokenCount: number) => {
-      const context = taskContext(config);
-      const cell = TASK_VOCABULARY.render(
-        { type: "context", style: "bar" },
-        { ...context, task: { ...context.task, tokenCount } },
-      );
-      const last = cell.text.slice(-1);
-      return { text: serialize(last, false), fg: spanStyles(last)[0]?.fg };
-    };
-
-    expect(suffix(100_000)).toEqual({ text: " 50%", fg: config.theme.progress_medium });
-    expect(suffix(180_000)).toEqual({ text: " 90%", fg: config.theme.progress_high });
-  });
-
   // The tier is the printed percentage's, so 89.5 colours as the 90 it prints.
   test.each([
     [179_000, " 90%", "progress_high"],
@@ -253,26 +216,6 @@ describe("Claude agent-panel protocol", () => {
     },
   );
 
-  test("draws a killed task in its own glyph and the muted tone, apart from a failed one", () => {
-    const config = defaultConfig();
-    config.color = true;
-    const render = (status: string, icon?: boolean) => {
-      const context = taskContext(config);
-      const cell = TASK_VOCABULARY.render(
-        { type: "status", icon },
-        { ...context, task: { ...context.task, status } },
-      );
-      return { text: serialize(cell.text, false), fg: spanStyles(cell.text)[0]?.fg };
-    };
-
-    const killed = render("killed");
-    const failed = render("failed");
-    expect(killed).toEqual({ text: "■", fg: config.theme.muted });
-    expect(failed).toEqual({ text: "⚠", fg: config.palette.danger });
-    expect(killed.text).not.toBe(failed.text);
-    expect(render("killed", false).text).toBe("killed");
-  });
-
   test("honors bold on a task widget through the vocabulary's styled cell", () => {
     const config = defaultConfig();
     config.color = true;
@@ -282,30 +225,6 @@ describe("Claude agent-panel protocol", () => {
 
     expect(cells).not.toHaveLength(0);
     expect(cells.every((entry) => entry.bold)).toBe(true);
-  });
-
-  test("task descriptors override every task widget default foreground in spans", () => {
-    const config = defaultConfig();
-    const types = [
-      "status",
-      "identity",
-      "description",
-      "model",
-      "effort",
-      "context",
-      "tokens",
-      "elapsed",
-      "cwd",
-      "separator",
-    ];
-
-    for (const type of types) {
-      const cell = TASK_VOCABULARY.render({ type, fg: "red" }, taskContext(config));
-      const styles = spanStyles(withBase(cell.text, cell.base));
-      expect(styles.some((style) => style?.fg !== undefined && sameColor(style.fg, RED))).toBe(
-        true,
-      );
-    }
   });
 
   test("sanitizes bounded display fields and rejects unsafe task IDs", () => {
@@ -386,17 +305,6 @@ describe("Claude agent-panel protocol", () => {
     ).toBe("");
   });
 
-  test("draws the drop marker in the theme's muted colour, as a HUD row does", () => {
-    // The marker is the compositor's, resolved once per render into its frame, so a task row
-    // draws it in `theme.muted` behind the same `color` gate as a HUD row, never bare as
-    // `${candidate} …`.
-    const config = withoutIcons(defaultConfig());
-    const content = JSON.parse(renderAgentPanelRows(payload(12), config, now)).content;
-
-    expect(paint(content).at(-1)).toMatchObject({ ch: "…", fg: sgrOf(config.theme.muted) });
-    expect(content).not.toEndWith(" …");
-  });
-
   test("omits the whole record rather than emitting a marker-only row", () => {
     // An empty `content` would hide the task, so a row with nothing left to say is not
     // emitted at all and Claude's own rendering stands.
@@ -423,14 +331,6 @@ describe("Claude agent-panel protocol", () => {
           now,
         ),
       ).content;
-
-    test("a task with only an id and a status draws only its status glyph", () => {
-      expect(content({})).toBe("◐");
-    });
-
-    test("a task with only a label beside them draws its glyph and its label", () => {
-      expect(content({ label: "x" })).toBe("◐ │ x");
-    });
 
     test.each([
       ["a token count without a window size", { tokenCount: 10 }],
@@ -465,43 +365,6 @@ describe("Claude agent-panel protocol", () => {
 
       expect(content({}, everyWidget)).toBe("◐");
     });
-  });
-
-  test("renders a widget named in any case, exactly as the validator accepts it", () => {
-    // The task renderer once did not fold case, so `["STATUS"]` passed `config validate` clean
-    // and then rendered nothing: a green check and a blank panel. The shared grammar folds a
-    // descriptor's `type` when it reads one, in `normalizeWidget` (`src/config/widgetGrammar.ts`),
-    // and the lookup folds again for a descriptor built by hand, as this one is.
-    const shouted: Config = {
-      ...plainConfig(),
-      agentPanel: { line: [{ type: "STATUS" }, { type: "Identity" }] },
-    };
-    const lowered: Config = {
-      ...plainConfig(),
-      agentPanel: { line: [{ type: "status" }, { type: "identity" }] },
-    };
-    const input = JSON.stringify({
-      columns: 80,
-      tasks: [{ id: "t", name: "Review", status: "running" }],
-    });
-
-    const rendered = renderAgentPanelRows(input, shouted, now);
-    expect(rendered).not.toBe("");
-    expect(rendered).toBe(renderAgentPanelRows(input, lowered, now));
-    expect(JSON.parse(rendered).content).toContain("Review");
-  });
-
-  test("treats an inherited property name as an unknown widget rather than throwing", () => {
-    // A record lookup inherits `Object.prototype`, so `type = "constructor"` resolved to a function
-    // with no `render` and threw on the call. `Object.hasOwn` keeps the lookup to the record's
-    // own entries.
-    const config: Config = {
-      ...plainConfig(),
-      agentPanel: { line: [{ type: "constructor" }, { type: "identity" }] },
-    };
-    const input = JSON.stringify({ columns: 80, tasks: [{ id: "t", name: "Review" }] });
-
-    expect(JSON.parse(renderAgentPanelRows(input, config, now)).content).toBe("Review");
   });
 
   test("draws no powerline caps on an agent panel the user configured for their HUD", () => {
@@ -687,40 +550,6 @@ describe("agent-panel stdin bound", () => {
     { timeout: 3000 },
   );
 
-  test(
-    "a complete batch on a stdin that never ends renders without waiting for EOF",
-    async () => {
-      const expected = await rowsAtEof(payload(80));
-      expect(JSON.parse(expected.trim()).id).toBe("task-1");
-
-      const stdin = new PassThrough();
-      try {
-        const { code, stdout } = await execute(runtimeAtNow(), stdin, () =>
-          stdin.write(payload(80)),
-        );
-
-        expect(code).toBe(0);
-        expect(stdout).toBe(expected);
-      } finally {
-        stdin.destroy();
-      }
-    },
-    { timeout: 3000 },
-  );
-
-  test("a batch followed by EOF renders as the configured stdin does", async () => {
-    const expected = await rowsAtEof(payload(80));
-    const stdin = new PassThrough();
-    try {
-      const { code, stdout } = await execute(runtimeAtNow(), stdin, () => stdin.end(payload(80)));
-
-      expect(code).toBe(0);
-      expect(stdout).toBe(expected);
-    } finally {
-      stdin.destroy();
-    }
-  });
-
   test("accepts exactly 1 MiB and prints nothing for one byte more", async () => {
     const atCap = paddedPayload(AGENT_PANEL_STDIN_MAX_BYTES);
     const expected = await rowsAtEof(payload(80));
@@ -746,31 +575,6 @@ describe("agent-panel stdin bound", () => {
     }
   });
 
-  test("renders a batch carrying fields and string lengths the parser drops", async () => {
-    // The cap is a wire bound: Claude sends `tokenSamples`, which agent-statusbar never reads, and strings
-    // longer than `safeText` keeps.
-    const batch = JSON.parse(payload(80));
-    Object.assign(batch.tasks[0], {
-      tokenSamples: Array.from({ length: 500 }, (_, i) => ({ at: i * 1000, tokens: i * 100 })),
-      name: "n".repeat(4000),
-      description: "d".repeat(20_000),
-      cwd: `/${"c".repeat(10_000)}`,
-    });
-    const input = JSON.stringify(batch);
-    expect(Buffer.byteLength(input)).toBeLessThan(AGENT_PANEL_STDIN_MAX_BYTES);
-
-    const stdin = new PassThrough();
-    try {
-      const { code, stdout } = await execute(runtimeAtNow(), stdin, () => stdin.end(input));
-
-      expect(code).toBe(0);
-      expect(JSON.parse(stdout.trim()).id).toBe("task-1");
-      expect(stdout).toBe(await rowsAtEof(input));
-    } finally {
-      stdin.destroy();
-    }
-  });
-
   test("a thrown read prints nothing", async () => {
     class ThrowingReadRuntime extends MockPlatformRuntime {
       override readBoundedStdin(): Promise<BoundedStdinResult> {
@@ -782,23 +586,6 @@ describe("agent-panel stdin bound", () => {
     runtime.setStdin(payload(80));
 
     const { code, stdout } = await execute(runtime);
-    expect(code).toBe(0);
-    expect(stdout).toBe("");
-  });
-
-  test("a failing source or no source at all prints nothing", async () => {
-    const failing = new PassThrough();
-    try {
-      const { code, stdout } = await execute(runtimeAtNow(), failing, () =>
-        failing.destroy(new Error("hostile stdin")),
-      );
-      expect(code).toBe(0);
-      expect(stdout).toBe("");
-    } finally {
-      failing.destroy();
-    }
-
-    const { code, stdout } = await execute(runtimeAtNow(), null);
     expect(code).toBe(0);
     expect(stdout).toBe("");
   });

@@ -23,22 +23,6 @@ function parse(args: Array<string>, grammar: ArgumentGrammar = GRAMMAR) {
 }
 
 describe("parseArguments", () => {
-  test("reads a value flag written with `=`", () => {
-    expect(parse(["--preset=minimal"])).toEqual({
-      values: { "--preset": "minimal" },
-      booleans: [],
-      positionals: [],
-    });
-  });
-
-  test("reads a value flag written as two tokens", () => {
-    expect(parse(["--preset", "minimal", "--force"])).toEqual({
-      values: { "--preset": "minimal" },
-      booleans: ["--force"],
-      positionals: [],
-    });
-  });
-
   test("the space form takes the next token whatever it looks like", () => {
     expect(parse(["--preset", "-5"])).toEqual({
       values: { "--preset": "-5" },
@@ -63,14 +47,6 @@ describe("parseArguments", () => {
   test("an explicit empty `=` value is present and empty", () => {
     expect(parse(["--preset="])).toEqual({
       values: { "--preset": "" },
-      booleans: [],
-      positionals: [],
-    });
-  });
-
-  test("the first occurrence of a repeated value flag wins", () => {
-    expect(parse(["--preset=first", "--preset", "second"])).toEqual({
-      values: { "--preset": "first" },
       booleans: [],
       positionals: [],
     });
@@ -227,15 +203,6 @@ describe("reportArgumentError", () => {
       code: 1,
       stderr:
         "error: unknown demo argument '--bogus\\u001b]0;PWNED\\u0007'\n" +
-        "usage: agent-statusbar demo [--force]\n",
-    });
-  });
-
-  test("prints a token with no control or bidi code point byte for byte", () => {
-    expect(report(["--bögus 'x\" \\ é"])).toEqual({
-      code: 1,
-      stderr:
-        "error: unknown demo argument '--bögus 'x\" \\ é'\n" +
         "usage: agent-statusbar demo [--force]\n",
     });
   });

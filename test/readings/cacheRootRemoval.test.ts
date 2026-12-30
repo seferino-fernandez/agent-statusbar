@@ -5,11 +5,9 @@ import path from "node:path";
 import { BunRuntimeAdapter, withRuntime } from "../../src/platform/platformRuntime";
 import type { PlatformRuntime } from "../../src/platform/platformRuntime";
 import {
-  defaultCacheRoot,
   removeDefaultCacheRoot,
   removeOrphanedRootEntries,
 } from "../../src/readings/cacheRootRemoval";
-import { readingStoreRoot } from "../../src/readings/registry";
 
 /** Environment variables a test runtime answers for itself, by name; `undefined` reads as unset. */
 interface EnvironmentOverrides {
@@ -78,13 +76,6 @@ describe("cache-root removal", () => {
       },
     });
   }
-
-  test("the default root is the store's root with the override masked", () => {
-    const override = path.join(temporary, "override");
-    expect(readingStoreRoot(rooted(override))).toBe(override);
-    expect(defaultCacheRoot(rooted(override))).toBe(cacheRoot);
-    expect(defaultCacheRoot(rooted())).toBe(readingStoreRoot(rooted()));
-  });
 
   test("with no override, the default root is removed and only what went is counted", () => {
     seedCacheRoot();

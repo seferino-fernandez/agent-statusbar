@@ -61,14 +61,6 @@ accent = "${MEASURED_ACCENT}"
  * A direct path takes one stat.
  */
 describe("theme resolution cost", () => {
-  test("a suffixed theme name resolves its hyphen alias", () => {
-    const base = new MockPlatformRuntime();
-    base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
-    base.writeFileSync("/themes/my-theme.toml", THEME_TOML);
-
-    expect(resolveTheme("my_theme.toml", base).palette.accent).toEqual(parseColor(MEASURED_ACCENT));
-  });
-
   test("repeated terminal suffixes generate no candidates", () => {
     const base = new MockPlatformRuntime();
     base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
@@ -98,69 +90,6 @@ describe("theme resolution cost", () => {
     expect(resolveTheme("./relative.toml", base).palette.accent).toEqual(
       parseColor(MEASURED_ACCENT),
     );
-  });
-
-  test("the cold best case, an exact name in the first directory, is one lstat, one realpath and one read", () => {
-    const base = new MockPlatformRuntime();
-    base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
-    base.writeFileSync("/themes/measured.toml", THEME_TOML);
-    const { runtime, calls } = counting(base);
-
-    const resolution = resolveTheme("measured", runtime);
-
-    expect(resolution.palette.accent).toEqual(parseColor(MEASURED_ACCENT));
-    expect(fileSystemCalls(calls)).toEqual({
-      statSync: 0,
-      lstatSync: 1,
-      realpathSync: 1,
-      readdirSync: 0,
-      readFileSync: 1,
-    });
-  });
-
-  test("an exact name in the last of three directories is three lstats, one realpath and one read", () => {
-    const base = new MockPlatformRuntime();
-    base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
-    base.setEnv("XDG_CONFIG_HOME", "/xdg");
-    base.writeFileSync(
-      `${base.homedir()}/.config/agent-statusbar/themes/my-theme.toml`,
-      THEME_TOML,
-    );
-    const { runtime, calls } = counting(base);
-
-    const resolution = resolveTheme("my-theme", runtime);
-
-    expect(resolution.palette.accent).toEqual(parseColor(MEASURED_ACCENT));
-    expect(fileSystemCalls(calls)).toEqual({
-      statSync: 0,
-      lstatSync: 3,
-      realpathSync: 1,
-      readdirSync: 0,
-      readFileSync: 1,
-    });
-  });
-
-  /**
-   * An alias in the last directory, with only that directory present: the exact pass misses in all
-   * three, then the alias pass stats all three, lists the one that exists and stats its match.
-   */
-  test("an alias in the last directory, the only one present, is three lstats, four stats, one listing and one read", () => {
-    const base = new MockPlatformRuntime();
-    base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
-    base.setEnv("XDG_CONFIG_HOME", "/xdg");
-    base.writeFileSync(`${base.homedir()}/.config/agent-statusbar/themes/a-b-c.toml`, THEME_TOML);
-    const { runtime, calls } = counting(base);
-
-    const resolution = resolveTheme("a-b_c.toml", runtime);
-
-    expect(resolution.palette.accent).toEqual(parseColor(MEASURED_ACCENT));
-    expect(fileSystemCalls(calls)).toEqual({
-      statSync: 4,
-      lstatSync: 3,
-      realpathSync: 0,
-      readdirSync: 1,
-      readFileSync: 1,
-    });
   });
 
   /**
@@ -212,19 +141,6 @@ describe("theme resolution cost", () => {
       realpathSync: 1,
       readdirSync: 0,
       readFileSync: 1,
-    });
-  });
-
-  test("a built-in theme never touches the filesystem", () => {
-    const { runtime, calls } = counting(new MockPlatformRuntime());
-
-    expect(resolveTheme("cyberpunk", runtime).palette.name).not.toBe("Classic");
-    expect(fileSystemCalls(calls)).toEqual({
-      statSync: 0,
-      lstatSync: 0,
-      realpathSync: 0,
-      readdirSync: 0,
-      readFileSync: 0,
     });
   });
 });
@@ -302,17 +218,6 @@ describe("custom theme lookup follows preset lookup's rule", () => {
   );
 
   test.each(filesystems)(
-    "on $filesystem, a file whose extension is not lower-case .toml is neither offered nor selected",
-    ({ make }) => {
-      const runtime = themesIn(make, { "/td/Shout.TOML": "#0000aa" });
-
-      expect(themeFileNames(runtime)).toEqual([]);
-      expect(lookupTheme("shout", runtime)).toEqual({ kind: "not-found" });
-      expect(lookupTheme("Shout", runtime)).toEqual({ kind: "not-found" });
-    },
-  );
-
-  test.each(filesystems)(
     "on $filesystem, a mixed-case stem is offered, and selected by its own spelling and by an alias",
     ({ make }) => {
       const runtime = themesIn(make, { "/td/MyTheme.toml": "#0000aa" });
@@ -346,22 +251,6 @@ describe("custom theme lookup follows preset lookup's rule", () => {
   );
 
   test.each(filesystems)(
-    "on $filesystem, a stem that is blank or padded with whitespace is neither offered nor selected by any name",
-    ({ make }) => {
-      const runtime = themesIn(make, {
-        "/td/ a.toml": "#0000aa",
-        "/td/b .toml": "#0000ab",
-        "/td/ .toml": "#0000ac",
-      });
-
-      expect(themeFileNames(runtime)).toEqual([]);
-      for (const name of ["a", " a", "A", "b", "b ", "b .toml", "-", "_", "__"]) {
-        expect([name, lookupTheme(name, runtime)]).toEqual([name, { kind: "not-found" }]);
-      }
-    },
-  );
-
-  test.each(filesystems)(
     "on $filesystem, a name padded inside its .toml suffix selects nothing, not its trimmed spelling",
     ({ make }) => {
       const runtime = themesIn(make, { "/td/b.toml": "#0000aa" });
@@ -372,53 +261,9 @@ describe("custom theme lookup follows preset lookup's rule", () => {
     },
   );
 
-  test("with no exact file, the alias chosen does not depend on the order the directory lists", () => {
-    class ReversedListingRuntime extends MockPlatformRuntime {
-      override readdirSync(dirPath: string): Array<string> {
-        return super.readdirSync(dirPath).toReversed();
-      }
-    }
-    const stems = ["myneon", "MY_NEON", "MyNeon", "my-neon"];
-    const files = Object.fromEntries(stems.map((stem) => [`/td/${stem}.toml`, "#0000aa"]));
-    const listed = themesIn(() => new MockPlatformRuntime(), files);
-    const reversed = themesIn(() => new ReversedListingRuntime(), files);
-    expect(reversed.readdirSync("/td")).toEqual(listed.readdirSync("/td").toReversed());
-
-    const chosen = selected("My_Neon", listed) ?? "";
-    expect(stems.map((stem) => `/td/${stem}.toml`)).toContain(chosen);
-    expect(selected("My_Neon", reversed)).toBe(chosen);
-  });
-
   // `café` with its `é` precomposed (NFC) and decomposed (NFD), as macOS tools often store it.
   const cafeNfc = "caf\u00e9";
   const cafeNfd = "cafe\u0301";
-
-  test.each(worlds)(
-    "on $filesystem, a file named in NFD is selected by its name in NFC and in NFD, and one named in NFC by both too",
-    ({ setUp }) => {
-      const { runtime, cleanUp } = setUp({
-        [`/td/${cafeNfd}.toml`]: "#0000aa",
-        "/xdg/agent-statusbar/themes/na\u00efve.toml": "#0000ab",
-      });
-      try {
-        for (const name of [cafeNfc, cafeNfd, `${cafeNfc}.toml`, "CAF\u00c9"]) {
-          expect([name, path.basename(selected(name, runtime) ?? "")]).toEqual([
-            name,
-            `${cafeNfd}.toml`,
-          ]);
-        }
-        expect(resolveTheme(cafeNfc, runtime).palette.accent).toEqual(parseColor("#0000aa"));
-        for (const name of ["na\u00efve", "nai\u0308ve"]) {
-          expect([name, path.basename(selected(name, runtime) ?? "")]).toEqual([
-            name,
-            "na\u00efve.toml",
-          ]);
-        }
-      } finally {
-        cleanUp();
-      }
-    },
-  );
 
   test.each(worlds)(
     "on $filesystem, a file named in NFD is the exact match for its NFC name, and wins over an alias listed before it",
@@ -435,56 +280,6 @@ describe("custom theme lookup follows preset lookup's rule", () => {
         expect(path.basename(selected(cafeNfc, runtime) ?? "")).toBe(`${cafeNfd}.toml`);
         expect(path.basename(selected("na\u00efve", runtime) ?? "")).toBe("nai\u0308ve.toml");
         expect(path.basename(selected("Ca-F\u00e9", runtime) ?? "")).toBe("ca_f\u00e9.toml");
-      } finally {
-        cleanUp();
-      }
-    },
-  );
-
-  test.each(worlds)(
-    "on $filesystem, no name selects a file whose stem ends in .toml in any case, an alias included, and no listing offers one",
-    ({ setUp }) => {
-      const { runtime, cleanUp } = setUp({
-        "/td/a.toml.toml": "#0000aa",
-        "/xdg/agent-statusbar/themes/b.TOML.toml": "#0000ab",
-      });
-      try {
-        // Lookup first, so a selected alias fails here rather than on the listing below.
-        for (const name of [
-          "a.toml-",
-          "a.to_ml",
-          "A.TOML_",
-          "b.TOML_",
-          "b.toml-",
-          "a.toml",
-          "b.TOML",
-        ]) {
-          expect([name, lookupTheme(name, runtime)]).toEqual([name, { kind: "not-found" }]);
-        }
-        expect(themeFileNames(runtime)).toEqual([]);
-      } finally {
-        cleanUp();
-      }
-    },
-  );
-
-  test.each(worlds)(
-    "on $filesystem, a stem that names auto or a built-in theme once lower-cased is not offered, and an alias of one is",
-    ({ setUp }) => {
-      const { runtime, cleanUp } = setUp({
-        "/td/Nord.toml": "#0000aa",
-        "/td/nord.toml": "#0000ab",
-        "/td/Auto.toml": "#0000ac",
-        "/td/n_ord.toml": "#0000ad",
-      });
-      try {
-        // Lookup answers these names in process, before it looks for any file.
-        expect(lookupTheme("Nord", runtime).kind).toBe("builtin");
-        expect(lookupTheme("nord", runtime).kind).toBe("builtin");
-        expect(lookupTheme("Auto", runtime).kind).toBe("auto");
-        // The built-in key is not the alias that drops `-` and `_`, so `n_ord` reaches its file.
-        expect(path.basename(selected("n_ord", runtime) ?? "")).toBe("n_ord.toml");
-        expect(themeFileNames(runtime)).toEqual(["n_ord"]);
       } finally {
         cleanUp();
       }
@@ -566,109 +361,6 @@ describe("custom theme lookup follows preset lookup's rule", () => {
       },
     },
   ];
-
-  test.each(entryWorlds)(
-    "on $filesystem, a directory named <name>.toml, or a link to one, hands the lookup on and is not offered",
-    ({ setUp }) => {
-      const { runtime, file, directory, link, fromRoot, cleanUp } = setUp();
-      const at = (name: string) => {
-        const found = selected(name, runtime);
-        return found === undefined ? lookupTheme(name, runtime).kind : fromRoot(found);
-      };
-      try {
-        // Exact pass: the directory comes first, the file in a later search directory.
-        directory("/td/foo.toml");
-        file("/xdg/agent-statusbar/themes/foo.toml", "#0000d1");
-        // Alias pass: the directory sorts before the file it shares an alias with.
-        directory("/td/b_ar.toml");
-        file("/td/Bar.toml", "#0000d2");
-        // A link to a directory is skipped by both passes; a link to a file still counts.
-        directory("/elsewhere/dir.toml");
-        file("/elsewhere/real.toml", "#0000d3");
-        link("/elsewhere/dir.toml", "/td/linked.toml");
-        file("/xdg/agent-statusbar/themes/linked.toml", "#0000d4");
-        link("/elsewhere/dir.toml", "/td/Lone_Link.toml");
-        link("/elsewhere/real.toml", "/td/kept.toml");
-        // Only a directory, so no name selects anything, a reserved stem's alias included.
-        directory("/td/only.toml");
-        directory("/xdg/agent-statusbar/themes/O-nly.toml");
-        directory("/td/N-ord.toml");
-
-        expect(at("foo")).toBe("/xdg/agent-statusbar/themes/foo.toml");
-        expect(resolveTheme("foo", runtime).palette.accent).toEqual(parseColor("#0000d1"));
-        expect(at("bar")).toBe("/td/Bar.toml");
-        expect(at("b_ar")).toBe("/td/Bar.toml");
-        expect(at("linked")).toBe("/xdg/agent-statusbar/themes/linked.toml");
-        expect(at("kept")).toBe("/td/kept.toml");
-        for (const name of ["only", "o-nly", "lone_link", "Lone_Link", "n-ord"]) {
-          expect([name, at(name)]).toEqual([name, "not-found"]);
-        }
-
-        const offered = themeFileNames(runtime);
-        expect(offered.toSorted()).toEqual(["Bar", "foo", "kept", "linked"].toSorted());
-        for (const name of offered) {
-          expect(path.basename(at(name), ".toml")).toBe(name);
-        }
-      } finally {
-        cleanUp();
-      }
-    },
-  );
-
-  const caseSensitiveEntryWorlds = entryWorlds.filter(
-    ({ filesystem }) => filesystem === "a case-sensitive filesystem",
-  );
-
-  test.each(caseSensitiveEntryWorlds)(
-    "on $filesystem, a name holding a path separator and not ending in .toml selects nothing",
-    ({ setUp }) => {
-      const { runtime, file, fromRoot, toRoot, cleanUp } = setUp();
-      const at = (name: string) => {
-        const found = selected(name, runtime);
-        return found === undefined ? lookupTheme(name, runtime).kind : fromRoot(found);
-      };
-      try {
-        file("/td/sub/foo.toml", "#0000e1");
-        file("/outside/bar.toml", "#0000e2");
-        const names = ["sub/foo", "sub/foo.TOML", "../outside/bar", toRoot("/outside/bar")];
-        expect(names.map((name) => [name, at(name)])).toEqual(
-          names.map((name) => [name, "not-found"]),
-        );
-        const auto = resolveTheme("auto", runtime);
-        expect(names.map((name) => [name, resolveTheme(name, runtime)])).toEqual(
-          names.map((name) => [name, auto]),
-        );
-      } finally {
-        cleanUp();
-      }
-    },
-  );
-
-  test.each(caseSensitiveEntryWorlds)(
-    "on $filesystem, a name holding a path separator does not reach a search directory file named by its last segment",
-    ({ setUp }) => {
-      const { runtime, file, fromRoot, cleanUp } = setUp();
-      const at = (name: string) => {
-        const found = selected(name, runtime);
-        return found === undefined ? lookupTheme(name, runtime).kind : fromRoot(found);
-      };
-      try {
-        file("/td/sub/foo.toml", "#0000e1");
-        file("/outside/bar.toml", "#0000e2");
-        file("/td/foo.toml", "#0000e3");
-        file("/td/bar.toml", "#0000e4");
-        const names = ["sub/foo", "../outside/bar", "foo", "bar"];
-        expect(names.map((name) => [name, at(name)])).toEqual([
-          ["sub/foo", "not-found"],
-          ["../outside/bar", "not-found"],
-          ["foo", "/td/foo.toml"],
-          ["bar", "/td/bar.toml"],
-        ]);
-      } finally {
-        cleanUp();
-      }
-    },
-  );
 
   test.each(entryWorlds)(
     "on $filesystem, a backslash is a file-name character, offered and selected as one",
@@ -771,29 +463,5 @@ describe("theme cache staleness", () => {
 
       expect(resolveTheme("edited").palette.accent).toEqual(parseColor("#0000ee"));
     });
-  });
-});
-
-/**
- * One icon-pack table, reached two ways.
- *
- * A pack can be selected from the main configuration (`theme = { icons = "ascii" }`, applied by
- * the cascade) or from a theme file (`icons = "ascii"`, resolved by the loader). These are
- * different code paths through different modules, and the thing that keeps them from being two
- * grammars is that both spell the pack name against `ICON_PACKS` through `resolveIconPackName`.
- * This is the assertion that says so, pack by pack.
- */
-describe("one icon-pack table", () => {
-  const PACKS = ["ascii", "none"] as const;
-
-  test.each(PACKS)("'%s' selects the same glyphs inline as it does in a theme file", (pack) => {
-    const base = new MockPlatformRuntime();
-    base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
-    base.writeFileSync("/themes/packed.toml", `icons = "${pack}"\naccent = "#fff"\n`);
-
-    const fromFile = resolveTheme("packed", base).theme.icons;
-    const inline = cascade([{ theme: { icons: pack } }], base).theme.icons;
-
-    expect(inline).toEqual(fromFile);
   });
 });

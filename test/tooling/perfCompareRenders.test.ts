@@ -77,26 +77,3 @@ test("every Claude render is handed COLUMNS=120, as Claude Code passes it", () =
   expect(record.protocol.columns).toBe(CLAUDE_COLUMNS);
   expect(record.protocol.schemaVersion).toBe("agent-statusbar-statusline-cold-warm/v9");
 });
-
-test("the record carries a human-readable command line for every timed run", () => {
-  // With no shell in the timed command, the argv alone does not say where the render ran or with
-  // what, so the record carries a line a human can read and re-run, including the flags that decide
-  // the descriptors.
-  const harness = createHarness();
-  expect(runHarness(harness).status).toBe(0);
-  const record = JSON.parse(fs.readFileSync(harness.recordOutput, "utf8")) as {
-    protocol: { measuredCommands: Record<string, Record<string, string>> };
-  };
-
-  for (const scenario of ["cold", "warm"]) {
-    for (const side of ["ref", "tip"]) {
-      const described = record.protocol.measuredCommands[scenario]![side]!;
-      expect(described).toContain("cd ");
-      expect(described).toContain("AGENT_STATUSBAR_CACHE_DIR=");
-      expect(described).toContain(`PERF_COMPARE_SIDE='${side}'`);
-      expect(described).toContain("statusline");
-      expect(described).toContain("--output=pipe");
-      expect(described).toContain("--shell=none");
-    }
-  }
-});

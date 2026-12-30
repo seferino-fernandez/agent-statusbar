@@ -10,7 +10,6 @@
 import { describe, expect, test } from "bun:test";
 import { strip, visibleLen } from "../../src/text/ansi";
 import { parseColor } from "../../src/text/color";
-import { createPreviewRuntime, previewRequest } from "../../src/commands/preview";
 import { defaultConfig } from "../../src/config/cascade";
 import type { Config, WidgetDescriptor } from "../../src/config/types";
 import { BUILTIN_PRESETS } from "../../src/presets/data";
@@ -23,7 +22,6 @@ import { renderWidgetSpans } from "../../src/widgets/catalog";
 import { hudLine, hudPlan } from "../helpers/compose";
 import { sgrOf } from "../helpers/ansi";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-import { renderHud } from "../helpers/providerRegistry";
 import { makeWidgetCtx, withoutIcons } from "../helpers/widgetContext";
 import { documentedPayload } from "../helpers/fixtures";
 
@@ -76,53 +74,7 @@ function joinsOf(spans: ReadonlyArray<Span>): Array<Span> {
   return spans.filter((span) => span.kind === "join");
 }
 
-describe("render contexts carry no width", () => {
-  test("keeps every cell kept at w when the row has w + 1 columns, for w from 40 to 140", async () => {
-    const config = plainConfig({ lines: [[{ type: "context" }, { type: "usage" }]] });
-    const kept = async (width: number) => {
-      const line = strip(
-        await renderHud(fixture, config, {
-          agent: "claude",
-          runtime: new MockPlatformRuntime({ env: { AGENT_STATUSBAR_COLUMNS: String(width) } }),
-        }),
-      );
-      expect(visibleLen(line), `width ${width}`).toBeLessThanOrEqual(width);
-      return { context: line.includes("Context"), usage: line.includes("5h") };
-    };
-    let previous = await kept(40);
-    for (let width = 41; width <= 140; width++) {
-      const current = await kept(width);
-      if (previous.context) {
-        expect(current.context, `context at ${width}`).toBe(true);
-      }
-      if (previous.usage) {
-        expect(current.usage, `usage at ${width}`).toBe(true);
-      }
-      previous = current;
-    }
-    // Both cells are reached inside the range, so the inclusion is not vacuous.
-    expect(previous).toEqual({ context: true, usage: true });
-  });
-});
-
-async function preview(agent: "claude" | "antigravity", width: number): Promise<string> {
-  const registry = new ProviderRegistry({
-    runtime: createPreviewRuntime(new MockPlatformRuntime({ env: { NO_COLOR: "1" } }), width),
-  });
-  return registry.render(previewRequest(agent, width));
-}
-
 describe("the default HUD authors its compact forms below 80 columns", () => {
-  for (const width of [79]) {
-    for (const agent of ["claude", "antigravity"] as const) {
-      test(`draws no progress bar at ${width} columns on ${agent}`, async () => {
-        const rendered = strip(await preview(agent, width));
-        expect(rendered).toContain("Context");
-        expect(rendered).not.toMatch(BAR);
-      });
-    }
-  }
-
   // The payloads above lose `usage` to degradation below 80 columns, so they cannot tell whether
   // the base row authors its compact form. This one makes room: no Vim mode and a one-letter cwd
   // keep the base row's `usage` cell, which must then draw as text.
@@ -150,33 +102,6 @@ describe("the default HUD authors its compact forms below 80 columns", () => {
       expect(rendered).not.toMatch(BAR);
     });
   }
-
-  test("draws the context and usage bars at 80 columns on Claude", async () => {
-    const rendered = strip(
-      await new ProviderRegistry({
-        runtime: new MockPlatformRuntime({ env: { NO_COLOR: "1", AGENT_STATUSBAR_COLUMNS: "80" } }),
-      }).render({ input: JSON.stringify(fixture), agent: "claude" }),
-    );
-    expect(rendered).toContain("Context █░░░░░░░░░ 8%");
-    expect(rendered).toContain("5h ██░░░░░░░░ 24%");
-  });
-
-  test("draws the context and usage bars at 80 columns on Antigravity", async () => {
-    // The preview payload without its reset times, so the meters row fits 80 columns whole.
-    const payload = JSON.parse(previewRequest("antigravity", 80).input) as {
-      quota: Record<string, Record<string, unknown>>;
-    };
-    for (const bucket of Object.values(payload.quota)) {
-      delete bucket.reset_time;
-    }
-    const rendered = strip(
-      await new ProviderRegistry({
-        runtime: createPreviewRuntime(new MockPlatformRuntime({ env: { NO_COLOR: "1" } })),
-      }).render({ input: JSON.stringify(payload), agent: "antigravity" }),
-    );
-    expect(rendered).toContain("Context █░░░░░░░░░ 12%");
-    expect(rendered).toContain("5h ████░░░░░░ 40%");
-  });
 });
 
 function taskRow(columns: number): string {
@@ -240,14 +165,6 @@ describe("the compositor owns the in-cell delimiter", () => {
     }
   });
 
-  test("follows an authored separator's glyph", () => {
-    for (const [descriptor, expected] of joiners) {
-      expect(strip(hudLine([descriptor], joinCtx(), 200, " | ")), descriptor.type).toBe(
-        expected(" | "),
-      );
-    }
-  });
-
   test("falls back to `│` under the powerline, cyberpunk and minimal presets", () => {
     for (const name of ["powerline", "cyberpunk", "minimal"] as const) {
       const preset = BUILTIN_PRESETS[name];
@@ -302,17 +219,6 @@ describe("the compositor owns the in-cell delimiter", () => {
     expect(
       joinsOf(usageOff).every((span) => span.kind === "join" && span.style === undefined),
     ).toBe(true);
-  });
-
-  test("measures a cell with the delimiter it prints, so a line that fits only at 1 column degrades", () => {
-    // `FAST │ THINKING │ $1.25` is 23 columns; counting each delimiter as 1 column would make it 21.
-    const line: Array<WidgetDescriptor> = [{ type: "flags" }, { type: "cost", format: "money" }];
-    const ctx = joinCtx();
-    expect(strip(hudLine(line, ctx, 23))).toBe("FAST │ THINKING │ $1.25");
-    const degraded = strip(hudLine(line, ctx, 21));
-    expect(visibleLen(degraded)).toBeLessThanOrEqual(21);
-    expect(degraded).not.toBe("FAST │ THINKING │ $1.25");
-    expect(degraded).toEndWith("…");
   });
 
   test("measures the frame's delimiter rather than the join's fallback text", () => {

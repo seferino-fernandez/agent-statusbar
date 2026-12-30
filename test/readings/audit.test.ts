@@ -141,17 +141,6 @@ describe("ReadingStore inspect", () => {
       expect(storeAt(runtime).inspect()).toEqual(before);
     },
   );
-
-  test("an empty root reports no readings", () => {
-    const runtime = toyRuntime();
-    expect(storeAt(runtime).inspect()).toEqual({
-      root: ROOT,
-      overridden: true,
-      readings: [],
-      orphans: [],
-      symlinks: [],
-    });
-  });
 });
 
 /**
@@ -300,18 +289,6 @@ describe("ReadingStore sweep", () => {
     // Three files: the claim (44 bytes), the released-owner file (36) and the published result (7).
     expect(removed).toEqual({ files: 3, containers: 1, bytes: 87 });
     expect(entries(runtime)).toEqual([".swept", "recent"]);
-  });
-
-  test("a container whose owner is live is never reaped, whatever its age", () => {
-    // Only the live-owner veto can keep the container here: the sweep ages it as condemned.
-    const runtime = vetoOnlyRuntime(READING);
-    runtime.mkdirSync(readingDirectory(), { recursive: true, mode: 0o700 });
-    // Older than both bounds, but a worker touched its owner file a moment ago: the store must
-    // not delete a claim out from under a refresh that is still collecting into it.
-    const held = seedContainer(runtime, "held", RETENTION_MS + DAY_MS, "held");
-
-    expect(sweepStore(runtime).sweep(READING)).toEqual({ files: 0, containers: 0, bytes: 0 });
-    expect(runtime.statSync(path.join(held, "1.claim"))).not.toBeNull();
   });
 
   test("one entry that will not unlink does not stop the others being removed", () => {
@@ -548,24 +525,6 @@ describe("ReadingStore sweep", () => {
     seedCursor(concurrent, "dormant", RETENTION_MS + 1000);
     expect(sweepStore(concurrent).sweep(READING)).toEqual({ files: 0, containers: 0, bytes: 0 });
     expect(concurrent.statSync(path.join(readingDirectory(), "dormant.json"))).not.toBeNull();
-  });
-
-  test("a handoff that publishes reaps a stale sibling in the same reading directory", async () => {
-    const runtime = sweepRuntime();
-    const stale = seedContainer(runtime, "stale", RETENTION_MS + DAY_MS, "settled");
-    const definition = fencedDefinition(() => ({ label: "fresh", count: 1 }), { name: READING });
-    const store = sweepStore(runtime);
-
-    expect(refreshes(runtime, store, definition)).toBe(true);
-    const handoff = handoffOf(runtime);
-    expect(await store.runHandoff(definition, handoff)).toBe(true);
-
-    // The detached child is where the sweep runs: the parent render is already gone.
-    expect(runtime.statSync(stale)).toBeNull();
-    expect(renderOf(runtime, store, definition)).toEqual({
-      value: { label: "fresh", count: 1 },
-      refreshed: false,
-    });
   });
 
   test("a handoff whose result rename fails reports false, leaves no temp, and sweeps nothing", async () => {

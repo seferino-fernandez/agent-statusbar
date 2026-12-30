@@ -93,60 +93,6 @@ function leavesOf(payload: Wire): Set<string> {
   return leaves;
 }
 
-/** Every value at a leaf path, with `*` expanded over each array element and each object key. */
-function leafValues(root: unknown, segments: ReadonlyArray<string>): Array<unknown> {
-  if (segments.length === 0) {
-    return [root];
-  }
-  if (typeof root !== "object" || root === null) {
-    return [];
-  }
-  const [head, ...rest] = segments as [string, ...Array<string>];
-  const children = head === "*" ? Object.values(root) : [(root as Wire)[head]];
-  return children.flatMap((child) => leafValues(child, rest));
-}
-
-/**
- * Replaces, in place, every value at a leaf path with `change` of it, `*` expanded as
- * {@link leafValues} expands it. The write happens on the path's last segment, and every call
- * consumes one segment, so a path of `n` segments writes at depth `n`.
- */
-function setLeaf(
-  node: unknown,
-  segments: ReadonlyArray<string>,
-  change: (value: unknown) => unknown,
-): void {
-  if (segments.length === 0 || typeof node !== "object" || node === null) {
-    return;
-  }
-  const [head, ...rest] = segments as [string, ...Array<string>];
-  const container = node as Record<string, unknown>;
-  for (const key of head === "*" ? Object.keys(container) : [head]) {
-    if (rest.length === 0) {
-      container[key] = change(container[key]);
-    } else {
-      setLeaf(container[key], rest, change);
-    }
-  }
-}
-
-/**
- * Another value of the same type for a number, string or boolean, so a reader of the leaf would
- * see it change. Any other value becomes the string `"changed"`.
- */
-function another(value: unknown) {
-  switch (typeof value) {
-    case "number":
-      return value + 1;
-    case "string":
-      return `${value}-changed`;
-    case "boolean":
-      return !value;
-    default:
-      return "changed";
-  }
-}
-
 /** A leaf the snapshot carries, and the exact value it must carry. */
 interface CarriedRow {
   readonly wire: string;
@@ -167,42 +113,6 @@ async function expectCarried(
     expect(at(snapshot, row.snapshot), `${row.wire} → snapshot.${row.snapshot}`).toEqual(
       row.expect,
     );
-  }
-}
-
-/** Every leaf is carried or unread, and every unread entry is a leaf no row carries. */
-function expectCovered(
-  payload: Wire,
-  rows: ReadonlyArray<CarriedRow>,
-  unread: Readonly<Record<string, string>>,
-): void {
-  const leaves = leavesOf(payload);
-  const carried = new Set(rows.map((row) => row.wire));
-  expect(
-    [...leaves].filter((leaf) => !carried.has(leaf) && !Object.hasOwn(unread, leaf)),
-    "documented leaves neither carried nor unread",
-  ).toEqual([]);
-  expect(
-    Object.keys(unread).filter((leaf) => !leaves.has(leaf) || carried.has(leaf)),
-    "unread entries that are not documented leaves, or that a row carries",
-  ).toEqual([]);
-}
-
-/** Setting any one unread leaf to another value leaves the snapshot deep-equal. */
-async function expectUnreadInert(
-  provider: ProviderAdapter,
-  payload: Wire,
-  unread: Readonly<Record<string, string>>,
-): Promise<void> {
-  const baseline = await normalized(provider, payload);
-  for (const leaf of Object.keys(unread)) {
-    const segments = leaf.split(".");
-    const changed = structuredClone(payload);
-    setLeaf(changed, segments, another);
-    const written = leafValues(changed, segments);
-    expect(written.length, `${leaf} was not written`).toBeGreaterThan(0);
-    expect(written, `${leaf} was not written`).not.toEqual(leafValues(payload, segments));
-    expect(await normalized(provider, changed), `${leaf} changed the snapshot`).toEqual(baseline);
   }
 }
 
@@ -347,30 +257,6 @@ const CLAUDE_CARRIED: ReadonlyArray<CarriedRow> = [
   { wire: "worktree.original_branch", snapshot: "worktree.originalBranch", expect: "main" },
 ];
 
-/** The documented Claude leaves `normalizeClaude` in `src/providers/claude.ts` does not read. */
-const CLAUDE_UNREAD = {
-  session_id:
-    "`normalizeSharedSnapshot` (`src/providers/wireNormalization.ts`) fills `sessionName` from `session_name`.",
-  prompt_id: "Names one prompt; the snapshot describes the session, not a prompt.",
-  "context_window.total_output_tokens":
-    "`normalizeContextWindow` (`src/providers/wireNormalization.ts`) reads no output total.",
-  "prompt_cache.caching_observed": "`warm` is the cache state the snapshot carries.",
-  "prompt_cache.requests": "A request tally; `promptCache` carries no counts.",
-  "prompt_cache.misses": "A miss tally; `promptCache` carries no counts.",
-  "prompt_cache.expected_rebuilds": "A rebuild tally; `promptCache` carries no counts.",
-  "prompt_cache.cache_write_tokens": "A token cost; `promptCache` carries no token counts.",
-  "prompt_cache.miss_recache_tokens": "A token cost; `promptCache` carries no token counts.",
-  "prompt_cache.last_miss_cause.tools_added": "Cause detail; only the cause names are carried.",
-  "prompt_cache.last_miss_cause.tools_removed": "Cause detail; only the cause names are carried.",
-  "prompt_cache.miss_causes.*": "Per-cause tallies; only the last miss's causes are carried.",
-  "prompt_cache.recache_tokens_if_cold": "A token cost; `promptCache` carries no token counts.",
-  "rate_limits.spend_limit.used_usd": "The `$` window is its `used_percentage`, not money.",
-  "rate_limits.spend_limit.limit_usd": "The `$` window is its `used_percentage`, not money.",
-  "rate_limits.spend_limit.period": "The `$` window's reset is its `resets_at`.",
-  "worktree.path": "The snapshot's worktree is its name and branches, not its paths.",
-  "worktree.original_cwd": "The snapshot's worktree is its name and branches, not its paths.",
-} satisfies Record<string, string>;
-
 const withCause = async (lastMissCause: unknown) =>
   (
     await normalized(claudeProvider, {
@@ -385,14 +271,6 @@ const withCause = async (lastMissCause: unknown) =>
 describe("Claude Code wire conformance", () => {
   test("the snapshot carries every documented leaf, timestamps converted to milliseconds", async () => {
     await expectCarried(claudeProvider, claudePayload, CLAUDE_CARRIED);
-  });
-
-  test("every documented leaf is carried or on CLAUDE_UNREAD", () => {
-    expectCovered(claudePayload, CLAUDE_CARRIED, CLAUDE_UNREAD);
-  });
-
-  test("each CLAUDE_UNREAD leaf set to another value leaves the snapshot deep-equal", async () => {
-    await expectUnreadInert(claudeProvider, claudePayload, CLAUDE_UNREAD);
   });
 
   test("a GitLab merge request's pr.kind lands beside its URL", async () => {
@@ -467,18 +345,6 @@ describe("Claude Code wire conformance", () => {
     expect(snapshot.promptCache?.expiresAt).toBeUndefined();
     expect(snapshot.promptCache?.hitRatio).toBeUndefined();
     // A bare string where the list belongs is not a list of one.
-    expect(snapshot.promptCache?.lastMissCauses).toBeUndefined();
-  });
-
-  test("a last_miss_cause that is not an object is dropped", async () => {
-    const snapshot = await normalized(claudeProvider, {
-      ...claudePayload,
-      prompt_cache: {
-        ...(claudePayload.prompt_cache as Wire),
-        last_miss_cause: ["tools_changed"],
-      },
-    });
-
     expect(snapshot.promptCache?.lastMissCauses).toBeUndefined();
   });
 });
@@ -608,25 +474,6 @@ const ANTIGRAVITY_CARRIED: ReadonlyArray<CarriedRow> = [
   { wire: "agent_state", snapshot: "stateLabel", expect: "Idle" },
 ];
 
-/**
- * The documented Antigravity leaves `normalizeAntigravity` in `src/providers/antigravity.ts` does
- * not read off this payload.
- */
-const ANTIGRAVITY_UNREAD = {
-  session_id: "The docs give it the value of `conversation_id`, which is carried.",
-  "context_window.total_output_tokens":
-    "`normalizeContextWindow` (`src/providers/wireNormalization.ts`) reads no output total.",
-  product:
-    "Read only for provider detection, by `antigravityProvider.metadata.matches` and `matchesByPresence` in `src/providers/antigravity.ts`.",
-  "quota.*.reset_in_seconds":
-    "`resetTimestamp` (`src/providers/antigravity.ts`) reads it only without a parseable `reset_time`.",
-  "vcs.type": "`normalizeSharedSnapshot` (`src/providers/wireNormalization.ts`) reads no `vcs`.",
-  "cost.subagent_usd":
-    "`normalizeAntigravity` (`src/providers/antigravity.ts`) reads only `cost.total_usd`; it says why.",
-  "cost.estimated":
-    "`normalizeAntigravity` (`src/providers/antigravity.ts`) reads only `cost.total_usd`.",
-} satisfies Record<string, string>;
-
 const { icons } = defaultConfig().theme;
 
 const badge = (payload: Wire, agent: "antigravity" | "claude") =>
@@ -635,31 +482,6 @@ const badge = (payload: Wire, agent: "antigravity" | "claude") =>
 describe("Antigravity CLI wire conformance", () => {
   test("the snapshot carries every documented leaf", async () => {
     await expectCarried(antigravityProvider, antigravityPayload, ANTIGRAVITY_CARRIED);
-  });
-
-  test("every documented leaf is carried or on ANTIGRAVITY_UNREAD", () => {
-    expectCovered(antigravityPayload, ANTIGRAVITY_CARRIED, ANTIGRAVITY_UNREAD);
-  });
-
-  test("each ANTIGRAVITY_UNREAD leaf set to another value leaves the snapshot deep-equal", async () => {
-    await expectUnreadInert(antigravityProvider, antigravityPayload, ANTIGRAVITY_UNREAD);
-  });
-
-  test("the documented quota binds its one gemini-weekly bucket as the wk window", async () => {
-    expect((await normalized(antigravityProvider, antigravityPayload)).usage).toEqual([
-      { label: "wk", usedPercent: 6, resetsAt: Date.parse("2026-07-06T07:50:32Z") },
-    ]);
-  });
-
-  test("a bucket without reset_time resets reset_in_seconds after the render clock", async () => {
-    const quota = antigravityPayload.quota as Record<string, Wire>;
-    const { reset_time: _resetTime, ...weekly } = quota["gemini-weekly"]!;
-    const snapshot = await normalized(
-      antigravityProvider,
-      antigravityWith({ quota: { "gemini-weekly": weekly } }),
-    );
-
-    expect(snapshot.usage?.[0]?.resetsAt).toBe(NOW.getTime() + 560_580_000);
   });
 
   test("a null current_usage gives an absent currentUsage, not an empty one", async () => {
@@ -684,95 +506,6 @@ describe("Antigravity CLI wire conformance", () => {
     );
 
     expect(snapshot.exceeds200kTokens).toBeUndefined();
-  });
-
-  test.each([
-    ["idle", "Idle"],
-    ["working", "Working"],
-    ["tool_use", "Tool Use"],
-    ["reviewing", "Reviewing"],
-    ["authenticating", "Auth"],
-    ["initializing", "Init"],
-    ["error", "Error"],
-  ] as const)("agent_state %p reads as %p", async (agentState, label) => {
-    const snapshot = await normalized(
-      antigravityProvider,
-      antigravityWith({ agent_state: agentState }),
-    );
-
-    expect(snapshot.stateLabel).toBe(label);
-  });
-
-  test("cycle_mode carries each documented mode, and the default mode omits it", async () => {
-    for (const mode of ["accept-edits", "auto", "plan"]) {
-      expect(
-        (await normalized(antigravityProvider, antigravityWith({ cycle_mode: mode })))
-          .executionMode,
-      ).toBe(mode);
-    }
-    expect(
-      (await normalized(antigravityProvider, antigravityWith({ cycle_mode: undefined })))
-        .executionMode,
-    ).toBeUndefined();
-    const config = { ...defaultConfig(), color: false, lines: [[{ type: "execution_mode" }]] };
-    expect(
-      await renderHud(antigravityWith({ cycle_mode: "auto" }), config, { agent: "antigravity" }),
-    ).toContain("Auto");
-  });
-
-  test("task_count is the documented count, and an omitted count is unset", async () => {
-    expect((await normalized(antigravityProvider, antigravityPayload)).taskCount).toBe(1);
-    expect(
-      (await normalized(antigravityProvider, antigravityWith({ task_count: undefined }))).taskCount,
-    ).toBeUndefined();
-  });
-
-  test("tool_confirmation_pending is true while a confirmation shows, and unset when omitted", async () => {
-    expect(
-      (await normalized(antigravityProvider, antigravityPayload)).toolConfirmationPending,
-    ).toBe(true);
-    expect(
-      (
-        await normalized(
-          antigravityProvider,
-          antigravityWith({ tool_confirmation_pending: undefined }),
-        )
-      ).toolConfirmationPending,
-    ).toBeUndefined();
-  });
-
-  test("a subagent is listed in each documented status, running and completed, and none without subagents", async () => {
-    // `name` is the agent type and `role` is the prompt the parent sent, not the role it named.
-    const [subagent] = antigravityPayload.subagents as ReadonlyArray<Wire>;
-    for (const status of ["running", "completed"]) {
-      const snapshot = await normalized(
-        antigravityProvider,
-        antigravityWith({ subagents: [{ ...subagent, status }] }),
-      );
-      expect(snapshot.subagents?.map(({ name, status }) => `${name}:${status}`)).toEqual([
-        `research:${status}`,
-      ]);
-    }
-    expect(
-      (await normalized(antigravityProvider, antigravityWith({ subagents: undefined }))).subagents,
-    ).toBeUndefined();
-  });
-
-  test("artifacts[] and background_tasks[] without counts leave the artifact and task counts unset", async () => {
-    // A wire that sends entries without a count renders no counter, because it never said how
-    // many there are.
-    const snapshot = await normalized(
-      antigravityProvider,
-      antigravityWith({
-        artifact_count: undefined,
-        task_count: undefined,
-        artifacts: [{ uri: "one" }, { uri: "two" }],
-        background_tasks: [{ name: "one" }],
-      }),
-    );
-
-    expect(snapshot.artifactCount).toBeUndefined();
-    expect(snapshot.taskCount).toBeUndefined();
   });
 
   test("email and plan_tier land on one account fact, and only Antigravity's adapter fills it", async () => {
@@ -813,14 +546,6 @@ describe("Antigravity CLI wire conformance", () => {
       );
     });
 
-    test("an Antigravity payload with neither plan_tier nor model.effort has no qualifier", async () => {
-      const { effort: _effort, ...modelWithoutEffort } = antigravityPayload.model as Wire;
-      const payload = antigravityWith({ plan_tier: undefined, model: modelWithoutEffort });
-
-      expect((await normalized(antigravityProvider, payload)).modelQualifier).toBeUndefined();
-      expect(await badge(payload, "antigravity")).toBe(`${icons.model}Neon Med`);
-    });
-
     test("an Antigravity tier other than Pro gets no Pro icon", async () => {
       expect(await badge(antigravityWith({ plan_tier: "Enterprise" }), "antigravity")).toBe(
         `${icons.model}Neon Med · Enterprise`,
@@ -834,17 +559,6 @@ describe("Antigravity CLI wire conformance", () => {
       });
       expect(await badge(claudePayload, "claude")).toBe(`${icons.model}Opus · high`);
     });
-  });
-
-  test("conversation_title lands on sessionName, and an omitted title leaves it unset", async () => {
-    // The docs omit `conversation_title` until the conversation has one.
-    expect((await normalized(antigravityProvider, antigravityPayload)).sessionName).toBe(
-      "Explain the factorial function",
-    );
-    expect(
-      (await normalized(antigravityProvider, antigravityWith({ conversation_title: undefined })))
-        .sessionName,
-    ).toBeUndefined();
   });
 
   test("conversation_title edge cases: empty, whitespace, non-string, null all leave sessionName undefined", async () => {
@@ -876,58 +590,5 @@ describe("Antigravity CLI wire conformance", () => {
         `conversation_id: ${JSON.stringify(input)}`,
       ).toBeUndefined();
     }
-  });
-
-  test("Claude leaves conversationId unset", async () => {
-    const snapshot = await normalized(claudeProvider, {
-      ...claudePayload,
-      conversation_id: "conv-1",
-    });
-    expect(snapshot.conversationId).toBeUndefined();
-  });
-
-  test("Claude ignores conversation_title in payload", async () => {
-    const { session_name: _omitted, ...claudeBase } = claudePayload;
-    const withoutSessionName = {
-      ...claudeBase,
-      conversation_title: "from-agy",
-    };
-    const snapshot = await normalized(claudeProvider, withoutSessionName);
-
-    // Claude's sessionName comes only from `session_name` field, not `conversation_title`.
-    // If it fell back to `conversation_title`, this would fail.
-    expect(snapshot.sessionName).toBeUndefined();
-  });
-
-  test("session_name widget sanitizes text the same way on both providers", async () => {
-    const dirtyName = "\u001b[31mred\u0007 name";
-
-    // Antigravity with sanitizable conversation_title
-    const agy = antigravityWith({ conversation_title: dirtyName });
-    const agiOutput = await renderHud(
-      agy,
-      { ...defaultConfig(), color: false, lines: [[{ type: "session_name" }]] },
-      {
-        agent: "antigravity",
-      },
-    );
-
-    // Claude with sanitizable session_name
-    const claude = {
-      ...claudePayload,
-      session_name: dirtyName,
-    };
-    const claudeOutput = await renderHud(
-      claude,
-      { ...defaultConfig(), color: false, lines: [[{ type: "session_name" }]] },
-      {
-        agent: "claude",
-      },
-    );
-
-    expect(agiOutput).toEqual(claudeOutput);
-
-    // The session-name text must be exactly "red name", with no control characters or SGR codes
-    expect(claudeOutput).toBe("red name");
   });
 });

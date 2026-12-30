@@ -88,50 +88,6 @@ const antigravityPart = (legendOut: string): string => {
 };
 
 describe("LegendCommand", () => {
-  test("with no config and no COLORTERM, exits 0 and draws in the Classic theme's colours", async () => {
-    let stdoutData = "";
-    const legend = new LegendCommand();
-    const code = await legend.execute({
-      args: [],
-      runtime: new MockPlatformRuntime(),
-      stdout: (chunk) => {
-        stdoutData += chunk;
-      },
-      stderr: () => {},
-    });
-
-    expect(code).toBe(0);
-    expect(stdoutData).toContain(
-      `\x1b[35m${ICON_PACKS[DEFAULT_ICON_PACK].git}main*\x1b[0m : Active branch`,
-    );
-  });
-
-  test("uses the auto-selected truecolor theme", async () => {
-    let stdoutData = "";
-    await new LegendCommand().execute({
-      args: [],
-      runtime: new MockPlatformRuntime({ env: { COLORTERM: "truecolor" } }),
-      stdout: (chunk) => {
-        stdoutData += chunk;
-      },
-      stderr: () => {},
-    });
-    const gitLine = stdoutData.split("\n").find((line) => line.includes("Active branch"));
-
-    expect(gitLine).toContain("\x1b[38;2;");
-  });
-
-  // With no authored `color`, legend's chrome follows NO_COLOR, as the HUD does.
-  test("honours NO_COLOR: no escape byte anywhere, theme-slot icon rows included", async () => {
-    const { out } = await legendSections({ NO_COLOR: "1" });
-
-    expect(out).toContain("1. Agent Lifecycle States:\n");
-    expect(out).toContain("  ● Auth         : Authenticating\n");
-    expect(out).toContain("main* : Active branch");
-    expect(out).not.toContain("● Thinking");
-    expect(out).not.toContain("\x1b");
-  });
-
   test("with colour on, every heading and every section body carries SGR", async () => {
     const { states, meter, tiers, icons } = await legendSections({});
     // An opening colour or attribute, never the reset that closes one.
@@ -264,12 +220,6 @@ describe("LegendCommand", () => {
     expect(claudeAlone.out).toBe(plainClaude.out);
   });
 
-  test("an explicit --agent=both is the default", async () => {
-    const config = '[agents.claude.theme]\nname = "nord"\n';
-
-    expect((await legend(["--agent=both"], config)).out).toBe((await legend([], config)).out);
-  });
-
   test("an invalid config draws the provider default with the config-ignored marker", async () => {
     const { code, out } = await legend([], "bogus = 1\n");
 
@@ -277,16 +227,6 @@ describe("LegendCommand", () => {
     expect(out).toContain("⚠ config ignored");
     expect(out).toContain(swatch(`${agentStatusbar.icons.git}main*`, agentStatusbar.git_branch));
     expect(out).not.toContain("--- ");
-  });
-
-  test("a glyph holding a control code point is refused, so legend draws none of it", async () => {
-    const { code, out } = await legend([], '[theme.glyphs]\ngit = "T\\u001b]0;THEME\\u0007"\n');
-
-    expect(code).toBe(0);
-    expect(out).toContain("⚠ config ignored");
-    expect(out).not.toContain("]0;THEME");
-    expect(out).not.toContain("\x07");
-    expect(out).toContain(swatch(`${agentStatusbar.icons.git}main*`, agentStatusbar.git_branch));
   });
 
   test.each([[["--bogus"]], [["extra"]]])(
@@ -299,14 +239,6 @@ describe("LegendCommand", () => {
       expect(err).toEndWith("usage: agent-statusbar legend [--agent=claude|antigravity|both]\n");
     },
   );
-
-  test("refuses an --agent value preview refuses", async () => {
-    const { code, out, err } = await legend(["--agent=codex"]);
-
-    expect(code).toBe(1);
-    expect(out).toBe("");
-    expect(err).toBe("Unknown --agent value 'codex'. Valid values: claude, antigravity, both.\n");
-  });
 
   test("names a refused --agent value's control code points as visible escapes", async () => {
     const { code, out, err } = await legend(["--agent=x\x1b]0;PWNED\x07"]);

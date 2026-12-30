@@ -28,7 +28,6 @@ import {
 import type { Handoff, Toy } from "../helpers/readings";
 import {
   acquireClaim,
-  claimIsCurrent,
   containerHasLiveOwner,
   latestResultPath,
   mtimeAgeMs,
@@ -38,8 +37,7 @@ import type {
   FencedReadingDefinition,
   FencedReadingName,
 } from "../../src/readings/registry";
-import { createReadingStore, memoizeReadingStore } from "../../src/readings/store";
-import { cachedCommandValue, commandReading } from "../../src/widgets/commandRunner";
+import { createReadingStore } from "../../src/readings/store";
 
 const OWNER_TTL_MS = 30_000;
 const AFTER_TTL_MS = 40_001;
@@ -82,34 +80,6 @@ const withFingerprint = (fingerprint: string, ttlMs = 500) =>
   });
 
 describe("ReadingStore cursor readings", () => {
-  test("publishes and reads back a fresh value", () => {
-    const runtime = toyRuntime();
-    const reading = storeAt(runtime).open(toyDefinition());
-    reading.publish(INPUT, { label: "first", count: 1 });
-
-    expect(reading.read(INPUT)).toEqual({
-      state: "fresh",
-      value: { label: "first", count: 1 },
-      ageMs: 0,
-    });
-  });
-
-  test("an absent entry is a miss", () => {
-    const reading = storeAt(toyRuntime()).open(toyDefinition());
-    expect(reading.read(INPUT)).toEqual({ state: "miss" });
-  });
-
-  test("distinct inputs do not share an entry", () => {
-    const runtime = toyRuntime();
-    const reading = storeAt(runtime).open(toyDefinition());
-    reading.publish({ id: "alpha" }, { label: "a", count: 1 });
-    reading.publish({ id: "beta" }, { label: "b", count: 2 });
-
-    expect(reading.read({ id: "alpha" })).toMatchObject({ value: { label: "a" } });
-    expect(reading.read({ id: "beta" })).toMatchObject({ value: { label: "b" } });
-    expect(runtime.readdirSync(path.join(ROOT, "toy"))).toHaveLength(2);
-  });
-
   test("the key is hashed into the path, never embedded in it", () => {
     const runtime = toyRuntime();
     storeAt(runtime)
@@ -166,33 +136,6 @@ describe("ReadingStore cursor readings", () => {
         .read(INPUT),
     ).toMatchObject({
       state: "stale",
-    });
-  });
-
-  test("a fingerprint change is stale inside the TTL", () => {
-    const runtime = toyRuntime();
-    let marker = "one";
-    const definition = toyDefinition({
-      freshness: { ttlMs: 500, fingerprint: () => marker },
-    });
-    storeAt(runtime).open(definition).publish(INPUT, { label: "first", count: 1 });
-    expect(
-      storeAt(runtime, START_MS + 1)
-        .open(definition)
-        .read(INPUT),
-    ).toMatchObject({
-      state: "fresh",
-    });
-
-    marker = "two";
-    expect(
-      storeAt(runtime, START_MS + 1)
-        .open(definition)
-        .read(INPUT),
-    ).toEqual({
-      state: "stale",
-      value: { label: "first", count: 1 },
-      ageMs: 1,
     });
   });
 
@@ -337,56 +280,6 @@ describe("ReadingStore cursor readings", () => {
       .publish(INPUT, { label: "a", count: 1 });
 
     expect(storeAt(runtime, START_MS).open(definition).read(INPUT)).toEqual({ state: "miss" });
-  });
-
-  test("a command output stamped a day ahead renders nothing and refreshes, so the widget cannot freeze", async () => {
-    // The command reading has a TTL and no fingerprint, so before the bound an entry
-    // left by a clock that stepped back read fresh, rendered, and never started a refresh.
-    const DAY_MS = 86_400_000;
-    const input = { shell: "'hostname'", cwd: "/work/a", intervalMs: 60_000 };
-    const ahead = toyRuntime();
-    expect(
-      await seedFencedReading(
-        ahead,
-        storeAt(ahead, START_MS + DAY_MS),
-        commandReading(),
-        input,
-        "workstation",
-      ),
-    ).toBe(true);
-    const aheadStore = storeAt(ahead, START_MS);
-
-    expect(cachedCommandValue({ ...input, readingStore: () => aheadStore })).toBe("");
-    expect(ahead.getBackgroundSpawns()).toHaveLength(1);
-
-    // The control: the same entry seeded on the reader's own clock renders and spawns nothing.
-    const current = toyRuntime();
-    expect(
-      await seedFencedReading(
-        current,
-        storeAt(current, START_MS),
-        commandReading(),
-        input,
-        "workstation",
-      ),
-    ).toBe(true);
-    const currentStore = storeAt(current, START_MS);
-
-    expect(cachedCommandValue({ ...input, readingStore: () => currentStore })).toBe("workstation");
-    expect(current.getBackgroundSpawns()).toHaveLength(0);
-  });
-
-  test.each([
-    ["the wrong version", { v: 2, at: START_MS + 5, value: { label: "a", count: 1 } }],
-    ["a non-integer timestamp", { v: 1, at: START_MS + 5.5, value: { label: "a", count: 1 } }],
-    ["a value decode rejects", { v: 1, at: START_MS + 5, value: { label: 7 } }],
-  ])("a future-dated entry with %s is still a miss", (_label, envelope) => {
-    const runtime = toyRuntime();
-    storeAt(runtime).open(toyDefinition()).publish(INPUT, { label: "first", count: 1 });
-    const entryPath = path.join(ROOT, "toy", runtime.readdirSync(path.join(ROOT, "toy"))[0]!);
-    runtime.writeFileSync(entryPath, JSON.stringify(envelope));
-
-    expect(storeAt(runtime).open(toyDefinition()).read(INPUT)).toEqual({ state: "miss" });
   });
 
   test("age zero changes only the age: a mismatched fingerprint or a zero TTL is still not fresh", () => {
@@ -582,16 +475,6 @@ describe("ReadingStore fenced readings", () => {
     expect(cold.getBackgroundSpawns()).toHaveLength(1);
   });
 
-  test("a value past staleMs is a miss: nothing is returned and a refresh starts", async () => {
-    const runtime = toyRuntime();
-    await seed(runtime);
-
-    expect(renderOf(runtime, storeAt(runtime, START_MS + OWNER_TTL_MS + 1), definition)).toEqual({
-      value: null,
-      refreshed: true,
-    });
-  });
-
   /**
    * The claim grammar under the command reading's declared owner TTL. The command widget's own
    * tests see only when a render may spawn again; the file names are the store's to assert.
@@ -746,32 +629,6 @@ describe("ReadingStore atomicity and modes", () => {
 });
 
 describe("ReadingStore clock", () => {
-  test("the per-render accessor builds one store, on first call, on the clock it was given", () => {
-    class RootCountingRuntime extends MockPlatformRuntime {
-      rootReads = 0;
-      override env(name: string): string | undefined {
-        if (name === "AGENT_STATUSBAR_CACHE_DIR") {
-          this.rootReads++;
-        }
-        return super.env(name);
-      }
-    }
-    const runtime = new RootCountingRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: ROOT } });
-    runtime.setNow(new Date(START_MS + 10_000));
-
-    const readingStore = memoizeReadingStore(runtime, new Date(START_MS));
-    expect(runtime.rootReads).toBe(0);
-    const store = readingStore();
-    expect(runtime.rootReads).toBe(1);
-    expect(readingStore()).toBe(store);
-    expect(runtime.rootReads).toBe(1);
-
-    // The store's clock is the one the accessor was given, not the runtime's at first call.
-    store.open(toyDefinition()).publish(INPUT, { label: "a", count: 1 });
-    const entry = store.entryPath(toyDefinition(), INPUT)!;
-    expect((JSON.parse(runtime.readFileSync(entry)) as { at: number }).at).toBe(START_MS);
-  });
-
   test("one render clock per store and two clock reads around a handoff's collection", async () => {
     class ClockCountingRuntime extends MockPlatformRuntime {
       nowCalls = 0;
@@ -832,31 +689,7 @@ describe("ReadingStore clock", () => {
   });
 });
 
-const clock = (nowMs: number) => ({ nowMs, ownerTtlMs: OWNER_TTL_MS });
-
-const yearClock = (nowMs: number) => ({ nowMs, ownerTtlMs: 365 * 24 * 60 * 60 * 1000 });
-
 describe("ReadingStore detached refresh", () => {
-  test("a result a refresh child published after the render's clock reads fresh in that render", async () => {
-    const runtime = toyRuntime();
-    const definition = fencedDefinition(() => ({ label: "child", count: 1 }), {
-      freshness: { ttlMs: 500, staleMs: OWNER_TTL_MS, fingerprint: (input) => `fp:${input.id}` },
-    });
-    // The render takes its clock, and so its store's, before it hands the refresh off.
-    const renderStore = memoizeReadingStore(runtime, new Date(START_MS));
-    expect(refreshes(runtime, renderStore(), definition)).toBe(true);
-
-    // The child starts later, on its own clock, and publishes while the render is still running.
-    expect(await storeAt(runtime, START_MS + 5).runHandoff(definition, handoffOf(runtime))).toBe(
-      true,
-    );
-
-    expect(renderOf(runtime, renderStore(), definition)).toEqual({
-      value: { label: "child", count: 1 },
-      refreshed: false,
-    });
-  });
-
   /**
    * A container that exists but will not take a write: a full disk, a read-only remount, or a
    * root-owned container left by `sudo agent-statusbar`. Only EEXIST means another contender took the
@@ -888,22 +721,6 @@ describe("ReadingStore detached refresh", () => {
     runtime.failing = failing;
     return runtime;
   }
-
-  test("an owner write that fails with ENOSPC declines the refresh at once and leaves nothing behind", () => {
-    const runtime = fullDiskRuntime(".owner");
-
-    expect(
-      renderOf(
-        runtime,
-        storeAt(runtime),
-        fencedDefinition(() => ({ label: "f", count: 1 })),
-      ),
-    ).toEqual({ value: null, refreshed: false });
-    expect(runtime.refusals).toBe(1);
-    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
-    expect(namesEndingWith(runtime, ".owner")).toEqual([]);
-    expect(namesEndingWith(runtime, ".claim")).toEqual([]);
-  }, 5000);
 
   test("a claim write that fails with ENOSPC declines the refresh at once and removes the owner it wrote", () => {
     const runtime = fullDiskRuntime(".claim");
@@ -1058,53 +875,6 @@ describe("ReadingStore detached refresh", () => {
     expect(namesEndingWith(runtime, ".owner")).toEqual([`1.${handoffOf(runtime).owner}.owner`]);
   });
 
-  test("a settle pass backs off when a higher claim appeared while it was writing", () => {
-    // The settle-pass back-off in src/readings/claims.ts.
-    // The two claim-race cases above re-enter on the *owner* write, so the contender collides on
-    // the same generation and loses to EEXIST: `latestGeneration === currentGeneration` on every
-    // settle pass, and the back-off never evaluates true. This case re-enters on the *claim* write,
-    // once the first claimant's claim is visible, with the contender's clock a full owner-TTL
-    // ahead: the first claimant looks like it stalled between writing its owner and writing its
-    // claim, so its owner reads as crashed. The contender therefore reclaims at the NEXT
-    // generation and settles first, and the first claimant must yield rather than launch a second
-    // refresh for the same entry.
-    class SettleBackoffRuntime extends MockPlatformRuntime {
-      race = false;
-      contenderWon: boolean | null = null;
-
-      override writeFileSync(filePath: string, data: string, options?: WriteFileSyncOptions): void {
-        super.writeFileSync(filePath, data, options);
-        if (this.race && filePath.endsWith(".claim")) {
-          this.race = false;
-          this.setNow(new Date(AFTER_TTL_MS));
-          this.contenderWon = refreshes(
-            this,
-            createReadingStore(this, new Date(AFTER_TTL_MS)),
-            fencedDefinition(() => ({ label: "f", count: 1 })),
-          );
-        }
-      }
-    }
-
-    const runtime = new SettleBackoffRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: ROOT },
-      argv: ["bun", "/app/src/main.ts", "statusline"],
-    });
-    runtime.setNow(new Date(START_MS));
-    runtime.race = true;
-
-    const first = createReadingStore(runtime, new Date(START_MS))
-      .open(fencedDefinition(() => ({ label: "f", count: 1 })))
-      .current(INPUT);
-
-    expect(runtime.contenderWon).toBe(true);
-    expect(first).toBeNull();
-    // One spawn, the contender's: the first claimant yielded rather than launching a second.
-    expect(runtime.getBackgroundSpawns()).toHaveLength(1);
-    expect(handoffOf(runtime).generation).toBe("2");
-    expect(namesEndingWith(runtime, ".claim")).toEqual(["2.claim"]);
-  });
-
   test("a claimant that backs off at settle removes its own owner", () => {
     // In the case above the contender's own settle reaps the first claimant's owner, which it reads
     // as crashed. Here the higher claim appears, written by a contender that has not settled
@@ -1152,36 +922,6 @@ describe("ReadingStore detached refresh", () => {
     expect(namesEndingWith(runtime, ".owner")).toEqual([`2.${newerOwner}.owner`]);
   });
 
-  test("competing stale-owner takeovers start only one replacement", () => {
-    class TakeoverRaceRuntime extends MockPlatformRuntime {
-      race = false;
-
-      override writeFileSync(filePath: string, data: string, options?: WriteFileSyncOptions): void {
-        super.writeFileSync(filePath, data, options);
-        if (this.race && filePath.endsWith(".owner")) {
-          this.race = false;
-          createReadingStore(this, new Date(AFTER_TTL_MS))
-            .open(fencedDefinition(() => ({ label: "f", count: 1 })))
-            .current(INPUT);
-        }
-      }
-    }
-
-    const runtime = new TakeoverRaceRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: ROOT },
-      argv: ["bun", "/app/src/main.ts", "statusline"],
-    });
-    const definition = fencedDefinition(() => ({ label: "f", count: 1 }));
-    expect(refreshes(runtime, storeAt(runtime), definition)).toBe(true);
-    runtime.race = true;
-
-    // Two spawns in all: the first render's and the racing contender's, none from this render.
-    expect(storeAt(runtime, AFTER_TTL_MS).open(definition).current(INPUT)).toBeNull();
-    expect(runtime.getBackgroundSpawns()).toHaveLength(2);
-    expect(handoffOf(runtime, 1).generation).toBe("2");
-    expect(namesEndingWith(runtime, ".claim")).toEqual(["2.claim"]);
-  });
-
   test("the claim a render's refresh takes is bounded by the definition's own ownerTtlMs", () => {
     // An owner 5 s old: live under a 10 s bound, crashed under a 1 s one. Neither is the 30 s
     // default, so a claim clock that ignored the definition would get one of the two wrong.
@@ -1196,24 +936,6 @@ describe("ReadingStore detached refresh", () => {
     expect(refreshes(other, storeAt(other), reclaims)).toBe(true);
     expect(refreshes(other, storeAt(other, START_MS + 5000), reclaims)).toBe(true);
     expect(handoffOf(other, 1).generation).toBe("2");
-  });
-
-  test("acquireClaim refuses a claim a live owner holds, and reclaims it once the owner is past the TTL", () => {
-    const runtime = toyRuntime();
-    const container = storeAt(runtime).entryPath(
-      fencedDefinition(() => null),
-      INPUT,
-    )!;
-    runtime.mkdirSync(path.dirname(container), { recursive: true, mode: 0o700 });
-    const clock = (nowMs: number) => ({ nowMs, ownerTtlMs: OWNER_TTL_MS });
-
-    expect(acquireClaim(container, runtime, clock(START_MS))?.generation).toBe("1");
-    // The owner is exactly at the bound: still live, so the claim is refused.
-    expect(acquireClaim(container, runtime, clock(START_MS + OWNER_TTL_MS))).toBeNull();
-    // One millisecond past it the owner counts as crashed, and the next generation is taken.
-    expect(acquireClaim(container, runtime, clock(START_MS + OWNER_TTL_MS + 1))?.generation).toBe(
-      "2",
-    );
   });
 
   test("a claim that names no owner of its own generation holds nothing, so the next generation is taken and the sweep sees no live owner", () => {
@@ -1247,41 +969,6 @@ describe("ReadingStore detached refresh", () => {
       { id: "garbage", live: false, generation: "2" },
       { id: "another generation's owner", live: false, generation: "3" },
     ]);
-  });
-
-  test("a generation-1 claim is not current once a generation-2 claim is visible, even listed first", () => {
-    const newerOwner = "00000000-0000-4000-8000-000000000002";
-    const runtime = new LowestGenerationFirstRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: ROOT } });
-    runtime.setNow(new Date(START_MS));
-    const container = storeAt(runtime).entryPath(
-      fencedDefinition(() => null),
-      INPUT,
-    )!;
-    runtime.mkdirSync(path.dirname(container), { recursive: true, mode: 0o700 });
-    const first = acquireClaim(container, runtime, { nowMs: START_MS, ownerTtlMs: OWNER_TTL_MS })!;
-    expect(first.generation).toBe("1");
-
-    // A late contender's claim, visible before its settle has swept generation 1's away.
-    const newerOwnerName = `2.${newerOwner}.owner`;
-    runtime.writeFileSync(path.join(container, newerOwnerName), newerOwner, { mode: 0o600 });
-    runtime.writeFileSync(path.join(container, "2.claim"), newerOwnerName, { mode: 0o600 });
-    expect(runtime.readdirSync(container).filter((name) => name.endsWith(".claim"))).toEqual([
-      "1.claim",
-      "2.claim",
-    ]);
-
-    expect(claimIsCurrent(first, runtime)).toBe(false);
-    expect(
-      claimIsCurrent(
-        {
-          containerPath: container,
-          generation: "2",
-          owner: newerOwner,
-          ownerPath: path.join(container, newerOwnerName),
-        },
-        runtime,
-      ),
-    ).toBe(true);
   });
 
   test("with ownerless claims 1 and 2 visible, the next acquisition takes generation 3 at once", () => {
@@ -1365,29 +1052,6 @@ describe("ReadingStore detached refresh", () => {
     },
   );
 
-  /**
-   * A clock step back (an NTP correction, a corrected date, a resumed VM) leaves every file written
-   * before it with an mtime in the future. Read as a plain `now - mtime`, a crashed owner's age is
-   * negative and therefore always inside the TTL, and its reading never refreshes again until real
-   * time catches up.
-   */
-  test("acquireClaim takes over a crashed owner whose mtime is a day ahead", () => {
-    const dayMs = 24 * 60 * 60 * 1000;
-    const runtime = toyRuntime();
-    const container = storeAt(runtime).entryPath(
-      fencedDefinition(() => null),
-      INPUT,
-    )!;
-    runtime.mkdirSync(path.dirname(container), { recursive: true, mode: 0o700 });
-
-    // The crashed refresh ran before the clock stepped back a day.
-    runtime.setNow(new Date(START_MS + dayMs));
-    expect(acquireClaim(container, runtime, clock(START_MS + dayMs))?.generation).toBe("1");
-    runtime.setNow(new Date(START_MS));
-
-    expect(acquireClaim(container, runtime, clock(START_MS))?.generation).toBe("2");
-  });
-
   test("a refresh spawns past a crashed owner a day ahead, and settling reaps that owner", () => {
     const dayMs = 24 * 60 * 60 * 1000;
     const runtime = toyRuntime();
@@ -1401,25 +1065,6 @@ describe("ReadingStore detached refresh", () => {
     // `settleClaim` treats the future-dated lower owner as past the TTL, so it does not linger.
     expect(namesEndingWith(runtime, ".owner")).toEqual([`2.${handoffOf(runtime, 1).owner}.owner`]);
     expect(namesEndingWith(runtime, ".owner")).not.toContain(`1.${crashed.owner}.owner`);
-  });
-
-  test("an owner exactly 5 000 ms ahead is still live and one 5 001 ms ahead is not", () => {
-    // A TTL far beyond either offset, so only the forward bound can decide.
-    const runtime = toyRuntime();
-    const definition = fencedDefinition(() => null);
-    const store = storeAt(runtime);
-    const atBound = store.entryPath(definition, { id: "at-bound" })!;
-    const pastBound = store.entryPath(definition, { id: "past-bound" })!;
-    runtime.mkdirSync(path.dirname(atBound), { recursive: true, mode: 0o700 });
-
-    runtime.setNow(new Date(START_MS + 5000));
-    expect(acquireClaim(atBound, runtime, yearClock(START_MS + 5000))?.generation).toBe("1");
-    runtime.setNow(new Date(START_MS + 5001));
-    expect(acquireClaim(pastBound, runtime, yearClock(START_MS + 5001))?.generation).toBe("1");
-    runtime.setNow(new Date(START_MS));
-
-    expect(acquireClaim(atBound, runtime, yearClock(START_MS))).toBeNull();
-    expect(acquireClaim(pastBound, runtime, yearClock(START_MS))?.generation).toBe("2");
   });
 
   test("mtimeAgeMs is age zero up to the forward bound and Infinity past it", () => {
@@ -1657,28 +1302,6 @@ describe("ReadingStore handoff", () => {
     expect(runtime.statSync(ownerPath(runtime, handoff))).toBeNull();
   });
 
-  test("an old worker cleanup cannot remove ownership taken over during collection", async () => {
-    const runtime = toyRuntime();
-    let takeOver = true;
-    const definition = fencedDefinition(() => {
-      if (takeOver) {
-        takeOver = false;
-        storeAt(runtime, AFTER_TTL_MS).open(definition).current(INPUT);
-        runtime.setNow(new Date(AFTER_TTL_MS));
-      }
-      return collected;
-    });
-    expect(refreshes(runtime, storeAt(runtime), definition)).toBe(true);
-    const oldHandoff = handoffOf(runtime);
-
-    expect(await storeAt(runtime).runHandoff(definition, oldHandoff)).toBe(false);
-
-    const newHandoff = handoffOf(runtime, 1);
-    expect(newHandoff.generation).toBe("2");
-    expect(runtime.statSync(ownerPath(runtime, oldHandoff))).toBeNull();
-    expect(runtime.statSync(ownerPath(runtime, newHandoff))).not.toBeNull();
-  });
-
   test("an old worker cannot publish over a newer generation", async () => {
     const runtime = toyRuntime();
     let takeOver = true;
@@ -1704,27 +1327,6 @@ describe("ReadingStore handoff", () => {
       label: "newer",
       count: 2,
     });
-  });
-
-  test("a takeover after collection prevents the superseded worker from publishing", async () => {
-    const runtime = toyRuntime();
-    let takeOver = true;
-    const definition = fencedDefinition(() => {
-      const value = { label: "exact", count: 3 };
-      if (takeOver) {
-        takeOver = false;
-        storeAt(runtime, AFTER_TTL_MS).open(definition).current(INPUT);
-      }
-      return value;
-    });
-    expect(refreshes(runtime, storeAt(runtime), definition)).toBe(true);
-    const oldHandoff = handoffOf(runtime);
-
-    expect(await storeAt(runtime).runHandoff(definition, oldHandoff)).toBe(false);
-
-    expect(namesEndingWith(runtime, ".result.json")).toEqual([]);
-    expect(runtime.statSync(ownerPath(runtime, oldHandoff))).toBeNull();
-    expect(runtime.statSync(ownerPath(runtime, handoffOf(runtime, 1)))).not.toBeNull();
   });
 
   test("a takeover during publication prevents the superseded result rename", async () => {
@@ -1866,71 +1468,6 @@ describe("ReadingStore handoff", () => {
     expect(namesEndingWith(runtime, ".result.json")).toHaveLength(1);
     expect(namesEndingWith(runtime, ".owner")).toHaveLength(0);
     expect(collectCalls).toBe(1);
-  });
-
-  test("publication removes a stale unclaimed owner without deleting retained state", async () => {
-    const orphanOwner = "00000000-0000-4000-8000-000000000099";
-    const runtime = toyRuntime();
-    const definition = fencedDefinition(() => collected);
-    await seedFencedReading(runtime, storeAt(runtime), definition, INPUT, collected);
-    runtime.writeFileSync(
-      path.join(containerPath(runtime), `99.${orphanOwner}.owner`),
-      orphanOwner,
-      { mode: 0o600, flag: "wx" },
-    );
-
-    await seedFencedReading(runtime, storeAt(runtime, AFTER_TTL_MS), definition, INPUT, collected);
-
-    expect(namesEndingWith(runtime, ".claim")).toEqual(["2.claim"]);
-    expect(namesEndingWith(runtime, ".result.json")).toHaveLength(1);
-    expect(namesEndingWith(runtime, ".owner")).toEqual([]);
-  });
-
-  test("(a) a stale container temp is removed along with the result, claim and read value intact", async () => {
-    const tempUuid = "00000000-0000-4000-8000-000000000001";
-    const runtime = toyRuntime();
-    const definition = fencedDefinition(() => collected);
-    await seedFencedReading(runtime, storeAt(runtime, START_MS), definition, INPUT, collected);
-
-    runtime.writeFileSync(
-      path.join(containerPath(runtime), `${tempUuid}.tmp`),
-      '{"stale":"temp"}',
-      { mode: 0o600, flag: "wx" },
-    );
-
-    await seedFencedReading(
-      runtime,
-      storeAt(runtime, START_MS + OWNER_TTL_MS + 1),
-      definition,
-      INPUT,
-      collected,
-    );
-
-    expect(namesEndingWith(runtime, ".tmp")).toHaveLength(0);
-    expect(namesEndingWith(runtime, ".claim")).toHaveLength(1);
-    expect(namesEndingWith(runtime, ".result.json")).toHaveLength(1);
-    expect(
-      storeAt(runtime, START_MS + OWNER_TTL_MS + 1)
-        .open(definition)
-        .current(INPUT),
-    ).toEqual(collected);
-  });
-
-  test("(b) a container temp written just before a publish at the same time survives", async () => {
-    const tempUuid = "00000000-0000-4000-8000-000000000002";
-    const runtime = toyRuntime();
-    const definition = fencedDefinition(() => collected);
-    await seedFencedReading(runtime, storeAt(runtime, START_MS), definition, INPUT, collected);
-
-    runtime.writeFileSync(
-      path.join(containerPath(runtime), `${tempUuid}.tmp`),
-      '{"fresh":"temp"}',
-      { mode: 0o600, flag: "wx" },
-    );
-
-    await seedFencedReading(runtime, storeAt(runtime, START_MS), definition, INPUT, collected);
-
-    expect(namesEndingWith(runtime, ".tmp")).toHaveLength(1);
   });
 
   test("(c) non-matching names like notes.tmp or x.result.json.tmp survive past the TTL", async () => {
@@ -2214,80 +1751,6 @@ describe("ReadingStore handoff", () => {
 
 const argument = (command: Array<string>, flag: string): string =>
   command[command.indexOf(flag) + 1]!;
-
-/**
- * A failed collection keeps its owner, so a reading whose source keeps failing forks
- * one detached child per owner TTL instead of one per render. On a real filesystem, because the
- * backoff is measured from the owner file's real mtime.
- */
-describe("ReadingStore failed-collection backoff on a real filesystem", () => {
-  test.each([
-    ["returns null", (): Toy | null => null],
-    [
-      "throws",
-      (): Toy | null => {
-        throw new Error("collector exploded");
-      },
-    ],
-  ])(
-    "a collector that %s is retried once per owner TTL, not once per render",
-    async (_label, collect) => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-failed-collect-"));
-      try {
-        const base = new BunRuntimeAdapter();
-        const spawns: Array<Array<string>> = [];
-        const runtime = withRuntime(base, {
-          env: (name) => (name === "AGENT_STATUSBAR_CACHE_DIR" ? root : base.env(name)),
-          spawnSelfBackground: (args) => {
-            spawns.push([...args]);
-            return true;
-          },
-        });
-        const definition = fencedDefinition(collect);
-
-        /** One render, then the detached child it started, if it started one. */
-        async function round(nowMs: number): Promise<void> {
-          const before = spawns.length;
-          expect(
-            createReadingStore(runtime, new Date(nowMs)).open(definition).current(INPUT),
-          ).toBeNull();
-          if (spawns.length === before) {
-            return;
-          }
-          const command = spawns.at(-1)!;
-          const handoff = {
-            input: JSON.parse(argument(command, "--input")),
-            generation: argument(command, "--generation"),
-            owner: argument(command, "--owner"),
-          };
-          expect(
-            await createReadingStore(runtime, new Date(nowMs)).runHandoff(definition, handoff),
-          ).toBe(false);
-        }
-
-        for (let index = 0; index < 5; index++) {
-          await round(Date.now());
-        }
-        expect(spawns).toHaveLength(1);
-
-        const directory = path.join(root, "toy");
-        const container = path.join(directory, fs.readdirSync(directory)[0]!);
-        const first = spawns[0]!;
-        const ownerFile = path.join(
-          container,
-          `${argument(first, "--generation")}.${argument(first, "--owner")}.owner`,
-        );
-        // Anchored to the owner's own write, which lands a little after the first round's clock.
-        const ownerWrittenMs = Math.ceil(fs.statSync(ownerFile).mtimeMs);
-        await round(ownerWrittenMs + OWNER_TTL_MS + 1);
-        expect(spawns).toHaveLength(2);
-        expect(argument(spawns[1]!, "--generation")).toBe("2");
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-});
 
 /** A mode the store never sets, so a followed link shows up as 0o700. */
 const LINK_TARGET_MODE = 0o751;

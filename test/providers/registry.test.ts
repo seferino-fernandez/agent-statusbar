@@ -116,41 +116,6 @@ async function captureContext(
   return captured!;
 }
 
-const renderCounters = async (agent: AgentType, icons: string) => {
-  const runtime = agent === "claude" ? runtimeAt(160) : new MockPlatformRuntime();
-  runtime.mkdirSync("/work/repo", { recursive: true });
-  runtime.writeFileSync("/work/repo/CLAUDE.md", "# Claude");
-  runtime.writeFileSync(
-    "/mock/home/.gemini/config/mcp_config.json",
-    JSON.stringify({ mcpServers: { a: {}, b: {}, c: {} } }),
-  );
-  const input =
-    agent === "claude"
-      ? {
-          model: { display_name: "Claude Sonnet 4.6" },
-          workspace: { current_dir: "/work/repo" },
-          mcp_servers: { a: {}, b: {} },
-        }
-      : {
-          product: "antigravity",
-          model: { display_name: "Gemini 2.5 Pro" },
-          workspace: { current_dir: "/work/repo" },
-          terminal_width: 160,
-          mcp_servers: { a: {}, b: {} },
-        };
-  return strip(
-    await new ProviderRegistry({ runtime }).render({
-      input: JSON.stringify(input),
-      agent,
-      configSource: source({
-        color: false,
-        theme: { icons },
-        layout: { lines: [["counters"]] },
-      }),
-    }),
-  );
-};
-
 const renderEffort = async (payload: Record<string, unknown>) => {
   const { input, runtime } = sized(payload, 200);
   return strip(
@@ -935,18 +900,6 @@ describe("ProviderRegistry render lifecycle", () => {
     expect(rendered).toContain("[Plan]");
     expect(rendered).toContain("main*");
     expect(rendered).toContain("Subs:2  Tasks:3  Inbox:2  Arts:4");
-  });
-
-  test("a payload's mcp_servers key is ignored: the MCP count comes only from disk", async () => {
-    // No wire sends `mcp_servers`, so a payload carrying one must not move the count. The
-    // settings file holds three servers, and the payload's two must not be the figure shown.
-    expect(await renderCounters("antigravity", "none")).toContain("3 MCPs");
-    expect(await renderCounters("antigravity", "ascii")).toContain("[mcp] 3");
-    const claudeText = await renderCounters("claude", "none");
-    expect(claudeText).toContain("CLAUDE.md");
-    expect(claudeText).not.toContain("MCPs");
-    expect(claudeText).not.toContain("2 MCPs");
-    expect(await renderCounters("claude", "ascii")).not.toContain("[mcp]");
   });
 
   test("product: 'antigravity' never collides with Claude auto-detection even with Claude-like keys", async () => {

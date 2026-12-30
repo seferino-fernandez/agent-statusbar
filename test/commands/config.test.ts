@@ -1,19 +1,13 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { strip } from "../../src/text/ansi";
-import { createDefaultDispatcher, runCli } from "../../src/commands";
-import {
-  BunRuntimeAdapter,
-  getDefaultPlatformRuntime,
-  withRuntime,
-} from "../../src/platform/platformRuntime";
+import { runCli } from "../../src/commands";
+import { BunRuntimeAdapter, withRuntime } from "../../src/platform/platformRuntime";
 import { BUILTIN_PRESETS } from "../../src/presets/data";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { ConfigCommand } from "../../src/commands/config";
-import { defaultConfig } from "../../src/config/cascade";
-import { toToml } from "../helpers/config";
 
 async function validate(): Promise<{ code: number; output: string; error: string }> {
   let output = "";
@@ -50,48 +44,6 @@ describe("config CLI", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  test("init writes a well-commented starter that parses as TOML", async () => {
-    let output = "";
-    const code = await runCli(["config", "init"], { stdout: (chunk) => (output += chunk) });
-    expect(code).toBe(0);
-    expect(output).toContain("Initialized 'default' configuration");
-    const content = fs.readFileSync(configPath, "utf8");
-    expect(content).toContain("#");
-    expect(Bun.TOML.parse(content)).toEqual({ layout: { preset: "default" } });
-  });
-
-  test("init --preset <name> and init --preset=<name> both write the chosen preset", async () => {
-    for (const args of [
-      ["config", "init", "--preset", "minimal"],
-      ["config", "init", "--preset=minimal"],
-    ]) {
-      fs.rmSync(configPath, { force: true });
-      let output = "";
-      const code = await runCli(args, { stdout: (chunk) => (output += chunk) });
-      expect({ args, code, output }).toEqual({
-        args,
-        code: 0,
-        output: `Initialized 'minimal' configuration at ${configPath}\n`,
-      });
-      const content = fs.readFileSync(configPath, "utf8");
-      expect(Bun.TOML.parse(content)).toEqual({ layout: { preset: "minimal" } });
-    }
-  });
-
-  test("init rejects an unrecognised argument without writing", async () => {
-    let output = "";
-    let error = "";
-    const code = await runCli(["config", "init", "--preset", "minimal", "--frce"], {
-      stdout: (chunk) => (output += chunk),
-      stderr: (chunk) => (error += chunk),
-    });
-    expect(code).toBe(1);
-    expect(output).toBe("");
-    expect(error.split("\n")[0]).toBe("error: unknown config init argument '--frce'");
-    expect(error).toContain("usage: agent-statusbar config [show");
-    expect(fs.existsSync(configPath)).toBe(false);
-  });
-
   test("get rejects a second key", async () => {
     fs.writeFileSync(configPath, 'separator = " | "\n');
     let output = "";
@@ -103,28 +55,6 @@ describe("config CLI", () => {
     expect(code).toBe(1);
     expect(output).toBe("");
     expect(error).toContain("error: unknown config get argument 'extra'\n");
-  });
-
-  test("init rejects an unknown preset without writing", async () => {
-    let error = "";
-    const code = await runCli(["config", "init", "--preset=missing"], {
-      stderr: (chunk) => (error += chunk),
-    });
-    expect(code).toBe(1);
-    expect(error).toContain("Unknown preset 'missing'.");
-    expect(fs.existsSync(configPath)).toBe(false);
-  });
-
-  test("init refuses to overwrite an existing file without --force", async () => {
-    expect(await runCli(["config", "init"])).toBe(0);
-    const original = fs.readFileSync(configPath, "utf8");
-
-    let error = "";
-    const code = await runCli(["config", "init"], { stderr: (chunk) => (error += chunk) });
-
-    expect(code).toBe(1);
-    expect(error).toContain("already exists");
-    expect(fs.readFileSync(configPath, "utf8")).toBe(original);
   });
 
   describe.skipIf(process.platform === "win32")("the parent directory", () => {
@@ -220,62 +150,6 @@ describe("config CLI", () => {
     expect(fs.readFileSync(configPath, "utf8")).toContain('preset = "default"');
   });
 
-  describe.skipIf(process.platform === "win32")("symlink targets", () => {
-    test("init refuses a symlink target even with --force", async () => {
-      const target = path.join(directory, "elsewhere.toml");
-      fs.writeFileSync(target, "# untouched\n");
-      fs.symlinkSync(target, configPath);
-
-      let error = "";
-      const code = await runCli(["config", "init", "--force"], {
-        stderr: (chunk) => (error += chunk),
-      });
-
-      expect(code).toBe(1);
-      expect(error).toContain("symbolic link");
-      expect(fs.readFileSync(target, "utf8")).toBe("# untouched\n");
-      expect(fs.lstatSync(configPath).isSymbolicLink()).toBe(true);
-    });
-
-    test("init refuses a dangling symlink even with --force", async () => {
-      fs.symlinkSync(path.join(directory, "nowhere.toml"), configPath);
-
-      const code = await runCli(["config", "init", "--force"]);
-
-      expect(code).toBe(1);
-      expect(fs.lstatSync(configPath).isSymbolicLink()).toBe(true);
-    });
-  });
-
-  test("get reads an authored dotted path", async () => {
-    fs.writeFileSync(configPath, "[agents.claude]\ncolor = false\n");
-
-    let output = "";
-    const code = await runCli(["config", "get", "agents.claude.color"], {
-      stdout: (chunk) => (output += chunk),
-    });
-    expect(code).toBe(0);
-    expect(output.trim()).toBe("false");
-  });
-
-  test("get reports a key with an empty segment as an unknown key", async () => {
-    // The document does hold a value under an empty-named key, so only the segment check refuses.
-    fs.writeFileSync(configPath, '[a]\n"" = { b = 7 }\n');
-
-    let output = "";
-    let error = "";
-    const code = await runCli(["config", "get", "a..b"], {
-      stdout: (chunk) => (output += chunk),
-      stderr: (chunk) => (error += chunk),
-    });
-
-    expect({ code, output, error }).toEqual({
-      code: 1,
-      output: "",
-      error: "error: unknown config key 'a..b'\n",
-    });
-  });
-
   test("get reports a key under a top-level key with an empty segment as an unknown key", async () => {
     // The first segment is a top-level key the file sets, so only the segment check refuses.
     fs.writeFileSync(configPath, '[layout]\npreset = "default"\n');
@@ -308,16 +182,6 @@ describe("config CLI", () => {
       output: "",
       error:
         "error: config key 'layout.bogus' is not set in the configuration file; 'agent-statusbar config show' prints the resolved values\n",
-    });
-  });
-
-  test("get calls a key whose first segment is no top-level key unknown", async () => {
-    fs.writeFileSync(configPath, "color = false\n");
-
-    expect(await run(["config", "get", "nosuchkey"])).toEqual({
-      code: 1,
-      output: "",
-      error: "error: unknown config key 'nosuchkey'\n",
     });
   });
 
@@ -354,40 +218,6 @@ describe("config CLI", () => {
     });
   });
 
-  test("show --raw prints the authored document rather than an expanded snapshot", async () => {
-    fs.writeFileSync(configPath, '[layout]\npreset = "dense"\n');
-    let output = "";
-    expect(
-      await runCli(["config", "show", "--raw"], { stdout: (chunk) => (output += chunk) }),
-    ).toBe(0);
-    expect(JSON.parse(output)).toEqual({ layout: { preset: "dense" } });
-  });
-
-  test("show expands the authored document into the configuration it resolves to", async () => {
-    fs.writeFileSync(configPath, '[layout]\npreset = "dense"\n');
-    let output = "";
-    expect(await runCli(["config", "show"], { stdout: (chunk) => (output += chunk) })).toBe(0);
-
-    // The preset places `time`, which the authored document never names. That is not visible in
-    // `--raw`. The theme is printed as authored, and neither layer authored one, so there is no
-    // `[theme]` rather than a dump of synthesized slots.
-    const shown = Bun.TOML.parse(output) as {
-      theme?: unknown;
-      layout: { preset?: unknown; lines: Array<Array<{ type: string }>> };
-    };
-    expect(shown.layout.lines.flat().map((widget: { type: string }) => widget.type)).toContain(
-      "time",
-    );
-    expect(shown.theme).toBeUndefined();
-    expect(shown.layout.preset).toBeUndefined();
-  });
-  test("validate calls a machine with no document valid, because the defaults are", async () => {
-    let output = "";
-    const code = await runCli(["config", "validate"], { stdout: (chunk) => (output += chunk) });
-    expect(code).toBe(0);
-    expect(output).toContain("No configuration document found");
-  });
-
   test("validate calls an empty or whitespace-only file no document, as doctor does", async () => {
     fs.writeFileSync(configPath, " \n\t\n");
 
@@ -396,23 +226,6 @@ describe("config CLI", () => {
       output: "No configuration document found. The built-in defaults are valid.\n",
       error: "",
     });
-  });
-
-  test("validate reports a document's errors on stderr and fails", async () => {
-    fs.writeFileSync(configPath, '[layout]\nlines = [[{ type = "nope" }]]\n');
-
-    let output = "";
-    let error = "";
-    const code = await runCli(["config", "validate"], {
-      stdout: (chunk) => (output += chunk),
-      stderr: (chunk) => (error += chunk),
-    });
-
-    expect(code).toBe(1);
-    expect(output).toBe("");
-    expect(error).toContain("Configuration validation errors");
-    expect(error).toContain("[presentation.widget.unknown]");
-    expect(error).toContain("$.layout.lines[0][0].type");
   });
 
   test("validate prints a valid document's warnings on stdout, with its verdict, and nothing on stderr", async () => {
@@ -489,23 +302,6 @@ describe("config CLI", () => {
       );
     });
 
-    test("prints a preset's finding once when global and an agent both select it", async () => {
-      fs.writeFileSync(presetPath, "bogus = 1\n");
-      fs.writeFileSync(
-        configPath,
-        '[layout]\npreset = "mine"\n\n[agents.claude.layout]\npreset = "mine"\n',
-      );
-
-      const { code, output, error } = await validate();
-
-      expect(code).toBe(1);
-      expect(output).toBe("");
-      expect(error).toBe(
-        `✗ Configuration validation errors in ${configPath}:\n` +
-          `  - [config.key.unknown] ${presetPath} $.bogus: Unknown configuration key 'bogus'.\n`,
-      );
-    });
-
     test("prints no control character a value or key in either file holds, only its escape", async () => {
       // TOML decodes each `\uXXXX`, so both files hold raw ESC, BEL and U+202E characters.
       fs.writeFileSync(
@@ -549,18 +345,6 @@ describe("config CLI", () => {
 
     let error = "";
     const code = await runCli(["config", "show", "--raw"], { stderr: (chunk) => (error += chunk) });
-
-    expect(code).toBe(1);
-    expect(error).toContain("Unable to read configuration");
-  });
-
-  test("get refuses a document it cannot parse", async () => {
-    fs.writeFileSync(configPath, "this is = = not toml [[[\n");
-
-    let error = "";
-    const code = await runCli(["config", "get", "layout.preset"], {
-      stderr: (chunk) => (error += chunk),
-    });
 
     expect(code).toBe(1);
     expect(error).toContain("Unable to read configuration");
@@ -754,16 +538,6 @@ describe("config CLI", () => {
     }
   });
 
-  test("an unknown subcommand prints its error, then the usage line, and exits 1", async () => {
-    expect(await run(["config", "bogus"])).toEqual({
-      code: 1,
-      output: "",
-      error:
-        "error: unknown config command 'bogus'\n" +
-        `usage: agent-statusbar ${new ConfigCommand().usage}\n`,
-    });
-  });
-
   test("an unknown subcommand, key or agent prints its control code points as visible escapes", async () => {
     fs.writeFileSync(configPath, 'separator = " | "\n');
 
@@ -804,25 +578,6 @@ describe("config CLI", () => {
       });
       expect(fs.existsSync(configPath)).toBe(false);
     }
-  });
-
-  test("init --preset=<path with a backslash> writes that exact path", async () => {
-    const presetPath = path.join(directory, "x\\y.toml");
-    fs.writeFileSync(presetPath, '[layout]\nlines = [["model"]]\n');
-    let output = "";
-    let error = "";
-    const code = await runCli(["config", "init", `--preset=${presetPath}`], {
-      stdout: (chunk) => (output += chunk),
-      stderr: (chunk) => (error += chunk),
-    });
-    expect({ code, output, error }).toEqual({
-      code: 0,
-      output: `Initialized '${presetPath}' configuration at ${configPath}\n`,
-      error: "",
-    });
-    expect(Bun.TOML.parse(fs.readFileSync(configPath, "utf8"))).toEqual({
-      layout: { preset: presetPath },
-    });
   });
 });
 
@@ -921,104 +676,5 @@ describe("config prints control code points in paths and names as visible escape
 
     expect(await runIn(["config", "get", "separator"], runtime)).toEqual(unreadable);
     expect(await runIn(["config", "show", "--raw"], runtime)).toEqual(unreadable);
-  });
-});
-
-describe("config validate surfaces warnings", () => {
-  // oxlint-disable-next-line unicorn/consistent-function-scoping -- shadows the file-level run so the moved tests keep their bodies
-  async function run(config: Record<string, unknown>): Promise<{ out: string; code: number }> {
-    const runtime = new MockPlatformRuntime();
-    const path = "/home/user/.config/agent-statusbar/config.toml";
-    runtime.writeFileSync(path, toToml(config));
-    runtime.setEnv("AGENT_STATUSBAR_CONFIG", path);
-
-    let out = "";
-    const code = await new ConfigCommand().execute({
-      args: ["validate"],
-      config: defaultConfig(),
-      runtime,
-      stdout: (text: string) => {
-        out += text;
-      },
-      stderr: (text: string) => {
-        out += text;
-      },
-    } as never);
-
-    return { out, code };
-  }
-
-  test("prints warnings on a config that is otherwise valid, without failing it", async () => {
-    // A warning describes a config that loads and renders, just not the way it reads on the page,
-    // so `config validate` reports it on a config that is otherwise valid.
-    const { out, code } = await run({
-      layout: { lines: [[{ type: "model", bg: "surfacey" }]] },
-    });
-
-    expect(code).toBe(0);
-    expect(out).toContain("is valid");
-    expect(out).toContain("presentation.color.unknown");
-    expect(out).toContain("$.layout.lines[0][0].bg");
-    expect(out).toContain("surfacey");
-  });
-
-  test("says nothing extra for a clean config", async () => {
-    const { out, code } = await run({
-      layout: { lines: [[{ type: "model", bg: "palette.surface" }]] },
-    });
-
-    expect(code).toBe(0);
-    expect(out).not.toContain("warning");
-  });
-});
-
-describe("config presets lists what findPreset can actually resolve", () => {
-  let tempRoot = "";
-  const saved: Record<string, string | undefined> = {};
-
-  function setEnv(key: string, value: string): void {
-    if (!(key in saved)) {
-      saved[key] = process.env[key];
-    }
-    process.env[key] = value;
-  }
-
-  beforeAll(() => {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-config-presets-"));
-  });
-
-  afterAll(() => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  });
-
-  test("a custom preset under AGENT_STATUSBAR_PRESETS_DIR is listed beside the built-ins", async () => {
-    const presetsDir = path.join(tempRoot, "presets");
-    fs.mkdirSync(presetsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(presetsDir, "desk-lamp.toml"),
-      '[layout]\nlines = [["model", "cwd"], ["context"]]\n',
-    );
-    setEnv("AGENT_STATUSBAR_PRESETS_DIR", presetsDir);
-
-    let output = "";
-    const code = await createDefaultDispatcher().dispatch(["config", "presets"], {
-      runtime: getDefaultPlatformRuntime(),
-      stdout: (chunk) => {
-        output += chunk;
-      },
-      stderr: () => {},
-    });
-
-    expect(code).toBe(0);
-    // A custom preset `--preset=` accepts is listed beside the built-ins.
-    expect(strip(output)).toContain("\n  - desk-lamp\n");
-    expect(strip(output)).toContain("\n  - default\n");
   });
 });

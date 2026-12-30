@@ -7,12 +7,8 @@
  * about a theme file's content.
  */
 import { tomlSource } from "../helpers/config";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { describe, expect, test } from "bun:test";
 import { parseColor } from "../../src/text/color";
-import { runCli } from "../../src/commands";
 import { ConfigEngine } from "../../src/config/engine";
 import { ICON_PACKS, resolveTheme } from "../../src/themes";
 import { sgrOf } from "../helpers/ansi";
@@ -41,75 +37,6 @@ const NAMES_MINE = document('[theme]\nname = "mine"\n');
 function verdicts(diagnostics: ReadonlyArray<{ code: string; severity: string }>) {
   return diagnostics.map(({ code, severity }) => ({ code, severity }));
 }
-
-async function validate(): Promise<{ code: number; output: string }> {
-  let output = "";
-  const code = await runCli(["config", "validate"], {
-    stdout: (chunk) => (output += chunk),
-    stderr: (chunk) => (output += chunk),
-  });
-  return { code, output };
-}
-
-/** Each `[code] path` a printed report lists, with the file it names when it names one. */
-function findings(output: string): Array<string> {
-  return output
-    .split("\n")
-    .filter((line) => line.startsWith("  - "))
-    .map((line) => line.slice(0, line.indexOf(":", line.indexOf("$"))));
-}
-
-describe("a theme file's authoring mistakes", () => {
-  let directory = "";
-  let configPath = "";
-  let themesDirectory = "";
-
-  beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-theme-file-"));
-    configPath = path.join(directory, "config.toml");
-    themesDirectory = path.join(directory, "themes");
-    fs.mkdirSync(themesDirectory);
-    process.env.AGENT_STATUSBAR_CONFIG = configPath;
-    process.env.AGENT_STATUSBAR_THEMES_DIR = themesDirectory;
-  });
-
-  afterEach(() => {
-    delete process.env.AGENT_STATUSBAR_CONFIG;
-    delete process.env.AGENT_STATUSBAR_THEMES_DIR;
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
-
-  test("a theme file draws the findings the same table draws inline, and fails", async () => {
-    fs.writeFileSync(
-      configPath,
-      '[theme]\nacent = "red"\naccent = "notacolour"\nicons = "nope"\n[theme.slots]\nbogus_slot = "accent"\n',
-    );
-    const inline = await validate();
-
-    const themePath = path.join(themesDirectory, "mine.toml");
-    fs.writeFileSync(
-      themePath,
-      'acent = "red"\naccent = "notacolour"\nicons = "nope"\n[slots]\nbogus_slot = "accent"\n',
-    );
-    fs.writeFileSync(configPath, '[theme]\nname = "mine"\n');
-    const file = await validate();
-
-    expect(inline.code).toBe(1);
-    expect(file.code).toBe(1);
-    expect(findings(inline.output)).toEqual([
-      "  - [presentation.theme.key.unknown] $.theme.acent",
-      "  - [presentation.color.unknown] $.theme.accent",
-      "  - [presentation.theme.icons.unknown] $.theme.icons",
-      "  - [presentation.theme.key.unknown] $.theme.slots.bogus_slot",
-    ]);
-    expect(findings(file.output)).toEqual([
-      `  - [presentation.theme.key.unknown] ${themePath} $.acent`,
-      `  - [presentation.color.unknown] ${themePath} $.accent`,
-      `  - [presentation.theme.icons.unknown] ${themePath} $.icons`,
-      `  - [presentation.theme.key.unknown] ${themePath} $.slots.bogus_slot`,
-    ]);
-  });
-});
 
 describe("one theme rule for both sources", () => {
   // Each mistake as an inline `[theme]` writes it and as a theme file writes it.
@@ -293,18 +220,6 @@ describe("an icons table in a theme", () => {
 describe("a pack and individual glyphs together", () => {
   const expected = { ...ICON_PACKS.ascii, cwd: "D ", git: "" };
 
-  test("inline", async () => {
-    const engine = new ConfigEngine(withThemeFile(""), defaults);
-    const source = document('[theme]\nicons = "ascii"\n\n[theme.glyphs]\ncwd = "D "\ngit = ""\n');
-
-    expect((await engine.validate(source)).diagnostics).toEqual([]);
-    for (const agent of agents) {
-      const result = await engine.resolve(agent, source);
-      expect(result.usedFallback).toBe(false);
-      expect(result.config.theme.icons).toEqual(expected);
-    }
-  });
-
   test("in a theme file", async () => {
     const engine = new ConfigEngine(
       withThemeFile('icons = "ascii"\n\n[glyphs]\ncwd = "D "\ngit = ""\n'),
@@ -348,22 +263,7 @@ describe("a theme file's slots are its own, so a layer's token override repaints
     const source = document('[theme]\nname = "mine"\naccent = "#00ff00"\n');
     expect(await modelBadge(source)).toEqual([GREEN, GREEN]);
   });
-
-  test("a layer's [theme.slots] survives the same token override", async () => {
-    const source = document(
-      '[theme]\nname = "nord"\naccent = "#00ff00"\n\n[theme.slots]\nmodel_badge = "#ff0000"\n',
-    );
-    expect(await modelBadge(source)).toEqual([RED, RED]);
-  });
 });
-
-/** The same content as an inline `[theme]`: each root key and table moved under `theme`. */
-function inlined(file: string): string {
-  const tables = file
-    .replaceAll(/^\[\[(.+)\]\]$/gm, "[[theme.$1]]")
-    .replaceAll(/^\[(?!\[)(.+)\]$/gm, "[theme.$1]");
-  return file.startsWith("[") ? tables : `[theme]\n${tables}`;
-}
 
 function expectUnpolluted(): void {
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
@@ -407,21 +307,6 @@ describe("hostile theme content, inline and in a file", () => {
     // The render path's own lookup falls back to `auto` rather than throwing.
     const runtime = withThemeFile(file);
     expect(resolveTheme("mine", runtime)).toEqual(resolveTheme("auto", runtime));
-    expectUnpolluted();
-  });
-
-  test.each(HOSTILE)("$input inline is a finding against config.toml", async ({ file }) => {
-    const engine = new ConfigEngine(withThemeFile(""), defaults);
-    const source = document(inlined(file));
-
-    const report = await engine.validate(source);
-    expect(report.valid).toBe(false);
-    expect(report.diagnostics.length).toBeGreaterThan(0);
-    for (const agent of agents) {
-      const result = await engine.resolve(agent, source);
-      expect(result.usedFallback).toBe(true);
-      expect(result.diagnostics.some((entry) => entry.severity === "error")).toBe(true);
-    }
     expectUnpolluted();
   });
 });

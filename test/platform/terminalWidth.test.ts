@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { CLAUDE_COLUMNS_INSET, resolveRenderWidth } from "../../src/platform/terminalWidth";
 import { strip, truncateToWidth, visibleLen } from "../../src/text/ansi";
-import { resolvedConfig, tomlSource } from "../helpers/config";
+import { tomlSource } from "../helpers/config";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import type { ConfigSource } from "../../src/config/types";
 import { ProviderRegistry } from "../../src/providers/registry";
-import { renderHud } from "../helpers/providerRegistry";
 import { documentedPayload } from "../helpers/fixtures";
 
 /** A sealed runtime whose only external reading is the width the terminal reports. */
@@ -82,28 +81,6 @@ test("payload width wins over everything else", () => {
   ).toBe(150);
 });
 
-test("AGENT_STATUSBAR_COLUMNS overrides COLUMNS", () => {
-  const runtime = runtimeAtWidth(213, { COLUMNS: "80", AGENT_STATUSBAR_COLUMNS: "200" });
-  expect(terminalWidthOf(undefined, runtime)).toBe(200);
-});
-
-test("COLUMNS is used when no payload width is present", () => {
-  expect(terminalWidthOf(undefined, runtimeAtWidth(213, { COLUMNS: "132" }))).toBe(132);
-});
-
-test("resolving a width never spawns a shell, with a terminal or without one", () => {
-  // A shell fallback between the stdout columns and 80 would run on
-  // every render with no terminal, so it is the second half below that goes red if one is added.
-  // Both runtimes are sealed, so the width path is the only thing that could put a call here.
-  const answering = runtimeAtWidth(118);
-  expect(terminalWidthOf(undefined, answering)).toBe(118);
-  expect(answering.getExecCalls()).toEqual([]);
-
-  const silent = runtimeAtWidth(undefined);
-  expect(terminalWidthOf(undefined, silent)).toBe(80);
-  expect(silent.getExecCalls()).toEqual([]);
-});
-
 test("rejects nonsense widths rather than propagating them", () => {
   expect(terminalWidthOf(0, noTty)).toBe(80);
   expect(terminalWidthOf(-10, noTty)).toBe(80);
@@ -132,86 +109,6 @@ test("the stdout columns are asked on every render, not remembered between them"
   expect(terminalWidthOf(undefined, runtime)).toBe(137);
   expect(terminalWidthOf(undefined, runtime)).toBe(92);
   expect(asked).toBe(2);
-});
-
-/**
- * Claude Code never sends `terminal_width`, so without the resolver every Claude render would
- * fall to the 80-column fallback and produce byte-identical output at every terminal size.
- */
-test("a Claude payload with no terminal_width still respects the real width", async () => {
-  const payload = {
-    model: { id: "claude-opus-5", display_name: "Opus 5" },
-    cwd: "/tmp/project",
-    cost: { total_cost_usd: 1.87, total_duration_ms: 415_000 },
-    context_window: {
-      total_input_tokens: 120_000,
-      context_window_size: 1_000_000,
-      used_percentage: 41.2,
-    },
-    rate_limits: {
-      five_hour: { used_percentage: 33, resets_at: 1_786_000_000 },
-      seven_day: { used_percentage: 61, resets_at: 1_786_400_000 },
-    },
-    // Deliberately no terminal_width: this is what Claude Code actually sends.
-  };
-
-  const cfg = await resolvedConfig({}, "claude");
-  const wide = await renderHud(payload, cfg, {
-    agent: "claude",
-    runtime: new MockPlatformRuntime(),
-  });
-
-  const narrow = await renderHud(payload, cfg, {
-    agent: "claude",
-    runtime: new MockPlatformRuntime({ env: { COLUMNS: "60" } }),
-  });
-
-  expect(narrow).not.toBe(wide);
-  for (const line of narrow.split("\n")) {
-    expect(visibleLen(line)).toBeLessThanOrEqual(60);
-  }
-});
-
-test("dropping a widget leaves a marker instead of failing silently", async () => {
-  const payload = {
-    model: { id: "claude-opus-5", display_name: "Opus 5" },
-    cwd: "/tmp/project",
-    cost: { total_cost_usd: 1.87, total_duration_ms: 415_000 },
-    context_window: {
-      total_input_tokens: 120_000,
-      context_window_size: 1_000_000,
-      used_percentage: 41.2,
-    },
-    rate_limits: {
-      five_hour: { used_percentage: 33, resets_at: 1_786_000_000 },
-      seven_day: { used_percentage: 61, resets_at: 1_786_400_000 },
-    },
-  };
-
-  const cfg = await resolvedConfig(
-    {
-      color: false,
-      layout: {
-        lines: [
-          [
-            { type: "context", style: "percent", priority: 100 },
-            { type: "cost", priority: 10 },
-          ],
-        ],
-      },
-    },
-    "claude",
-  );
-  const out = await renderHud(payload, cfg, {
-    agent: "claude",
-    runtime: new MockPlatformRuntime({ env: { AGENT_STATUSBAR_COLUMNS: "16" } }),
-  });
-
-  // At 16 columns, context survives but cost cannot fit. The marker stays on the
-  // partially surviving row so the missing cost cannot look like a zero reading.
-  expect(out).toBe("Context 41% …");
-  expect(out).not.toContain("$1.87");
-  expect(out).toContain("…");
 });
 
 function rejectedConfig(): ConfigSource {

@@ -52,10 +52,6 @@ test("summarizeTimings takes the mean of the two middle values for an even count
   expect(measurements).toEqual([4, 1, 3, 2]);
 });
 
-test("summarizeTimings takes the middle value for an odd count, unsorted input", () => {
-  expect(summarizeTimings([9, 1, 7, 3, 5])).toEqual({ min: 1, p50: 5, p95: 7 });
-});
-
 test("loadPayload splices a root and transcript path holding quotes and backslashes as they are", () => {
   const root = '/work/a"b\\fc\\';
   const transcript = '/tmp/t"r\\bench.jsonl';

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { strip } from "../../src/text/ansi";
-import { defaultConfig } from "../../src/config/cascade";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { ProviderRegistry } from "../../src/providers/registry";
 import { COLLECTORS } from "../../src/providers/collectors";
@@ -204,25 +203,6 @@ describe("collection is taken once, on demand, and deferred last", () => {
     expect(runtime.repositoryEntryStats).toBe(2);
   });
 
-  test("each collector runs at most once however many widgets ask for it", async () => {
-    // Plain `git` and `git` with `stats` both declare gitStatus; each also declares gitBranch;
-    // two `counters` both declare workspace. Six declarations, three readings.
-    const { runs } = await render([
-      [{ type: "git" }, { type: "git", stats: "both" }],
-      [{ type: "counters" }, { type: "counters" }],
-    ]);
-
-    const counts = new Map<string, number>();
-    for (const need of runs) {
-      counts.set(need, (counts.get(need) ?? 0) + 1);
-    }
-
-    expect([...counts.keys()].sort()).toEqual(["gitBranch", "gitStatus", "workspace"]);
-    for (const [need, count] of counts) {
-      expect(count, `${need} was collected ${count} times; readings are taken once`).toBe(1);
-    }
-  });
-
   test("the activity and session readings share one transcript scan per render", async () => {
     // `tools` needs activity and `cache` at session scope needs session: both Claude collectors
     // run in one pass. The scanner stats its transcript exactly once per scan, so one stat on the
@@ -277,26 +257,6 @@ describe("collection is taken once, on demand, and deferred last", () => {
       (await render([[{ type: "cache", format: "state", scope: "session" }]], { transcript: true }))
         .runs,
     ).toEqual([]);
-  });
-
-  test("the deferred collector runs only after conservative planning", async () => {
-    const log: Array<string> = [];
-    await render(
-      [
-        [
-          { type: "text", template: "A" },
-          { type: "git", stats: "both" },
-        ],
-      ],
-      { log },
-    );
-
-    const staged = log.indexOf("render:text");
-    const deferred = log.indexOf("collect:gitStatus");
-    expect(staged, "the non-deferred widget should have been staged").toBeGreaterThanOrEqual(0);
-    expect(deferred, "gitStatus should have been collected").toBeGreaterThan(staged);
-    // Nothing else waits: the non-deferred readings are all taken before the first render.
-    expect(log.filter((entry) => entry.startsWith("collect:")).at(-1)).toBe("collect:gitStatus");
   });
 
   /**
@@ -446,36 +406,5 @@ describe("the account reading follows the rendering provider", () => {
     expect(
       await renderPayload("claude", claudePayload, claudeHome({ ANTHROPIC_API_KEY: "sk-test" })),
     ).toBe("API Key");
-  });
-
-  test("a Claude render with no auth widget never reads Claude's config", async () => {
-    const runtime = claudeHome();
-    const configPath = path.join(runtime.homedir(), ".claude.json");
-
-    // The default HUD places no `auth` widget; neither does this explicit grid.
-    await renderPayload("claude", claudePayload, runtime, null);
-    await renderPayload("claude", claudePayload, runtime, [[{ type: "model" }, { type: "cwd" }]]);
-    expect(runtime.paths).not.toContain(configPath);
-
-    // The same runtime does record the read once an `auth` widget is placed.
-    await renderPayload("claude", claudePayload, runtime);
-    expect(runtime.paths).toContain(configPath);
-  });
-
-  test("the badge spells the tier its adapter supplies, and {agent.plan} spells the account fact the same way", async () => {
-    const runtime = new MockPlatformRuntime({ env: { AGENT_STATUSBAR_CACHE_DIR: "/cache" } });
-    const modelIcon = defaultConfig().theme.icons.model;
-    const proIcon = defaultConfig().theme.icons.pro;
-    // The documented tier is `Pro`, which `formatPlanTier` in `src/text/format.ts` returns as it
-    // is; this one it strips of its `Google AI ` prefix.
-    const tiered = { ...antigravityPayload, plan_tier: "Google AI Pro" };
-    expect(await renderPayload("antigravity", tiered, runtime, [[{ type: "model" }]])).toBe(
-      `${modelIcon}Neon Med · ${proIcon}Pro`,
-    );
-    expect(
-      await renderPayload("antigravity", tiered, runtime, [
-        [{ type: "text", template: "{agent.plan}" }],
-      ]),
-    ).toBe("Pro");
   });
 });

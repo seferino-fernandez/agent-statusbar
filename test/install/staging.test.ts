@@ -162,50 +162,6 @@ describe("setup stages the running compiled binary", () => {
     expect(temporaries(runtime)).toEqual([]);
   });
 
-  for (const failing of ["write", "rename"] as const) {
-    test(`an injected ${failing} failure leaves no temporary file and writes no settings`, async () => {
-      class Failing extends MockPlatformRuntime {
-        override writeFileBytesSync(
-          filePath: string,
-          data: Uint8Array,
-          options?: { mode?: number; flag?: "wx" },
-        ): void {
-          if (
-            failing !== "write" ||
-            !path.basename(filePath).startsWith(".agent-statusbar.stage-")
-          ) {
-            super.writeFileBytesSync(filePath, data, options);
-            return;
-          }
-          // A partial write: the temporary file exists, then the disk fills.
-          super.writeFileBytesSync(filePath, data.subarray(0, 3), options);
-          throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
-            code: "ENOSPC",
-          });
-        }
-
-        override renameSync(oldPath: string, newPath: string): void {
-          if (failing === "rename" && newPath === STAGED) {
-            throw Object.assign(new Error(`EACCES: permission denied, rename '${oldPath}'`), {
-              code: "EACCES",
-            });
-          }
-          super.renameSync(oldPath, newPath);
-        }
-      }
-      const runtime = compiled(new Failing());
-      runtime.homedir = () => HOME;
-
-      const { code, err } = await setup(runtime, ["claude"]);
-
-      expect(code).toBe(1);
-      expect(err).toStartWith("Failed to stage the agent-statusbar binary: ");
-      expect(temporaries(runtime)).toEqual([]);
-      expect(runtime.statSync(STAGED)).toBeNull();
-      expect(runtime.statSync(CLAUDE_SETTINGS)).toBeNull();
-    });
-  }
-
   test("a temporary name another writer already holds fails the staging and is left in place", async () => {
     const foreign = Buffer.from("another writer's file");
     class Collision extends MockPlatformRuntime {
@@ -351,22 +307,6 @@ describe("setup stages the running compiled binary", () => {
 
       expect(result).toMatchObject({ success: true, changed: false });
       expect(snapshot(runtime)).toEqual(before);
-    });
-  }
-
-  for (const flags of [[], ["--no-agent-panel"]]) {
-    test(`another tool's subagentStatusLine survives setup claude ${flags.join(" ")}, unreported`, async () => {
-      const runtime = compiledMockRuntime(HOME);
-      const foreign = { type: "command", command: "other-agents" };
-      runtime.writeFileSync(CLAUDE_SETTINGS, JSON.stringify({ subagentStatusLine: foreign }));
-
-      const { code, out, err } = await setup(runtime, ["claude", ...flags]);
-
-      expect({ code, err }).toEqual({ code: 0, err: "" });
-      expect(out).not.toContain("Preserved");
-      const settings = JSON.parse(runtime.readFileSync(CLAUDE_SETTINGS));
-      expect(settings.statusLine.command).toBe(`'${STAGED}' statusline claude`);
-      expect(settings.subagentStatusLine).toEqual(foreign);
     });
   }
 

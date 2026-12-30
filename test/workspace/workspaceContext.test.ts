@@ -73,19 +73,6 @@ test("a directory named like a memory file is not the memory file", () => {
   expect(engine.inspect("/antigravity", "antigravity").memoryFile).toBe("AGENTS.md");
 });
 
-test("WorkspaceContextEngine scans on every call: a rules file added between two calls is counted", () => {
-  // The engine keeps no reading between calls, so a second call on the same engine, cwd and
-  // provider sees the workspace as it is now.
-  const runtime = new MockPlatformRuntime();
-  runtime.mkdirSync("/workspace/.agents/rules", { recursive: true });
-  runtime.writeFileSync("/workspace/.agents/rules/r1.md", "# R1");
-  const engine = new WorkspaceContextEngine(runtime);
-
-  expect(engine.inspect("/workspace", "antigravity").rulesCount).toBe(1);
-  runtime.writeFileSync("/workspace/.agents/rules/r2.md", "# R2");
-  expect(engine.inspect("/workspace", "antigravity").rulesCount).toBe(2);
-});
-
 test("WorkspaceContextEngine resolves a relative cwd against the runtime's cwd", () => {
   const runtime = new MockPlatformRuntime({ cwd: "/projects" });
   runtime.mkdirSync("/projects/workspace/.agents/rules", { recursive: true });

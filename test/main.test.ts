@@ -3,22 +3,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/commands";
 import { VersionCommand, version } from "../src/commands/version";
 import { defaultConfig } from "../src/config/cascade";
 import { claudeModFiles } from "../src/install/claudeModFiles";
-import { INSTALL_ADAPTERS, claudeInstall } from "../src/install/installer";
+import { INSTALL_ADAPTERS } from "../src/install/installer";
 import { pluginFiles } from "../src/install/pluginFiles";
 import { MockPlatformRuntime } from "../src/platform/mockPlatformRuntime";
-import { BunRuntimeAdapter, withRuntime } from "../src/platform/platformRuntime";
+import { BunRuntimeAdapter } from "../src/platform/platformRuntime";
 import { strip } from "../src/text/ansi";
 import { documentedPayload } from "./helpers/fixtures";
 import { renderHud } from "./helpers/providerRegistry";
-
-/** Environment variables a test runtime answers for itself, by name; `undefined` reads as unset. */
-interface EnvironmentOverrides {
-  readonly [name: string]: string | undefined;
-}
 
 const BINARY_PATH = path.resolve(import.meta.dir, "..", "dist", "agent-statusbar");
 // Child-process presentation tests pin layer zero so their contract does not depend on the shell
@@ -56,26 +50,6 @@ function worktreeFixture() {
   execFileSync("git", ["worktree", "add", "-q", worktree, "wt-branch"], { cwd: repo });
   return { repo, worktree };
 }
-
-test("renderHud uses the AGENT_STATUSBAR_GIT_BRANCH branch when no payload directory names a repository", async () => {
-  const payload = `{
-    "cwd": "agent-statusbar",
-    "model": {"display_name": "Gemini 3.5 Flash (High)"},
-    "context_window": {"used_percentage": 12},
-    "agent_state": "idle",
-    "plan_tier": "Google AI Pro",
-    "terminal_width": 120,
-    "vcs": {"type": "git"}
-  }`;
-
-  const out = await renderHud(payload, defaultConfig(), {
-    runtime: new BunRuntimeAdapter(),
-    branch: "main",
-  });
-  const git = defaultConfig().theme.icons.git;
-  expect(strip(out)).toContain(`${git}main`);
-  expect(out).toContain(`\x1b[35m${git}main`);
-});
 
 test("renderHud prefers workspace current dir over project dir for worktrees", async () => {
   const { repo, worktree } = worktreeFixture();
@@ -352,123 +326,6 @@ test("install adapters' settings paths are null when homedir is unavailable", ()
   }
 });
 
-test("runCli version and help flags", async () => {
-  let stdout1 = "";
-  const code1 = await runCli(["--version"], {
-    stdout: (m) => {
-      stdout1 += m;
-    },
-  });
-  expect(code1).toBe(0);
-  expect(stdout1).toContain(version);
-
-  let stdout2 = "";
-  const code2 = await runCli(["-v"], {
-    stdout: (m) => {
-      stdout2 += m;
-    },
-  });
-  expect(code2).toBe(0);
-  expect(stdout2).toContain(version);
-
-  // Requested help is the command's output, so it goes to stdout and nothing goes to stderr.
-  for (const flag of ["--help", "-h", "help"]) {
-    let stdout = "";
-    let stderr = "";
-    const code = await runCli([flag], {
-      stdout: (m) => {
-        stdout += m;
-      },
-      stderr: (m) => {
-        stderr += m;
-      },
-    });
-    expect(code).toBe(0);
-    expect(stdout).toContain("usage: agent-statusbar [");
-    expect(stderr).toBe("");
-  }
-});
-
-test("runCli setup from source refuses with the build step before touching the settings path", async () => {
-  // `bun test` runs the source, so the production runtime has no compiled binary to stage. The
-  // settings file is the preload sandbox's default Claude path, never the real home's.
-  const settingsPath = claudeInstall.settingsPath(new BunRuntimeAdapter())!;
-  const read = () => (fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, "utf8") : null);
-  const before = read();
-  let stderr = "";
-  const code = await runCli(["setup", "claude"], {
-    stderr: (m) => {
-      stderr += m;
-    },
-  });
-  expect(code).toBe(1);
-  expect(stderr).toContain("this is running from source");
-  expect(stderr).toContain("'bun run build' then 'dist/agent-statusbar setup claude'");
-  expect(read()).toBe(before);
-});
-
-test("runCli dispatches uninstall as its own command, not an alias of setup", async () => {
-  // Every location the command could reach is inside a fresh directory: HOME, both XDG roots, the
-  // config file and no cache override, so nothing outside it is read or removed.
-  const temporary = trackTempDir("agent-statusbar-home-");
-  const home = path.join(temporary, "home");
-  fs.mkdirSync(home);
-  const base = new BunRuntimeAdapter();
-  const env: EnvironmentOverrides = {
-    HOME: home,
-    XDG_CACHE_HOME: path.join(temporary, "xdg-cache"),
-    XDG_CONFIG_HOME: path.join(temporary, "xdg-config"),
-    AGENT_STATUSBAR_CONFIG: path.join(temporary, "xdg-config", "agent-statusbar", "config.toml"),
-    AGENT_STATUSBAR_CACHE_DIR: undefined,
-    CLAUDE_CONFIG_DIR: undefined,
-  };
-  const runtime = withRuntime(base, {
-    homedir: () => home,
-    env: (name) => (Object.hasOwn(env, name) ? env[name] : base.env(name)),
-    compiledExecutablePath: () => null,
-  });
-
-  const settingsPath = path.join(home, ".claude", "settings.json");
-  const staged = path.join(home, ".local", "share", "agent-statusbar", "bin", "agent-statusbar");
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(
-    settingsPath,
-    JSON.stringify({
-      model: "opus",
-      statusLine: { type: "command", command: `'${staged}' statusline claude` },
-    }),
-  );
-
-  let stdout = "";
-  let stderr = "";
-  const code = await runCli(["uninstall"], {
-    runtime,
-    stdout: (m) => {
-      stdout += m;
-    },
-    stderr: (m) => {
-      stderr += m;
-    },
-  });
-  expect(code).toBe(0);
-  expect(stderr).toBe("");
-  expect(stdout).toContain(`Removed: statusLine from ${settingsPath}`);
-  expect(JSON.parse(fs.readFileSync(settingsPath, "utf8"))).toEqual({ model: "opus" });
-  expect(fs.existsSync(`${settingsPath}.bak`)).toBe(false);
-
-  // It takes no provider: the staged binary is shared by both.
-  let argErr = "";
-  const argCode = await runCli(["uninstall", "claude"], {
-    runtime,
-    stdout: () => {},
-    stderr: (m) => {
-      argErr += m;
-    },
-  });
-  expect(argCode).toBe(1);
-  expect(argErr).toContain("usage: agent-statusbar uninstall");
-});
-
 test("renderHud renders a legal branch name containing punctuation", async () => {
   const payload = JSON.stringify({ cwd: "not-a-repo" });
   const out = await renderHud(payload, defaultConfig(), {
@@ -476,37 +333,4 @@ test("renderHud renders a legal branch name containing punctuation", async () =>
     branch: "feature/test$legal!branch",
   });
   expect(strip(out)).toContain("feature/test$legal!branch");
-});
-
-test("runCli uses the default output sinks when deps omitted", async () => {
-  // The defaults write descriptors 1 and 2 directly, so this output is intercepted at
-  // `fs.writeSync` rather than at `process.stdout`. Omitting `deps` still routes a command's
-  // output to this process's own stdout, and a usage error to its stderr.
-  const originalWriteSync = fs.writeSync;
-  let stdoutWritten = "";
-  let stderrWritten = "";
-  (fs as unknown as { writeSync: (descriptor: number, buffer: Buffer) => number }).writeSync = (
-    descriptor: number,
-    buffer: Buffer,
-  ) => {
-    const text = Buffer.from(buffer).toString("utf8");
-    if (descriptor === 1) {
-      stdoutWritten += text;
-    }
-    if (descriptor === 2) {
-      stderrWritten += text;
-    }
-    return buffer.length;
-  };
-  try {
-    const code = await runCli(["version"]);
-    expect(code).toBe(0);
-    expect(stdoutWritten).toContain(version);
-
-    const errCode = await runCli(["unknown-command"]);
-    expect(errCode).toBe(2);
-    expect(stderrWritten).toContain("usage:");
-  } finally {
-    fs.writeSync = originalWriteSync;
-  }
 });

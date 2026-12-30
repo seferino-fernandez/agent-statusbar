@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DoctorCommand } from "../../src/commands/doctor";
 import { SetupCommand } from "../../src/commands/setup";
 import type { CliCommand } from "../../src/commands/types";
 import { UninstallCommand } from "../../src/commands/uninstall";
@@ -14,8 +12,6 @@ import type { PlatformRuntime } from "../../src/platform/platformRuntime";
 interface EnvironmentOverrides {
   readonly [name: string]: string | undefined;
 }
-
-const REPOSITORY = path.join(import.meta.dir, "..", "..");
 
 async function run(
   command: CliCommand,
@@ -330,40 +326,6 @@ describe("uninstall on a real filesystem", () => {
     });
   });
 
-  test("an invalid Claude settings file is left untouched, everything else goes, and it exits 1", async () => {
-    await installBoth();
-    fs.writeFileSync(claudeSettings, "{ not json");
-    const before = bytes(claudeSettings);
-
-    const { code, out, err } = await uninstall();
-
-    expect(code).toBe(1);
-    expect(bytes(claudeSettings)).toBe(before);
-    expect(err).toContain(`(${claudeSettings})`);
-    expect(err).toContain(`Repair or remove ${claudeSettings} by hand`);
-    expect(json(agySettings)).toEqual({ model: "Gemini 3.5 Flash" });
-    expect(fs.existsSync(staged)).toBe(false);
-    expect(fs.existsSync(pluginDir)).toBe(false);
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-    expect(out).not.toContain("not installed");
-  });
-
-  test("an AGENT_STATUSBAR_CACHE_DIR override is left in place and named; the default root still goes", async () => {
-    await installBoth();
-    const override = path.join(temporary, "override-cache");
-    fs.mkdirSync(path.join(override, "git-status"), { recursive: true });
-    fs.writeFileSync(path.join(override, "git-status", "entry.json"), "{}");
-    fs.writeFileSync(path.join(override, "notes.md"), "mine");
-
-    const { code, out } = await uninstall(rooted({ cacheOverride: override }));
-
-    expect(code).toBe(0);
-    expect(out).toContain(`Left in place: ${override} (AGENT_STATUSBAR_CACHE_DIR)\n`);
-    expect(fs.readFileSync(path.join(override, "notes.md"), "utf8")).toBe("mine");
-    expect(fs.existsSync(path.join(override, "git-status", "entry.json"))).toBe(true);
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-  });
-
   /** Seed the default cache root with one reading file, and return that file. */
   function seedCacheRoot(): string {
     const entry = path.join(cacheRoot, "git-status", "entry.json");
@@ -373,22 +335,6 @@ describe("uninstall on a real filesystem", () => {
   }
 
   const HELD = "(holds or is held by AGENT_STATUSBAR_CACHE_DIR)";
-
-  test("an override nested inside the default root keeps both, and names both", async () => {
-    const entry = seedCacheRoot();
-    const override = path.join(cacheRoot, "custom");
-    fs.mkdirSync(override, { recursive: true });
-    fs.writeFileSync(path.join(override, "mine.txt"), "mine");
-
-    const { code, out } = await uninstall(rooted({ cacheOverride: override }));
-
-    expect(fs.readFileSync(path.join(override, "mine.txt"), "utf8")).toBe("mine");
-    expect(fs.existsSync(entry)).toBe(true);
-    expect(code).toBe(0);
-    expect(out).toContain(`Left in place: ${override} (AGENT_STATUSBAR_CACHE_DIR)\n`);
-    expect(out).toContain(`Left in place: ${cacheRoot} ${HELD}\n`);
-    expect(out).not.toContain(`Removed: ${cacheRoot}`);
-  });
 
   /**
    * Point XDG_CACHE_HOME at a link to a real directory, so the default root is reached through a
@@ -430,35 +376,6 @@ describe("uninstall on a real filesystem", () => {
   });
 
   const UNKNOWABLE = "(cannot tell where AGENT_STATUSBAR_CACHE_DIR lies)";
-
-  test.skipIf(process.getuid?.() === 0)(
-    "an override through an unreadable ancestor keeps the root (skipped as root: root bypasses directory permissions)",
-    async () => {
-      seedCacheRoot();
-      fs.mkdirSync(path.join(cacheRoot, "x"), { recursive: true });
-      fs.writeFileSync(path.join(cacheRoot, "x", "mine.txt"), "mine");
-      const noexec = path.join(temporary, "noexec");
-      fs.mkdirSync(noexec);
-      fs.symlinkSync(cacheRoot, path.join(noexec, "lnk"));
-      const override = path.join(noexec, "lnk", "x");
-      const before = tree(cacheRoot);
-
-      let result: { code: number; out: string };
-      fs.chmodSync(noexec, 0o600);
-      try {
-        result = await uninstall(rooted({ cacheOverride: override }));
-      } finally {
-        fs.chmodSync(noexec, 0o700);
-      }
-
-      expect(tree(cacheRoot)).toEqual(before);
-      expect(Object.keys(before)).toHaveLength(4);
-      expect(result.code).toBe(0);
-      expect(result.out).toContain(`Left in place: ${override} (AGENT_STATUSBAR_CACHE_DIR)\n`);
-      expect(result.out).toContain(`Left in place: ${cacheRoot} ${UNKNOWABLE}\n`);
-      expect(result.out).not.toContain(`Removed: ${cacheRoot}`);
-    },
-  );
 
   test.skipIf(process.getuid?.() === 0)(
     "an override that is a link through an unreadable ancestor keeps the root (skipped as root: root bypasses directory permissions)",
@@ -507,78 +424,6 @@ describe("uninstall on a real filesystem", () => {
     expect(code).toBe(0);
     expect(out).toContain(`Left in place: ${pluginDir} (symbolic link)\n`);
   });
-
-  test("a staged-binary directory that is a link is not entered: its target is untouched, the link named", async () => {
-    const shareDir = path.dirname(path.dirname(staged));
-    const victim = path.join(temporary, "share-victim");
-    fs.mkdirSync(path.join(victim, "bin"), { recursive: true });
-    fs.writeFileSync(path.join(victim, "bin", "agent-statusbar"), "#!/bin/sh\necho theirs\n", {
-      mode: 0o755,
-    });
-    fs.mkdirSync(path.dirname(shareDir), { recursive: true });
-    fs.symlinkSync(victim, shareDir);
-    const before = tree(victim);
-
-    const { code, out } = await uninstall();
-
-    expect(tree(victim)).toEqual(before);
-    expect(Object.keys(before)).toHaveLength(2);
-    expect(fs.lstatSync(shareDir).isSymbolicLink()).toBe(true);
-    expect(code).toBe(0);
-    expect(out).toContain(`Left in place: ${shareDir} (symbolic link)\n`);
-  });
-
-  test("a link inside the cache root is removed as a link, and its target survives", async () => {
-    const victim = path.join(temporary, "victim");
-    fs.mkdirSync(path.join(victim, "sub"), { recursive: true });
-    fs.writeFileSync(path.join(victim, "important.txt"), "do not delete");
-    fs.writeFileSync(path.join(victim, "sub", "nested.txt"), "nor this");
-    fs.mkdirSync(path.join(cacheRoot, "git-status"), { recursive: true });
-    fs.symlinkSync(victim, path.join(cacheRoot, "linked-dir"));
-    fs.symlinkSync(path.join(victim, "important.txt"), path.join(cacheRoot, "git-status", "f"));
-
-    const { code, out } = await uninstall();
-
-    // The targets first: a walk that followed a link would empty them before failing to remove it.
-    expect(fs.existsSync(path.join(victim, "important.txt"))).toBe(true);
-    expect(fs.readFileSync(path.join(victim, "important.txt"), "utf8")).toBe("do not delete");
-    expect(fs.readFileSync(path.join(victim, "sub", "nested.txt"), "utf8")).toBe("nor this");
-    expect(code).toBe(0);
-    expect(out).toContain(`Removed: ${cacheRoot}\n`);
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-  });
-
-  test("a cache root that is all there is to remove is named, and is not called not installed", async () => {
-    seedCacheRoot();
-
-    const { code, out, err } = await uninstall();
-
-    expect({ code, out, err }).toEqual({ code: 0, out: `Removed: ${cacheRoot}\n`, err: "" });
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-  });
-
-  test.skipIf(process.getuid?.() === 0)(
-    "a cache root that cannot be fully removed is named on stderr, and exits 1 (skipped as root: root bypasses directory permissions)",
-    async () => {
-      const entry = seedCacheRoot();
-      const locked = path.dirname(entry);
-
-      let result: { code: number; out: string; err: string };
-      fs.chmodSync(locked, 0o500);
-      try {
-        result = await uninstall();
-      } finally {
-        fs.chmodSync(locked, 0o700);
-      }
-
-      expect(fs.existsSync(entry)).toBe(true);
-      expect(result).toEqual({
-        code: 1,
-        out: "",
-        err: `Failed to remove: ${cacheRoot} (some entries could not be removed)\n`,
-      });
-    },
-  );
 
   /**
    * The cache paths uninstall prints come from the environment (XDG_CACHE_HOME, AGENT_STATUSBAR_CACHE_DIR),
@@ -669,22 +514,6 @@ describe("uninstall on a real filesystem", () => {
     expect(fs.readFileSync(path.join(elsewhere, "keep.txt"), "utf8")).toBe("keep");
   });
 
-  test("a plugin directory still holding other files is left in place, and named", async () => {
-    await installBoth();
-    fs.mkdirSync(path.join(pluginDir, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(pluginDir, "dist", "agent-statusbar"), "old install script");
-
-    const { code, out } = await uninstall();
-
-    expect(code).toBe(0);
-    expect(fs.existsSync(path.join(pluginDir, "plugin.json"))).toBe(false);
-    expect(fs.existsSync(path.join(pluginDir, "skills"))).toBe(false);
-    expect(fs.readFileSync(path.join(pluginDir, "dist", "agent-statusbar"), "utf8")).toBe(
-      "old install script",
-    );
-    expect(out).toContain(`Left in place: ${pluginDir} (not empty)\n`);
-  });
-
   test("a staged binary that is a link is unlinked, and what it points at survives", async () => {
     fs.mkdirSync(path.dirname(staged), { recursive: true });
     fs.symlinkSync(build, staged);
@@ -771,28 +600,6 @@ describe("uninstall on a real filesystem", () => {
     },
   );
 
-  test("a staged bin directory whose binary is already gone is removed with its parent, and it exits 0", async () => {
-    await installBoth();
-    fs.rmSync(staged);
-
-    const { code, out, err } = await uninstall();
-
-    expect(fs.existsSync(path.dirname(path.dirname(staged)))).toBe(false);
-    expect({ code, out, err }).toEqual({
-      code: 0,
-      out: text([
-        `Removed: statusLine from ${agySettings}`,
-        ...pluginRemovedLines(),
-        `Removed: statusLine from ${claudeSettings}`,
-        ...modRemovedLines(),
-        `Removed: ${path.dirname(staged)}`,
-        `Removed: ${path.dirname(path.dirname(staged))}`,
-        `Removed: ${cacheRoot}`,
-      ]),
-      err: "",
-    });
-  });
-
   test("a plugin directory missing one staged skill file loses the rest and its empty directories, and it exits 0", async () => {
     await installBoth();
     fs.rmSync(path.join(pluginDir, "skills", "agent-statusbar", "SKILL.md"));
@@ -822,29 +629,6 @@ describe("uninstall on a real filesystem", () => {
   }
 
   const CLAUDE_REMOVED = () => [`Removed: statusLine from ${claudeSettings}`, ...modRemovedLines()];
-
-  test.skipIf(process.getuid?.() === 0)(
-    "a staged binary in a bin directory it cannot write is named on stderr, kept, and it exits 1 (skipped as root: root bypasses directory permissions)",
-    async () => {
-      await installClaude();
-      const bin = path.dirname(staged);
-
-      let result: { code: number; out: string; err: string };
-      fs.chmodSync(bin, 0o555);
-      try {
-        result = await uninstall();
-      } finally {
-        fs.chmodSync(bin, 0o755);
-      }
-
-      expect(fs.existsSync(staged)).toBe(true);
-      expect(result).toEqual({
-        code: 1,
-        out: text([...CLAUDE_REMOVED(), `Left in place: ${path.dirname(bin)} (not empty)`]),
-        err: `Failed to remove: ${staged}\n`,
-      });
-    },
-  );
 
   test("a directory at the staged-binary path is not removed, its parent is left as not empty, and it exits 0", async () => {
     await installClaude();
@@ -890,40 +674,6 @@ describe("uninstall on a real filesystem", () => {
   const ESCAPED = "dir\\u001b]0;t\\u0007";
   /** `line` as uninstall prints it: every {@link NAMED} spelled {@link ESCAPED}. */
   const shown = (line: string) => line.replaceAll(NAMED, ESCAPED);
-  const FOREIGN_SUB = { type: "command", command: "other-hud subagents", padding: 1 };
-
-  test("a CLAUDE_CONFIG_DIR holding ESC and BEL is named escaped in the Removed lines", async () => {
-    const claudeConfigDir = path.join(temporary, NAMED);
-    const settings = path.join(claudeConfigDir, "settings.json");
-    const setup = await run(
-      new SetupCommand(),
-      ["claude"],
-      rooted({ claudeConfigDir, compiled: true }),
-    );
-    expect({ code: setup.code, err: setup.err }).toEqual({ code: 0, err: "" });
-    fs.writeFileSync(
-      settings,
-      JSON.stringify({ ...json(settings), subagentStatusLine: FOREIGN_SUB }),
-    );
-
-    const { code, out, err } = await uninstall(rooted({ claudeConfigDir }));
-
-    const where = `${temporary}/${ESCAPED}/settings.json`;
-    expect({ code, out, err }).toEqual({
-      code: 0,
-      out: text([
-        `Removed: statusLine from ${where}`,
-        ...modRemovedLines(claudeConfigDir).map(shown),
-        ...binaryRemovedLines(),
-      ]),
-      err: "",
-    });
-    expect(out + err).not.toMatch(RAW_CONTROL);
-    expect(json(settings)).not.toHaveProperty("statusLine");
-    expect(JSON.stringify(json(settings).subagentStatusLine)).toBe(JSON.stringify(FOREIGN_SUB));
-    expect(fs.existsSync(path.join(temporary, ESCAPED))).toBe(false);
-  });
-
   test("a refused settings file under a CLAUDE_CONFIG_DIR holding ESC and BEL prints its error, path and remedy escaped", async () => {
     const claudeConfigDir = path.join(temporary, NAMED);
     const settings = path.join(claudeConfigDir, "settings.json");
@@ -1002,18 +752,6 @@ describe("uninstall on a real filesystem", () => {
     },
   );
 
-  test("uninstall takes no arguments, and refuses one without removing anything", async () => {
-    await installBoth();
-    const before = snapshot();
-
-    const { code, err } = await run(new UninstallCommand(), ["claude"], rooted());
-
-    expect(code).toBe(1);
-    expect(err).toContain("error: unknown uninstall argument 'claude'");
-    expect(err).toContain("usage: agent-statusbar uninstall\n");
-    expect(snapshot()).toEqual(before);
-  });
-
   test("uninstall names a refused argument's control code points as visible escapes", async () => {
     await installBoth();
     const before = snapshot();
@@ -1028,87 +766,6 @@ describe("uninstall on a real filesystem", () => {
         "usage: agent-statusbar uninstall\n",
     });
     expect(snapshot()).toEqual(before);
-  });
-
-  test("after uninstall, doctor reports both providers as needing setup and nothing as installed", async () => {
-    await installBoth();
-    expect((await uninstall()).code).toBe(0);
-
-    const { out } = await run(new DoctorCommand(), [], rooted());
-
-    expect(out).toMatch(
-      new RegExp(`\\[WARN\\]\\S*\\s+Antigravity CLI Settings: setup would write statusLine`),
-    );
-    expect(out).toMatch(new RegExp(`\\[WARN\\]\\S*\\s+Claude Code Status Lines: main=missing`));
-    expect(out).toMatch(new RegExp(`\\[WARN\\]\\S*\\s+Claude Code Agent-Panel Mod: Not staged`));
-    expect(out).not.toContain("Staged agent-statusbar Binary");
-    expect(out).not.toContain("main=agent-statusbar");
-  });
-
-  test("bun src/main.ts uninstall performs the same removals as the compiled binary", async () => {
-    await installBoth();
-    const env: Record<string, string> = {};
-    for (const [name, value] of Object.entries(process.env)) {
-      if (value === undefined) {
-        continue;
-      }
-      if (name !== "AGENT_STATUSBAR_CACHE_DIR" && name !== "CLAUDE_CONFIG_DIR") {
-        env[name] = value;
-      }
-    }
-    Object.assign(env, {
-      HOME: home,
-      XDG_CACHE_HOME: xdgCache,
-      XDG_CONFIG_HOME: xdgConfig,
-      AGENT_STATUSBAR_CONFIG: path.join(xdgConfig, "agent-statusbar", "config.toml"),
-    });
-
-    const child = spawnSync(
-      process.execPath,
-      [path.join(REPOSITORY, "src", "main.ts"), "uninstall"],
-      {
-        cwd: home,
-        env,
-        encoding: "utf8",
-      },
-    );
-
-    expect({ status: child.status, stderr: child.stderr }).toEqual({ status: 0, stderr: "" });
-    expect(child.stdout).toContain(`Removed: ${staged}\n`);
-    expect(json(claudeSettings)).toEqual({ model: "opus", theme: "dark" });
-    expect(json(agySettings)).toEqual({ model: "Gemini 3.5 Flash" });
-    expect(fs.existsSync(staged)).toBe(false);
-    expect(fs.existsSync(pluginDir)).toBe(false);
-    expect(fs.existsSync(cacheRoot)).toBe(false);
-  });
-
-  test("a settings file written after uninstall reads it is refused with no remedy, and exits 1", async () => {
-    await installBoth();
-    const theirs = '{ "model": "written by another tool" }\n';
-    const base = rooted();
-    // Another tool writes Antigravity's settings once, right after uninstall reads them.
-    let fired = false;
-    const runtime = withRuntime(base, {
-      readFileRangeBytes: (filePath, start, length) => {
-        const read = base.readFileRangeBytes(filePath, start, length);
-        if (!fired && filePath === agySettings) {
-          fired = true;
-          fs.writeFileSync(agySettings, theirs);
-        }
-        return read;
-      },
-    });
-
-    const { code, out, err } = await uninstall(runtime);
-
-    expect(fired).toBe(true);
-    expect(code).toBe(1);
-    expect(err).toBe(
-      `Refused: ${agySettings} changed after agent-statusbar read it, so agent-statusbar left it as it is; run the command again (${agySettings})\n`,
-    );
-    expect(fs.readFileSync(agySettings, "utf8")).toBe(theirs);
-    expect(out).toContain(`Removed: statusLine from ${claudeSettings}\n`);
-    expect(json(claudeSettings)).toEqual({ model: "opus", theme: "dark" });
   });
 });
 

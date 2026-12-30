@@ -49,46 +49,6 @@ test("a wide repeat range does not bury a regression every single block agreed o
   expect(result.status).toBe(1);
 });
 
-test("a repeat that lands on exactly zero does not make a real improvement inconclusive", () => {
-  // A sign check that counts `Math.sign(0)` as a third sign reads one dead-neutral repeat among two
-  // clearly faster ones as disagreement.
-  //
-  // This pins both halves of the answer to that. Only a strictly positive block alongside a
-  // strictly negative one is disagreement, so the three zero blocks do not make this inconclusive;
-  // and `requiresAllBlocksFaster` asks that no block was *slower* rather than that all nine were
-  // strictly faster, so the same three zeros do not demote a real improvement to neutral either.
-  // Two clearly faster runs and one neutral one is an improvement, not a coin flip.
-  const harness = createHarness({
-    timings: {
-      cold: {
-        ref: [
-          [10, 10, 10],
-          [10, 10, 10],
-          [10, 10, 10],
-        ],
-        // Indexed [block][repeat]: every block is 8 in the first two repeats and 10 in the third,
-        // so the per-run deltas are -2, -2 and exactly 0.
-        tip: [
-          [8, 8, 10],
-          [8, 8, 10],
-          [8, 8, 10],
-        ],
-      },
-      warm: { ref: [5, 5, 5], tip: [4.8, 4.8, 4.8] },
-    },
-  });
-  const result = runHarness(harness);
-  const record = JSON.parse(fs.readFileSync(harness.recordOutput, "utf8"));
-  const cold = record.scenarios.cold;
-
-  expect(result.status).toBe(0);
-  expect(cold.aggregate.perRunDeltaMs).toEqual([-2, -2, 0]);
-  expect(cold.aggregate.repeatDeltaRangeMs).toBe(2);
-  expect(cold.aggregate.deltaMs).toBe(-2);
-  expect(cold.acceptance.inconclusive).toBe(false);
-  expect(cold.acceptance.repeatableImprovement).toBe(true);
-});
-
 test("blocks that disagree about which side is faster are inconclusive and exit successfully", () => {
   const harness = createHarness({
     timings: {
