@@ -61,7 +61,7 @@ export async function assertAuthoredResolves(source: ConfigSource): Promise<void
   );
 }
 
-export function transcriptScanNote(transcriptBytes: number, budgetBytes: number): string {
+function transcriptScanNote(transcriptBytes: number, budgetBytes: number): string {
   if (transcriptBytes <= budgetBytes) {
     return "";
   }
@@ -122,11 +122,7 @@ interface PerfPayload {
   [key: string]: unknown;
 }
 
-export function loadPayload(
-  payloadPath: string,
-  root: string,
-  transcriptPath?: string,
-): PerfPayload {
+function loadPayload(payloadPath: string, root: string, transcriptPath?: string): PerfPayload {
   const parsed: unknown = JSON.parse(
     fillPlaceholders(fs.readFileSync(payloadPath, "utf8"), {
       repo: root,
@@ -155,7 +151,7 @@ async function time<T>(operation: () => T | Promise<T>): Promise<Timing> {
  * so the caller's list keeps its order. p50 is the {@link median} of the measurements, which
  * averages the two middle values for an even count.
  */
-export function summarizeTimings(measurements: Array<number>): Timing {
+function summarizeTimings(measurements: Array<number>): Timing {
   const sorted = [...measurements].sort((left, right) => left - right);
   return {
     min: sorted[0] ?? Number.NaN,

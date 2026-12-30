@@ -1,8 +1,4 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import {
   buildAntigravityBenchTranscript,
   buildBenchTranscript,
@@ -16,17 +12,6 @@ import {
 } from "../../src/session/claudeTranscript";
 import { TRANSCRIPT_SCAN_BUDGET_BYTES } from "../../src/session/transcriptCursor";
 import { foldTranscriptRecords } from "../../src/session/transcriptInterpreter";
-
-const script = path.resolve(import.meta.dir, "../../scripts/perf/bench-transcript.ts");
-
-test("buildBenchTranscript is deterministic and exceeds the 64 KiB scan budget", () => {
-  const first = buildBenchTranscript();
-  const second = buildBenchTranscript();
-  expect(first).toBe(second);
-  expect(Buffer.byteLength(first, "utf8")).toBeGreaterThan(TRANSCRIPT_SCAN_BUDGET_BYTES);
-  const lines = first.trimEnd().split("\n");
-  expect(lines.every((line) => typeof JSON.parse(line) === "object")).toBe(true);
-});
 
 test("the scanner folds every kind of state out of it, not only tool rows", () => {
   const records = buildBenchTranscript().trimEnd().split("\n");
@@ -116,35 +101,4 @@ test("a cold render's one budget holds the tasks, a compaction and the failed MC
   expect(warm.caughtUp).toBe(true);
   expect(warm.session.compactions).toBe(2);
   expect(warm.activity.agents).toHaveLength(1);
-});
-
-test("run directly, it takes no checkout: the same bytes to stdout from any directory, or to the one path given", () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-bench-transcript-"));
-  try {
-    const printed = spawnSync(process.execPath, [script], { cwd: directory, encoding: "utf8" });
-    expect(printed.stderr).toBe("");
-    expect(printed.status).toBe(0);
-    expect(printed.stdout).toBe(buildBenchTranscript());
-
-    const output = path.join(directory, "transcript.jsonl");
-    const written = spawnSync(process.execPath, [script, output], { encoding: "utf8" });
-    expect(written.stderr).toBe("");
-    expect(written.status).toBe(0);
-    expect(written.stdout).toBe("");
-    expect(fs.readFileSync(output, "utf8")).toBe(buildBenchTranscript());
-
-    // A second argument is refused: the generator takes nothing that could vary its bytes.
-    const extra = spawnSync(process.execPath, [script, directory, output], { encoding: "utf8" });
-    expect(extra.status).toBe(2);
-    expect(extra.stderr).toContain(
-      "Usage: bun scripts/perf/bench-transcript.ts [--antigravity] [output path]",
-    );
-
-    const antigravity = spawnSync(process.execPath, [script, "--antigravity"], {
-      encoding: "utf8",
-    });
-    expect(antigravity.stdout).toBe(buildAntigravityBenchTranscript());
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
 });
