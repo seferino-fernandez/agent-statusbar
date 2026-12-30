@@ -237,10 +237,6 @@ class CacheCountingRuntime extends MockPlatformRuntime {
 }
 
 /** A repository Git answers for at once, so a render collects its status inline. */
-const readingStore = (): ReadingStore => {
-  throw new Error("a render with no Git repository builds no store");
-};
-
 function quickRuntime(ttl = "1000"): CacheCountingRuntime {
   const runtime = new CacheCountingRuntime({
     env: {
@@ -698,7 +694,9 @@ describe("Git status as a reading", () => {
 
   test.each([
     ["no repository", "1000"],
+    ["no repository", "0"],
     ["a Jujutsu workspace", "1000"],
+    ["a Jujutsu workspace", "0"],
   ])("%s at TTL %s is no status, with no store and no Git", (kind, ttl) => {
     const runtime = quickRuntime(ttl);
     runtime.mkdirSync("/jj", { recursive: true });
@@ -707,17 +705,43 @@ describe("Git status as a reading", () => {
     if (kind !== "no repository") {
       expect(repository?.kind).toBe("jj");
     }
+    let storeCalls = 0;
+    const readingStore = (): ReadingStore => {
+      storeCalls++;
+      throw new Error("a render with no Git repository builds no store");
+    };
+
     expect(readGitStatus(repository, runtime, readingStore)).toBeNull();
+    expect(storeCalls).toBe(0);
     expect(runtime.getExecCalls()).toEqual([]);
   });
 
   test("TTL zero is exact, synchronous, and cache-free", () => {
     const runtime = quickRuntime("0");
+    const readdirCalls: Array<string> = [];
+    const readdirSync = runtime.readdirSync.bind(runtime);
+    runtime.readdirSync = (directoryPath) => {
+      readdirCalls.push(directoryPath);
+      return readdirSync(directoryPath);
+    };
+    const envReads: Array<string> = [];
+    const env = runtime.env.bind(runtime);
+    runtime.env = (name) => {
+      envReads.push(name);
+      return env(name);
+    };
 
     expect(
       readGitStatus(chooseRepository(CWD, runtime), runtime, renderStore(runtime)),
     ).not.toBeNull();
     expect(runtime.execCalls).toBe(1);
+    // No store: no root resolution, no entry listing, no claim, no publication, no child.
+    expect(envReads).toEqual(["AGENT_STATUSBAR_GIT_CACHE_TTL_MS"]);
+    expect(readdirCalls).toEqual([]);
+    expect(runtime.writeCalls).toBe(0);
+    expect(runtime.cacheReads).toBe(0);
+    expect(runtime.statSync("/cache")).toBeNull();
+    expect(runtime.getBackgroundSpawns()).toHaveLength(0);
   });
 
   test("exact collection survives a cache root that cannot be created", async () => {

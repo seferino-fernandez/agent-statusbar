@@ -269,6 +269,320 @@ describe("install adapter setup", () => {
   });
 });
 
+function homedRuntime(home: string): MockPlatformRuntime {
+  return compiledMockRuntime(home);
+}
+
+describe("settings inspectors", () => {
+  const AGY_SETTINGS = "/test-home/.gemini/antigravity-cli/settings.json";
+  const CLAUDE_SETTINGS = "/test-home/.claude/settings.json";
+  const REPLACE_EXISTING =
+    "Run 'agent-statusbar setup claude --replace-existing' (this replaces that status-line command and keeps settings.json.bak)";
+
+  class ExistsRecordingRuntime extends MockPlatformRuntime {
+    readonly probed: Array<string> = [];
+
+    override statSync(filePath: string): ReturnType<MockPlatformRuntime["statSync"]> {
+      this.probed.push(filePath);
+      return super.statSync(filePath);
+    }
+  }
+
+  const HOME_REMEDY = "Set HOME to your home directory, then rerun 'agent-statusbar doctor'";
+  // Even a settings file under CLAUDE_CONFIG_DIR cannot get past it: the staged binary every command
+  // runs is under HOME too.
+  const NO_HOME = "Home directory is unavailable; set HOME";
+
+  test("empty home never probes an empty path and only offers viable recovery", async () => {
+    const runtime = new ExistsRecordingRuntime();
+    runtime.homedir = () => "";
+
+    const claudeCheck = await settingsCheckOf(claudeInstall, runtime);
+    const antigravityCheck = await settingsCheckOf(antigravityInstall, runtime);
+    // The whole-install diagnosis also runs Claude's hooks check, which reads the project layers
+    // under the absolute working directory. Under an empty home every path would be relative.
+    const diagnosed = runtime.probed.splice(0);
+    expect(diagnosed.filter((probed) => !path.isAbsolute(probed))).toEqual([]);
+    const antigravitySetup = await antigravityInstall.setup({}, compiled(runtime));
+    const claudeSetup = await claudeInstall.setup({}, compiled(runtime));
+    // Claude's settings file is under CLAUDE_CONFIG_DIR, not the missing home.
+    const configured = new ExistsRecordingRuntime({ env: { CLAUDE_CONFIG_DIR: "/alt/claude" } });
+    configured.homedir = () => "";
+    const configuredSetup = await claudeInstall.setup({}, compiled(configured));
+
+    // Doctor's checks carry setup's own refusal, with the remedy only the user can apply.
+    expect(claudeCheck).toEqual({
+      name: "Claude Code Status Lines",
+      status: "fail",
+      details: NO_HOME,
+      remedy: HOME_REMEDY,
+    });
+    expect(antigravityCheck).toEqual({
+      name: "Antigravity CLI Settings",
+      status: "fail",
+      details: NO_HOME,
+      remedy: HOME_REMEDY,
+    });
+    expect(antigravitySetup).toEqual({
+      success: false,
+      settingsPath: "",
+      backupPath: "",
+      command: "",
+      changed: false,
+      error: NO_HOME,
+    });
+    expect(claudeSetup).toEqual(antigravitySetup);
+    // The settings file resolves without the home, so this refusal is about the staged binary
+    // alone and still reports the file it would have written.
+    expect(configuredSetup).toEqual({
+      success: false,
+      settingsPath: "/alt/claude/settings.json",
+      backupPath: "/alt/claude/settings.json.bak",
+      command: "",
+      changed: false,
+      error: NO_HOME,
+    });
+    // Every refusal comes before any file is probed, so no relative path is ever touched.
+    expect(runtime.probed).toEqual([]);
+    expect(configured.probed).toEqual([]);
+
+    const messages = [
+      claudeCheck.details,
+      claudeCheck.remedy,
+      antigravityCheck.details,
+      antigravityCheck.remedy,
+      antigravitySetup.error,
+      claudeSetup.error,
+      configuredSetup.error,
+    ].filter((message): message is string => message !== undefined);
+    expect(messages).not.toContain("Not found at ");
+    for (const message of messages) {
+      expect(message).not.toMatch(/\b(?:at|Repair)\s*(?:$|before\b)/);
+    }
+  });
+
+  const STAGED = "/test-home/.local/share/agent-statusbar/bin/agent-statusbar";
+  const OWN_AGY_COMMAND = `'${STAGED}' statusline antigravity`;
+  const FOREIGN_AGY_REMEDY =
+    "Run 'agent-statusbar setup antigravity --replace-existing' (this replaces that status-line command and keeps settings.json.bak)";
+  const AGY_DRIFT_REMEDY =
+    "Run 'agent-statusbar setup antigravity' or 'agent-statusbar doctor --fix'";
+  for (const [label, extra, before] of [
+    ["absent", {}, "absent"],
+    ["a non-boolean", { enabled: "false" }, '"false"'],
+  ] as const) {
+    test(`agent-statusbar's own Antigravity status line with ${label} enabled warns, and is fixable`, async () => {
+      const runtime = homedRuntime("/test-home");
+      runtime.writeFileSync(
+        AGY_SETTINGS,
+        JSON.stringify({ statusLine: { type: "command", command: OWN_AGY_COMMAND, ...extra } }),
+      );
+
+      expect(await settingsCheckOf(antigravityInstall, runtime)).toEqual({
+        name: "Antigravity CLI Settings",
+        status: "warn",
+        details: `setup would write statusLine.enabled (${before} → true) in ${AGY_SETTINGS}`,
+        remedy: AGY_DRIFT_REMEDY,
+        fixable: true,
+      });
+    });
+  }
+
+  for (const [label, statusLine] of [
+    ["another command", { type: "command", command: "ccstatusline", enabled: false }],
+    ["agent-statusbar at a non-default path", { command: "'/opt/agent-statusbar' statusline" }],
+  ] as const) {
+    test(`a foreign Antigravity status line (${label}) warns, naming it, and is not fixable`, async () => {
+      const runtime = homedRuntime("/test-home");
+      runtime.writeFileSync(AGY_SETTINGS, JSON.stringify({ statusLine }));
+
+      expect(await settingsCheckOf(antigravityInstall, runtime)).toEqual({
+        name: "Antigravity CLI Settings",
+        status: "warn",
+        details: `statusLine runs ${statusLine.command}, a command agent-statusbar's setup does not write`,
+        remedy: FOREIGN_AGY_REMEDY,
+      });
+    });
+  }
+
+  describe("Antigravity setup refuses a foreign status line", () => {
+    const FOREIGN = '{"statusLine":{"type":"command","command":"ccstatusline"}}';
+
+    test("refuses a foreign Antigravity line whatever its type", async () => {
+      for (const statusLine of [
+        { command: "ccstatusline" },
+        { type: "other", command: "ccstatusline" },
+        { command: 42 },
+      ]) {
+        const body = JSON.stringify({ statusLine });
+        const runtime = homedRuntime("/test-home");
+        runtime.writeFileSync(AGY_SETTINGS, body);
+
+        const result = await antigravityInstall.setup({}, runtime);
+
+        expect({ body, success: result.success, changed: result.changed }).toEqual({
+          body,
+          success: false,
+          changed: false,
+        });
+        expect(result.preserved).toEqual([
+          { key: "statusLine", command: String(statusLine.command) },
+        ]);
+        expect(runtime.readFileSync(AGY_SETTINGS)).toBe(body);
+        expect(runtime.statSync(`${AGY_SETTINGS}.bak`)).toBeNull();
+      }
+    });
+
+    test("--replace-existing takes a foreign line over and keeps the original bytes", async () => {
+      const direct = homedRuntime("/test-home");
+      direct.writeFileSync(AGY_SETTINGS, FOREIGN);
+      const result = await antigravityInstall.setup({ replaceExisting: true }, direct);
+      expect(result.success).toBe(true);
+      expect(result.changed).toBe(true);
+      expect(JSON.parse(direct.readFileSync(AGY_SETTINGS)).statusLine).toEqual({
+        type: "command",
+        command: OWN_AGY_COMMAND,
+        enabled: true,
+      });
+      expect(direct.readFileSync(`${AGY_SETTINGS}.bak`)).toBe(FOREIGN);
+
+      const cli = homedRuntime("/test-home");
+      cli.writeFileSync(AGY_SETTINGS, FOREIGN);
+      const code = await new SetupCommand().execute({
+        args: ["antigravity", "--replace-existing"],
+        runtime: cli,
+        stdout: () => {},
+        stderr: () => {},
+      });
+      expect(code).toBe(0);
+      expect(JSON.parse(cli.readFileSync(AGY_SETTINGS)).statusLine.command).toBe(OWN_AGY_COMMAND);
+      expect(cli.readFileSync(`${AGY_SETTINGS}.bak`)).toBe(FOREIGN);
+    });
+
+    test("still writes agent-statusbar's own line, a missing one, and an empty command", async () => {
+      for (const body of [
+        undefined,
+        "{}",
+        JSON.stringify({
+          statusLine: { type: "command", command: OWN_AGY_COMMAND, enabled: false },
+        }),
+        JSON.stringify({ statusLine: { type: "command", command: "" } }),
+        JSON.stringify({ statusLine: "x" }),
+      ]) {
+        const runtime = homedRuntime("/test-home");
+        if (body !== undefined) {
+          runtime.writeFileSync(AGY_SETTINGS, body);
+        }
+
+        const result = await antigravityInstall.setup({}, runtime);
+
+        expect({ body, success: result.success }).toEqual({ body, success: true });
+        expect(JSON.parse(runtime.readFileSync(AGY_SETTINGS)).statusLine).toEqual({
+          type: "command",
+          command: OWN_AGY_COMMAND,
+          enabled: true,
+        });
+        // An existing file is backed up even when what it held was not an entry; one that already
+        // held agent-statusbar's own entry is not, so no backup appears.
+        if (body === undefined || body.includes(OWN_AGY_COMMAND)) {
+          expect(runtime.statSync(`${AGY_SETTINGS}.bak`)).toBeNull();
+        } else {
+          expect(runtime.readFileSync(`${AGY_SETTINGS}.bak`)).toBe(body);
+        }
+      }
+    });
+  });
+
+  /** `{}` behind a UTF-8 BOM, as an editor that writes one saves an empty settings file. */
+  const BOM_EMPTY_OBJECT = new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d]);
+
+  for (const [adapter, relativeFile] of [
+    [antigravityInstall, ".gemini/antigravity-cli/settings.json"],
+    [claudeInstall, ".claude/settings.json"],
+  ] as const) {
+    test(`${adapter.agent} settings behind a UTF-8 BOM are repaired, without the BOM, and backed up byte for byte, in the mock`, async () => {
+      const home = "/test-home";
+      const runtime = homedRuntime(home);
+      const file = path.join(home, relativeFile);
+      runtime.mkdirSync(path.dirname(file), { recursive: true });
+      runtime.writeFileBytesSync(file, BOM_EMPTY_OBJECT);
+      const bytesOf = (filePath: string) => [
+        ...runtime.readFileRangeBytes(filePath, 0, runtime.statSync(filePath)?.size ?? 0),
+      ];
+
+      const diagnosis = await diagnoseInstallation(runtime);
+      const check = await settingsCheckOf(adapter, runtime);
+      const outcome = (await repairInstallation(diagnosis, adapter.agent)).find(
+        (candidate) => "agent" in candidate && candidate.agent === adapter.agent,
+      );
+
+      // agent-statusbar is not set up for the agent, so the check is not fixable; named, it is repaired.
+      expect({ status: check.status, fixable: check.fixable }).toEqual({
+        status: "warn",
+        fixable: undefined,
+      });
+      // Claude's repair of a file with no main entry also stages the mod, as setup would.
+      expect(outcome).toMatchObject({
+        kind: "configured",
+        agent: adapter.agent,
+        settingsPath: file,
+      });
+      const rewritten = bytesOf(file);
+      expect(rewritten[0]).not.toBe(0xef);
+      expect(JSON.parse(Buffer.from(rewritten).toString("utf8"))).toBeObject();
+      expect(bytesOf(`${file}.bak`)).toEqual([...BOM_EMPTY_OBJECT]);
+    });
+  }
+
+  test("settings whose bytes come back short are not backed up and not overwritten", async () => {
+    // `readFileRangeBytes` fails open with an empty view; a backup of that would be no backup.
+    class ShortRead extends MockPlatformRuntime {
+      override readFileRangeBytes(filePath: string, start: number, length: number): Uint8Array {
+        if (filePath === CLAUDE_SETTINGS) {
+          return new Uint8Array();
+        }
+        return super.readFileRangeBytes(filePath, start, length);
+      }
+    }
+    const runtime = compiled(new ShortRead());
+    runtime.homedir = () => "/test-home";
+    runtime.writeFileSync(CLAUDE_SETTINGS, "{}");
+
+    const outcome = await claudeInstall.setup({}, runtime);
+
+    expect(outcome.success).toBe(false);
+    expect(outcome.error).toBe(`Could not read ${CLAUDE_SETTINGS} to back it up: got 0 of 2 bytes`);
+    expect(runtime.readFileSync(CLAUDE_SETTINGS)).toBe("{}");
+    expect(runtime.statSync(`${CLAUDE_SETTINGS}.bak`)).toBeNull();
+  });
+
+  describe("an old bare agent-statusbar command is foreign", () => {
+    const OLD = {
+      statusLine: { type: "command", command: "agent-statusbar statusline claude" },
+      subagentStatusLine: {
+        type: "command",
+        command: "agent-statusbar subagent-statusline claude",
+      },
+    };
+
+    test("doctor reports it as foreign and not as agent-statusbar's, so no staged-binary check follows", async () => {
+      const runtime = homedRuntime("/test-home");
+      runtime.writeFileSync(CLAUDE_SETTINGS, JSON.stringify(OLD));
+
+      const diagnosis = await diagnoseInstallation(runtime);
+
+      expect(await settingsCheckOf(claudeInstall, runtime)).toEqual({
+        name: "Claude Code Status Lines",
+        status: "warn",
+        details:
+          "main=custom (agent-statusbar statusline claude), refresh=event-only, native-vim=shown",
+        remedy: REPLACE_EXISTING,
+      });
+      expect(diagnosis.checks.map(({ name }) => name)).not.toContain(STAGED_BINARY_CHECK);
+    });
+  });
+});
+
 describe("install adapters", () => {
   test("each adapter owns its settings path, and has none without a home directory", () => {
     const runtime = new MockPlatformRuntime();

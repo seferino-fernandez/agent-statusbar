@@ -111,6 +111,7 @@ describe("ConfigEngine", () => {
     ).config;
 
     expect(authored).toEqual(providerDefault);
+    expect(authored).not.toBe(providerDefault);
   });
 
   test("preserves the first configuration read failure without reading the file again", async () => {
@@ -524,8 +525,16 @@ describe("ConfigEngine", () => {
     );
   });
 
-  test("an absent config file is the provider default, and an unreadable one is a diagnostic", async () => {
-    const runtime = new MockPlatformRuntime();
+  test("reads the config file without a stat probe first", async () => {
+    // The read answers whether the file is there.
+    class StatCountingRuntime extends MockPlatformRuntime {
+      readonly statPaths: Array<string> = [];
+      override statSync(filePath: string) {
+        this.statPaths.push(filePath);
+        return super.statSync(filePath);
+      }
+    }
+    const runtime = new StatCountingRuntime();
     runtime.writeFileSync("/config.toml", toToml({ separator: " ~ " }));
     runtime.writeFileSync("/file.toml", toToml({ separator: " ! " }));
     runtime.mkdirSync("/directory.toml", { recursive: true });
@@ -534,9 +543,10 @@ describe("ConfigEngine", () => {
     expect(
       (await engine.resolve("claude", { kind: "path", path: "/config.toml" })).config.separator,
     ).toBe(" ~ ");
+    expect(runtime.statPaths).not.toContain("/config.toml");
 
     // Absent (ENOENT), and absent below a file (ENOTDIR), are the provider default with no
-    // diagnostic.
+    // diagnostic, and the failed read alone says so: no stat follows it.
     const missing = (await engine.resolve("claude")).config;
     for (const absent of ["/absent.toml", "/file.toml/below.toml"]) {
       const resolution = await engine.resolve("claude", { kind: "path", path: absent });
@@ -548,6 +558,7 @@ describe("ConfigEngine", () => {
         diagnostics: [],
         source: absent,
       });
+      expect(runtime.statPaths.filter((statted) => statted === absent)).toEqual([]);
     }
 
     // A directory is there but unreadable as a file (EISDIR), which is a read diagnostic.

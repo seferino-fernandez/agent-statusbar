@@ -622,10 +622,15 @@ lines = [["vim", "cwd"]]
     runtime.writeFileSync(`${DEFAULT_ROOT}/transcript/old.json`, "{}", { mode: 0o600 });
     refuseUnlinkUnderTranscript(runtime);
 
-    const { code, err } = await runDoctorStreams(runtime, ["--fix"]);
+    const { code, out, err } = await runDoctorStreams(runtime, ["--fix"]);
 
     expect(code).toBe(1);
     expect(err).toBe(TRANSCRIPT_FAILURE);
+    expect(
+      out.endsWith(
+        "  ✓ Nothing to repair: agent-statusbar is not set up for any agent. Run 'agent-statusbar setup antigravity' or 'agent-statusbar setup claude'.\n",
+      ),
+    ).toBe(true);
     expect(runtime.statSync(CLAUDE_SETTINGS_PATH)).toBeNull();
     expect(runtime.statSync(ANTIGRAVITY_SETTINGS_PATH)).toBeNull();
   });
