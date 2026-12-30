@@ -11,6 +11,8 @@ import {
   resolvePowerline,
 } from "../../src/statusline/powerline";
 import { ICON_PACKS } from "../../src/themes/icons";
+import { WIDGETS, assembleCatalog } from "../../src/widgets/catalog";
+import { defineWidget } from "../../src/widgets/define";
 import type { WidgetRenderContext } from "../../src/widgets/types";
 import { hudLine, hudLines } from "../helpers/compose";
 import { paint } from "../helpers/ansi";
@@ -473,6 +475,30 @@ describe("a lone cell too wide only for its caps", () => {
 
   test("cuts a cell whose text alone does not fit", async () => {
     expect(strip(await loneCell(7))).toBe("ABCDEF…");
+  });
+});
+
+describe("a stacked widget alone on its line", () => {
+  test("leaves a blank line blank rather than drawing a cap with nothing in it", async () => {
+    // No catalog widget emits a blank stacked line, so a swapped renderer stands in for one.
+    const catalog = assembleCatalog(
+      Object.entries(WIDGETS).map(([name, definition]) =>
+        name === "text"
+          ? defineWidget({ ...definition, render: () => [text("A\n\nB")] })
+          : definition,
+      ),
+    );
+    const config = await resolvedConfig({
+      color: true,
+      separator: "",
+      powerline: { enabled: true, fallback: "never" },
+      layout: { lines: [[{ type: "text", bg: "blue" }]] },
+    });
+    expect(resolvePowerline(config)).not.toBeNull();
+
+    expect(strip(hudLines(config.lines, ctxFor(config), 20, "", catalog))).toBe(
+      `A${HARD}\n\nB${HARD}`,
+    );
   });
 });
 

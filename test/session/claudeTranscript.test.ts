@@ -341,7 +341,7 @@ describe("transcript extraction", () => {
     expect(info.agents[0]!.endTime?.toISOString()).toBe(at(30));
   });
 
-  test.each([true, undefined])(
+  test.each([true, false, undefined])(
     "an agent whose result is an error has failed, with run_in_background %p",
     (background) => {
       const input = { subagent_type: "Explore", run_in_background: background };
@@ -468,6 +468,8 @@ describe("transcript extraction", () => {
     expect(scanClaudeTranscript(path.basename(TRANSCRIPT), { runtime }).sessionName).toBe(
       "relative session",
     );
+    // The persisted cursor names the absolute path, so it is the same entry an absolute scan uses.
+    expect(scanCache(runtime).transcriptPath).toBe(TRANSCRIPT);
     const transcriptBytes = Buffer.byteLength(runtime.readFileSync(TRANSCRIPT));
     expect(isTranscriptFullyScanned(path.basename(TRANSCRIPT), transcriptBytes, runtime)).toBe(
       true,
@@ -1322,18 +1324,18 @@ describe("cache validator inversions", () => {
     expect(names).toEqual(["Read"]);
   });
 
-  test.each([["discard", warmCache, { mode: "discard" }]])(
-    "%s mode is rejected alongside a retained partial record",
-    (_, cache, forged) => {
-      const names = scanWithForgedCache(cache(), (entry) => ({
-        ...entry,
-        ...forged,
-        offset: (entry.offset as number) - 10,
-        partialRecord: encode(Buffer.alloc(10, 0x78)),
-      }));
-      expect(names).toEqual(["Read"]);
-    },
-  );
+  test.each([
+    ["discard", warmCache, { mode: "discard" }],
+    ["pruning", parkedPruningCache, {}],
+  ])("%s mode is rejected alongside a retained partial record", (_, cache, forged) => {
+    const names = scanWithForgedCache(cache(), (entry) => ({
+      ...entry,
+      ...forged,
+      offset: (entry.offset as number) - 10,
+      partialRecord: encode(Buffer.alloc(10, 0x78)),
+    }));
+    expect(names).toEqual(["Read"]);
+  });
 
   test("a non-string skeleton is rejected", () => {
     // A byte array decodes exactly like the base64 string it replaces, so every check of the
@@ -1378,6 +1380,11 @@ describe("cache validator inversions", () => {
 
   test.each([
     ["a skeleton the lexer rejects", { skeleton: encode(Buffer.from("xyz")), skip: "none" }],
+    [
+      "a cut string's skip on a skeleton outside a string",
+      { skeleton: encode(Buffer.from('{"a":1')), skip: "string" },
+    ],
+    ["a frozen skip on a skeleton still open", { skip: "rest" }],
   ])("%s is rejected", (_, forged) => {
     const names = scanWithForgedCache(parkedPruningCache(), (entry) => ({ ...entry, ...forged }));
     expect(names).toEqual(["Read"]);
@@ -1659,6 +1666,30 @@ function requestBlob(role: string, content: Array<unknown>) {
   return { type: "api-request-blob", message: { role, content } };
 }
 
+/** A completed call and its result, then a blob replaying the call, then an ordinary record. */
+function replayedCall(id: string, name: string, input: Record<string, unknown>) {
+  const call = toolUse(id, name, input, 1);
+  const result = toolResult(id, 2);
+  return [call, result, requestBlob("assistant", call.message.content), later];
+}
+
+const runningAgents = (agents: Activity["agents"]) =>
+  agents.filter((entry) => entry.status === "running").map((entry) => entry.id);
+
+describe("an api-request-blob replay", () => {
+  const bash = replayedCall("t1", "Bash", { command: "ls" });
+  const agent = replayedCall("a1", "Agent", { subagent_type: "Explore", description: "survey" });
+
+  test("leaves a completed tool completed in the fold", () => {
+    expect(fold(bash).tools.map((tool) => [tool.id, tool.status])).toEqual([["t1", "completed"]]);
+  });
+
+  test("reopens no completed foreground agent", () => {
+    expect(runningAgents(fold(agent).agents)).toEqual([]);
+    expect(runningAgents(scanUntilCaughtUp(agent).activity.agents)).toEqual([]);
+  });
+});
+
 /** Claude's interpreter, recording every record a cursor or a fold hands it before folding it. */
 function capturingClaudeInterpreter(heard: Array<string | null>) {
   const claude = claudeTranscriptInterpreter(FOLD_NOW);
@@ -1808,6 +1839,10 @@ describe("the cursor and the fold agree on records over the scan budget", () => 
       }
     }
     expect(cursorHeard).toEqual(handed);
+
+    const foldHeard: Array<string | null> = [];
+    foldTranscriptRecords(capturingClaudeInterpreter(foldHeard), lines, FOLD_NOW);
+    expect(foldHeard).toEqual(handed);
 
     const scan = scanUntilCaughtUp([...records, later]);
     const folded = fold([...records, later]);

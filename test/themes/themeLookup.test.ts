@@ -65,11 +65,18 @@ describe("theme resolution cost", () => {
     const base = new MockPlatformRuntime();
     base.setEnv("AGENT_STATUSBAR_THEMES_DIR", "/themes");
     base.writeFileSync("/themes/my_theme.toml", THEME_TOML);
-    const { runtime } = counting(base);
+    const { runtime, calls } = counting(base);
 
     const resolution = resolveTheme("my-theme.toml.toml", runtime);
 
     expect(resolution.palette.name).toBe("Classic");
+    expect(fileSystemCalls(calls)).toEqual({
+      statSync: 0,
+      lstatSync: 0,
+      realpathSync: 0,
+      readdirSync: 0,
+      readFileSync: 0,
+    });
   });
 
   test("a direct theme path still resolves", () => {
@@ -262,13 +269,16 @@ describe("custom theme lookup follows preset lookup's rule", () => {
     "on $filesystem, a file named in NFD is the exact match for its NFC name, and wins over an alias listed before it",
     ({ setUp }) => {
       // `ca_fé` sorts before `café` and normalizes to the same alias, so only the exact pass
-      // chooses the NFD file, in the same directory.
+      // chooses the NFD file, in the same directory and from a later one.
       const { runtime, cleanUp } = setUp({
         "/td/ca_f\u00e9.toml": "#0000aa",
         [`/td/${cafeNfd}.toml`]: "#0000ab",
+        "/td/na_\u00efve.toml": "#0000ac",
+        "/xdg/agent-statusbar/themes/nai\u0308ve.toml": "#0000ad",
       });
       try {
         expect(path.basename(selected(cafeNfc, runtime) ?? "")).toBe(`${cafeNfd}.toml`);
+        expect(path.basename(selected("na\u00efve", runtime) ?? "")).toBe("nai\u0308ve.toml");
         expect(path.basename(selected("Ca-F\u00e9", runtime) ?? "")).toBe("ca_f\u00e9.toml");
       } finally {
         cleanUp();

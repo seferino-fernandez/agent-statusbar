@@ -2,6 +2,7 @@ import { tomlSource } from "../helpers/config";
 import { describe, expect, test } from "bun:test";
 import { resolveAuthoredConfig, validateAuthoredConfig } from "../../src/config/authoredEngine";
 import { resolveTrustedProviderDefault } from "../../src/config/cascade";
+import { descriptorColor, resolveColorToken } from "../../src/config/colorTokens";
 import { resolveWidgetDefaults } from "../../src/config/widgetDefaults";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { PROVIDER_DEFAULT_PRESETS } from "../../src/providers/defaults";
@@ -230,6 +231,8 @@ describe("widget defaults by type", () => {
     // table's `flex` reaches them. The `cwd` is another type and gets none. The spacer is given no
     // `flex` at all: it flexes because it is a spacer.
     expect(ofType(resolved, "model").map((descriptor) => descriptor.flex)).toEqual([false, false]);
+    expect(ofType(resolved, "cwd")).toEqual([{ type: "cwd" }]);
+    expect(ofType(resolved, "spacer")).toEqual([{ type: "spacer" }]);
   });
 
   describe("diagnostics", () => {
@@ -353,7 +356,9 @@ describe("widget defaults by type", () => {
       const resolved = resolve(document);
       for (const descriptor of ofType(resolved, "context")) {
         expect(descriptor.bold).toBe(true);
-        expect(descriptor.fg).toBe("palette.accent");
+        expect(descriptorColor(descriptor.fg, resolved)).toEqual(
+          resolveColorToken("palette.accent", resolved),
+        );
       }
     });
 

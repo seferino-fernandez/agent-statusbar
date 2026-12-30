@@ -20,10 +20,11 @@ import { COLLECTORS } from "../../src/providers/collectors";
 import type { CollectorContext, CollectorTable } from "../../src/providers/collectors";
 import { ProviderRegistry } from "../../src/providers/registry";
 import { createReadingStore } from "../../src/readings/store";
-import { frameFor, planLines, renderLine } from "../../src/statusline/layout";
-import type { Frame, Vocabulary } from "../../src/statusline/layout";
+import { composeLine, frameFor, planLines, renderLine } from "../../src/statusline/layout";
+import type { Frame, TextCell, Vocabulary } from "../../src/statusline/layout";
 import { renderAgentPanelRows } from "../../src/statusline/agentPanel";
 import { raw, text } from "../../src/text/styled";
+import type { StyledText } from "../../src/text/styled";
 import { sgrOf } from "../helpers/ansi";
 import { hudLine } from "../helpers/compose";
 import { makeWidgetCtx, withoutIcons } from "../helpers/widgetContext";
@@ -38,6 +39,14 @@ interface ToyContext {
   readonly cells: Readonly<Record<string, string>>;
   readonly rendered: Array<string>;
 }
+
+type MultilineCase = [
+  label: string,
+  row: ReadonlyArray<WidgetDescriptor>,
+  width: number,
+  cells: Readonly<Record<string, StyledText>>,
+  expected: string,
+];
 
 /**
  * A vocabulary of made-up widgets.
@@ -71,6 +80,228 @@ function toy(cells: Readonly<Record<string, string>>): ToyContext {
 function frame(width: number, separator = " | ", over: Partial<Config> = {}): Frame {
   return frameFor(plainConfig(over), width, { separator });
 }
+
+function cell(text: string, spacer = false): TextCell {
+  return {
+    kind: "text",
+    descriptor: { type: text || "spacer" },
+    priority: 50,
+    spacer,
+    text: text ? [{ kind: "text", text }] : [],
+    base: {},
+  };
+}
+
+const omitting = (over: Partial<Config> = {}): Frame =>
+  frameFor(plainConfig(over), 3, { separator: " | ", overflow: "omit" });
+
+describe("the compositor, through a toy vocabulary", () => {
+  test("shares a row's slack between its runs, leftmost gaps first", () => {
+    const line = composeLine(
+      [cell("AA"), cell("", true), cell("BB"), cell("", true), cell("CC")],
+      frame(15),
+    );
+
+    // 15 columns, 6 of content, 9 to share over 2 gaps: 5 then 4.
+    expect(line).toBe("AA     BB    CC");
+    expect(visibleLen(line)).toBe(15);
+  });
+
+  test("paints nothing for a trailing spacer, which has nothing to push", () => {
+    expect(composeLine([cell("AA"), cell("", true), cell("", true)], frame(40))).toBe("AA");
+  });
+
+  test("collapses flex alignment into one run when there is not a column per gap", () => {
+    // Three runs, two gaps, and no slack at all: the partitions cannot all be non-empty, and a
+    // partly-applied alignment would print separator fields with nothing in them.
+    const line = composeLine(
+      [cell("AAAA"), cell("", true), cell("BBBB"), cell("", true), cell("CCC")],
+      frame(12, " | "),
+    );
+
+    expect(line).toBe("AAAA | BBBB | CCC");
+  });
+
+  test("charges the drop marker to the budget, so a degraded line still fits", () => {
+    const row: Array<WidgetDescriptor> = [
+      { type: "keep", priority: 90 },
+      { type: "drop", priority: 10 },
+    ];
+
+    // 8 columns of content at width 12: the survivor and the marker both fit, and the marker says
+    // something was lost. This half holds whether or not the marker is charged to the budget.
+    const roomy = toy({ keep: "KEEPKEEP", drop: "DROPDROP" });
+    expect(planLines([row], roomy, frame(12), TOY).finish(roomy)).toBe("KEEPKEEP …");
+
+    // 11 columns at width 12 is the case that discriminates: it fits the full width and does not
+    // fit the width less the marker. Charged, `keep` is cut to the 10 columns left beside the
+    // marker; uncharged, this renders `KEEPKEEPKEE …` at 13 visible columns, one past a terminal
+    // that has 12.
+    const boundary = toy({ keep: "KEEPKEEPKEE", drop: "DROPDROP" });
+    const line = planLines([row], boundary, frame(12), TOY).finish(boundary);
+
+    expect(line).toBe("KEEPKEEPK… …");
+    expect(visibleLen(line)).toBe(12);
+  });
+
+  test("drops the leftmost of equally unwanted cells first", () => {
+    const row: Array<WidgetDescriptor> = [
+      { type: "first", priority: 10 },
+      { type: "second", priority: 10 },
+      { type: "third", priority: 90 },
+    ];
+    const ctx = toy({ first: "AAAA", second: "BBBB", third: "CCCC" });
+
+    expect(planLines([row], ctx, frame(14), TOY).finish(ctx)).toBe("BBBB | CCCC …");
+  });
+
+  test("cuts a line's only cell with an ellipsis and no marker, because nothing was dropped", () => {
+    const row: Array<WidgetDescriptor> = [
+      { type: "spacer", flex: true },
+      { type: "wide", priority: 10 },
+    ];
+    const ctx = toy({ wide: "WIDEWIDEWIDE" });
+    const line = planLines([row], ctx, frame(5), TOY).finish(ctx);
+
+    // `WIDE` and the ellipsis fill the five columns; a drop marker would have needed two more.
+    expect(line).toBe("WIDE…");
+    expect(visibleLen(line)).toBe(5);
+  });
+
+  test("cuts the survivor to the whole frame and drops the marker in a 1- or 2-column frame", () => {
+    const row: Array<WidgetDescriptor> = [
+      { type: "keep", priority: 90 },
+      { type: "drop", priority: 10 },
+    ];
+    const ctx = toy({ keep: "KEEP", drop: "DROP" });
+
+    // The survivor cannot hold a column beside the marker, so the budget is the whole frame and the
+    // cut's own ellipsis says something is missing. Charging the marker would cut `KEEP` to one
+    // column and append ` …`: three columns in a frame of one or two.
+    const one = planLines([row], ctx, frame(1), TOY).finish(ctx);
+    expect(one).toBe("…");
+    expect(visibleLen(one)).toBeLessThanOrEqual(1);
+
+    const two = planLines([row], ctx, frame(2), TOY).finish(ctx);
+    expect(two).toBe("K…");
+    expect(visibleLen(two)).toBeLessThanOrEqual(2);
+
+    // A 3-column frame is unchanged: the marker is charged, so the survivor is one column plus ` …`.
+    expect(planLines([row], ctx, frame(3), TOY).finish(ctx)).toBe("… …");
+  });
+
+  test("keeps the marker alone for a 1- or 2-column line that dropped every cell when asked to", () => {
+    // A spacer beside a cell too wide for the frame: `omit` drops the cell, leaving only the spacer.
+    // With marker-only lines kept, the line is the marker alone, in every frame.
+    const row: Array<WidgetDescriptor> = [
+      { type: "spacer", flex: true },
+      { type: "wide", priority: 10 },
+    ];
+    for (const width of [1, 2]) {
+      const ctx = toy({ wide: "WIDEWIDEWIDE" });
+      const kept = frameFor(plainConfig({ layout: { drop_marker_only_rows: "never" } }), width, {
+        separator: " | ",
+        overflow: "omit",
+      });
+      expect(planLines([row], ctx, kept, TOY).finish(ctx)).toBe("…");
+    }
+  });
+
+  test('omits an `overflow: "omit"` line left holding only the marker, and keeps it when asked to', () => {
+    const row: Array<WidgetDescriptor> = [{ type: "wide", priority: 10 }];
+    const cells = { wide: "WIDEWIDEWIDE" };
+
+    expect(omitting().overflow).toBe("omit");
+    expect(frame(3).overflow).toBe("truncate");
+
+    const omitted = toy(cells);
+    expect(planLines([row], omitted, omitting(), TOY).finish(omitted)).toBe("");
+
+    const kept = toy(cells);
+    const never = omitting({ layout: { drop_marker_only_rows: "never" } });
+    expect(planLines([row], kept, never, TOY).finish(kept)).toBe("…");
+  });
+
+  /** The multiline degradation arm's fitting and truncation behavior. */
+  const multilineCases: Array<MultilineCase> = [
+    [
+      "closes an already-fitting raw multiline value's colours at the end of its line",
+      [{ type: "value" }],
+      4,
+      { value: [raw("\x1b[31mred\nblue")] },
+      `\x1b[31mred${RESET}\nblue`,
+    ],
+    [
+      "cuts every wide multiline piece with an ellipsis while retaining the short pieces",
+      [{ type: "value" }],
+      4,
+      { value: [text("toolong\nok\nwider")] },
+      "too…\nok\nwid…",
+    ],
+    [
+      "keeps an empty piece as a blank line",
+      [{ type: "value" }],
+      8,
+      { value: [text("above\n\nbelow")] },
+      "above\n\nbelow",
+    ],
+    [
+      "materialize collapses newlines when the line cannot expand",
+      [{ type: "value" }, { type: "other" }],
+      30,
+      { value: [text("above\nbelow")], other: [text("other")] },
+      "above | below | other",
+    ],
+  ];
+
+  test.each(multilineCases)("%s", (_label, row, width, cells, expected) => {
+    const vocabulary: Vocabulary<unknown> = {
+      priority: () => 50,
+      render: (descriptor) => ({ text: cells[descriptor.type] ?? [], base: {} }),
+    };
+    const context = {};
+
+    expect(planLines([row], context, frame(width), vocabulary).finish(context)).toBe(expected);
+  });
+});
+
+describe("per-line deferral", () => {
+  const rows: Array<Array<WidgetDescriptor>> = [
+    [{ type: "settled" }],
+    [{ type: "late-one" }, { type: "settled" }],
+  ];
+
+  test("finishes a line with no deferred cell at plan time and never re-renders it", () => {
+    const ctx = toy({ settled: "SETTLED", "late-one": "LATE" });
+    const plan = planLines(rows, ctx, frame(40), TOY_DEFERRING);
+
+    expect([...plan.needs]).toEqual(["late"]);
+    // Both `settled` cells rendered during planning; the deferred cell did not.
+    expect(ctx.rendered).toEqual(["settled", "settled"]);
+
+    expect(plan.finish(ctx)).toBe("SETTLED\nLATE | SETTLED");
+    // Finishing re-rendered only the line that was waiting, and only the cell that was waiting.
+    expect(ctx.rendered).toEqual(["settled", "settled", "late-one"]);
+  });
+
+  test("asks for nothing on behalf of a deferred cell that did not survive planning", () => {
+    const ctx = toy({ settled: "SETTLED", "late-one": "LATE" });
+    const plan = planLines(
+      [
+        [
+          { type: "settled", priority: 90 },
+          { type: "late-one", priority: 10 },
+        ],
+      ],
+      ctx,
+      frame(9),
+      TOY_DEFERRING,
+    );
+
+    expect([...plan.needs]).toEqual([]);
+    expect(plan.finish(ctx)).toBe("SETTLED …");
+  });
+});
 
 async function commandLine(output: string): Promise<string> {
   const runtime = new MockPlatformRuntime();

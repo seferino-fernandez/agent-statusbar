@@ -99,6 +99,7 @@ describe("format", () => {
     expect(truncatePath("src/file.ts", 20)).toBe("src/file.ts");
     expect(truncatePath("01234567890123456789", 20)).toBe("01234567890123456789");
     expect(truncatePath("/workspace/src/widgets/sessionWidgets.ts")).toBe("…/sessionWidgets.ts");
+    expect(truncatePath("abcdefghijklmnopqrstu")).toBe("abcdefghijklmnopqrs…");
   });
 
   test("truncatePath measures columns and never exceeds its cap", () => {
