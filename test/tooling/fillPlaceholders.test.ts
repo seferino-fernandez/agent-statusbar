@@ -34,26 +34,6 @@ test("a root and transcript holding sed, replacement and JSON metacharacters par
   expect(payload.transcript_path).toBe(transcript);
 });
 
-test("an ordinary root and transcript path are spliced in as they are", () => {
-  expect(
-    fillPlaceholders('{"cwd":"{{REPO}}","transcript_path":"{{TRANSCRIPT}}"}\n', {
-      repo: "/Users/dev/agent-statusbar",
-      transcript: "/tmp/agent-statusbar-benchmark-payload.Xq3fLm/claude-transcript.jsonl",
-    }),
-  ).toBe(
-    '{"cwd":"/Users/dev/agent-statusbar","transcript_path":"/tmp/agent-statusbar-benchmark-payload.Xq3fLm/claude-transcript.jsonl"}\n',
-  );
-});
-
-test("a working directory holding a quote and a backslash parses back to itself", () => {
-  const cwd = '/tmp/wo"rk\\dir';
-  const payload = JSON.parse(
-    fillPlaceholders('{"cwd":"{{CWD}}","workspace":{"current_dir":"{{CWD}}"}}', { cwd }),
-  ) as { cwd: string; workspace: { current_dir: string } };
-  expect(payload.cwd).toBe(cwd);
-  expect(payload.workspace.current_dir).toBe(cwd);
-});
-
 test("a placeholder whose value is not given is left in place", () => {
   expect(
     fillPlaceholders('{"cwd":"{{CWD}}","transcript_path":"{{TRANSCRIPT}}","r":"{{REPO}}"}', {

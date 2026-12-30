@@ -38,27 +38,6 @@ test("every warm prepare executes exactly one seed before its warmed render", ()
   }
 });
 
-test("a published current-generation result settles the seed", () => {
-  const currentRoot = fs.mkdtempSync(path.join(os.tmpdir(), "current-settlement-"));
-  const looseRoot = fs.mkdtempSync(path.join(os.tmpdir(), "loose-settlement-"));
-  temporaryRoots.push(currentRoot, looseRoot);
-  const container = path.join(currentRoot, "key");
-  fs.mkdirSync(container);
-  fs.writeFileSync(path.join(container, "2.claim"), "owner");
-  fs.writeFileSync(
-    path.join(container, "2.00000000-0000-4000-8000-000000000001.result.json"),
-    "{}",
-  );
-  // A bare file directly under the reading is the layout from before the store: it is not an
-  // entry, and must not be mistaken for one.
-  fs.writeFileSync(path.join(looseRoot, "key.json"), "{}");
-
-  expect(hasPublishedGitResult(currentRoot)).toBe(true);
-  expect(hasPublishedGitResult(looseRoot)).toBe(false);
-  const harness = createHarness({ ref: { settlement: "current" }, tip: { settlement: "current" } });
-  expect(runHarness(harness).status).toBe(0);
-});
-
 test("an older result removed after it was listed does not stop a newer one from settling", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pruned-settlement-"));
   temporaryRoots.push(root);

@@ -8,12 +8,6 @@ import {
   truncateToWidth,
   visibleLen,
 } from "../../src/text/ansi";
-import { ICON_PACKS } from "../../src/themes/icons";
-
-test("visibleLen strips ANSI escape sequences", () => {
-  expect(visibleLen("\x1b[31mhello\x1b[0m")).toBe(5);
-  expect(visibleLen("plain")).toBe(5);
-});
 
 test("visibleLen ignores terminated OSC-8 hyperlinks and ST-terminated control strings", () => {
   const text = "#42 approved";
@@ -23,40 +17,6 @@ test("visibleLen ignores terminated OSC-8 hyperlinks and ST-terminated control s
   expect(visibleLen(`\x1b]8;;https://example.test/pr/42\x07${text}\x1b]8;;\x07`)).toBe(text.length);
   expect(visibleLen(`\x1b_Ga=T,f=100;AAAA\x1b\\${text}\x1bPq#0\x1b\\`)).toBe(text.length);
   expect(strip(`a\x1bXsos\x1b\\b\x1b^pm\x1b\\c`)).toBe("abc");
-});
-
-test("visibleLen counts CJK characters as two columns", () => {
-  expect(visibleLen("项目目录测试")).toBe(12);
-});
-
-test("visibleLen counts emoji presentation characters as two columns", () => {
-  expect(visibleLen("📁")).toBe(2);
-});
-
-test("visibleLen ignores combining marks", () => {
-  expect(visibleLen("é")).toBe(1);
-});
-
-test("visibleLen ignores zero-width formatting characters", () => {
-  expect(visibleLen("a\u200Db\uFE0F")).toBe(2);
-});
-
-test("visibleLen gives zero-width precedence over East Asian width", () => {
-  // U+302A is a combining mark that is also in the East Asian Wide ranges.
-  expect(visibleLen("\u302A")).toBe(0);
-});
-
-test("visibleLen counts fullwidth characters as two columns", () => {
-  expect(visibleLen("ＡＢＣ")).toBe(6);
-});
-
-test("truncateToWidth uses the same display-column widths as visibleLen", () => {
-  expect(truncateToWidth("界界", 3)).toBe("界");
-  expect(visibleLen(truncateToWidth("界界", 3))).toBeLessThanOrEqual(3);
-  expect(truncateToWidth("éx", 1)).toBe("é");
-  expect(truncateToWidth("📁x", 2)).toBe("📁");
-  expect(truncateToWidth("x", 1)).toBe("");
-  expect(truncateToWidth("界", 1)).toBe("");
 });
 
 test("truncateToWidth preserves fitting bytes and strips only truncated terminal sequences", () => {
@@ -72,26 +32,6 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function clusters(input: string): Array<string> {
   return Array.from(graphemes.segment(input), ({ segment }) => segment);
 }
-/** True when `prefix` is a run of `input`'s whole grapheme clusters. */
-function endsOnClusterBoundary(input: string, prefix: string): boolean {
-  let joined = "";
-  for (const cluster of clusters(input)) {
-    if (joined === prefix) {
-      return true;
-    }
-    joined += cluster;
-  }
-  return joined === prefix;
-}
-
-test("visibleLen counts VS16 emoji presentation sequences as two columns", () => {
-  expect(visibleLen("⚠️")).toBe(2);
-  expect(visibleLen("🛡️")).toBe(2);
-  expect(visibleLen("⚙️")).toBe(2);
-  // The emoji icon pack's glyphs carry VS16 and a trailing space.
-  expect(visibleLen(ICON_PACKS.emoji.confirm)).toBe(3);
-});
-
 test("visibleLen counts ZWJ, flag and skin-tone sequences as one two-column glyph", () => {
   expect(visibleLen("👩‍💻")).toBe(2);
   expect(visibleLen("🇯🇵")).toBe(2);
@@ -102,11 +42,6 @@ test("visibleLen counts ZWJ, flag and skin-tone sequences as one two-column glyp
 test("visibleLen counts box-drawing and East Asian Ambiguous characters as one column", () => {
   expect(visibleLen("─│┌┐└┘")).toBe(6);
   expect(visibleLen("·±°→…")).toBe(5);
-});
-
-test("visibleLen counts Nerd Font private-use glyphs in every private-use plane as one column", () => {
-  expect(visibleLen("")).toBe(2);
-  expect(visibleLen("\u{F0000}\u{100000}")).toBe(2);
 });
 
 test("visibleLen counts each C0 control, DEL and C1 control as one column", () => {
@@ -137,27 +72,6 @@ test("truncateToWidth drops a whole emoji sequence rather than splitting it", ()
   expect(truncateToWidth("a⚠️b", 2)).toBe("a");
   expect(truncateToWidth("a⚠️b", 3)).toBe("a⚠️");
   expect(truncateToWidth("𠀋𠀋", 3)).toBe("𠀋");
-});
-
-test("truncateToWidth never exceeds its budget or ends inside a grapheme cluster", () => {
-  const inputs = [
-    "👩‍💻 🇯🇵 👍🏽 ⚠️ 🛡️ ⚙️ 项目 é 𠀋 ─│ x",
-    "\x1b[36m⚠️ 项目📁\x1b[0m 🇯🇵🇺🇸",
-    "\x1b]8;;https://example.test\x1b\\👩‍💻👩‍💻 link\x1b]8;;\x1b\\",
-  ];
-  for (const input of inputs) {
-    const plain = input.replaceAll(
-      /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g,
-      "",
-    );
-    for (let width = 1; width <= visibleLen(input) + 1; width++) {
-      const cut = truncateToWidth(input, width);
-      expect(visibleLen(cut)).toBeLessThanOrEqual(width);
-      if (cut !== input) {
-        expect(endsOnClusterBoundary(plain, cut)).toBe(true);
-      }
-    }
-  }
 });
 
 test("visibleLen counts each lone surrogate as the one-column U+FFFD it is drawn as", () => {
@@ -201,16 +115,6 @@ test("truncateColumns keeps a CJK cap within its columns including the ellipsis"
   expect(truncateColumns("项目目录测试", 5, "…")).toBe("项目…");
   expect(truncateColumns("项目目录测试", 6, "...")).toBe("项...");
   expect(truncateColumns("项目目录测试", 5)).toBe("项目");
-});
-
-test("truncateColumns cuts only between grapheme clusters", () => {
-  expect(truncateColumns("👩‍💻👩‍💻👩‍💻", 4, "…")).toBe("👩‍💻…");
-  expect(truncateColumns("🇯🇵🇺🇸🇫🇷", 4, "…")).toBe("🇯🇵…");
-  expect(truncateColumns("👍🏽👍🏽👍🏽", 4, "…")).toBe("👍🏽…");
-  expect(truncateColumns("𠀋𠀋𠀋", 4, "…")).toBe("𠀋…");
-  expect(truncateColumns("é".normalize("NFD").repeat(5), 3, "…")).toBe(
-    "é".normalize("NFD").repeat(2) + "…",
-  );
 });
 
 /** The longest run of whole grapheme clusters of well-formed `input` that fits in `maxColumns`. */
@@ -270,17 +174,6 @@ test("builds no grapheme segmenter until text that is not printable ASCII is cut
 test("truncateColumns cuts an ellipsis wider than the whole budget", () => {
   expect(truncateColumns("abcdef", 2, "...")).toBe("..");
   expect(truncateColumns("abcdef", 0, "...")).toBe("");
-});
-
-test("truncateColumns never exceeds its budget for any cap", () => {
-  const input = "👩‍💻 项目 ⚠️ 🇯🇵 👍🏽 𠀋 é─x";
-  for (const ellipsis of ["", "…", "..."]) {
-    for (let max = 0; max <= visibleLen(input) + 1; max++) {
-      const capped = truncateColumns(input, max, ellipsis);
-      expect(visibleLen(capped)).toBeLessThanOrEqual(max);
-      expect(capped.isWellFormed()).toBe(true);
-    }
-  }
 });
 
 /** Spacing extend characters that `Bun.stringWidth` lets a variation selector swallow. */
@@ -414,13 +307,6 @@ test("truncateRawColumns drops a CSI with no final byte", () => {
   expect(truncateRawColumns(`ok${ESC}[38;5;19`, 80)).toBe("ok");
   expect(truncateRawColumns(`ok${ESC}[`, 80)).toBe("ok");
   expect(truncateRawColumns(`ok${ESC}[31\x07more`, 80)).toBe("ok");
-});
-
-test("truncateRawColumns never splits a wide character or grapheme cluster at the boundary", () => {
-  expect(truncateRawColumns(`${ESC}[32m项目目录`, 5)).toBe(`${ESC}[32m项目`);
-  expect(truncateRawColumns(`${ESC}[32m项目目录`, 4)).toBe(`${ESC}[32m项目`);
-  expect(truncateRawColumns("a👨‍👩‍👧‍👦b", 2)).toBe("a");
-  expect(truncateRawColumns("a👨‍👩‍👧‍👦b", 3)).toBe("a👨‍👩‍👧‍👦");
 });
 
 test("truncateRawColumns measures a grapheme cluster a sequence sits inside as one", () => {

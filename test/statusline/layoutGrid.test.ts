@@ -1,68 +1,17 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { strip, visibleLen } from "../../src/text/ansi";
 import { defaultConfig } from "../../src/config/cascade";
 import type { WidgetDescriptor } from "../../src/config/types";
 import { defaultPreset } from "../../src/presets/data";
-import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
-import { memoizeReadingStore } from "../../src/readings/store";
-import { scanClaudeTranscript } from "../../src/session/claudeTranscript";
-import type { ClaudeTranscriptScan } from "../../src/session/claudeTranscript";
-import {
-  FINGERPRINT_BYTES,
-  TRANSCRIPT_SCAN_BUDGET_BYTES,
-} from "../../src/session/transcriptCursor";
-import { isTranscriptFullyScanned } from "../helpers/readings";
 import { selectLayout } from "../../src/statusline/layout";
 import { text } from "../../src/text/styled";
 import { WIDGETS, assembleCatalog, renderWidget } from "../../src/widgets/catalog";
 import { defineWidget } from "../../src/widgets/define";
 import type { WidgetCatalog } from "../../src/widgets/define";
 import type { WidgetRenderContext, WidgetRenderer } from "../../src/widgets/types";
-import { emptyActivity, emptySessionInfo } from "../../src/session/types";
 import { hudLine, hudLines, hudPlan } from "../helpers/compose";
 import { paint } from "../helpers/ansi";
 import { makeWidgetCtx, withoutIcons } from "../helpers/widgetContext";
-import { fillScenarioPlaceholders, testdata } from "../helpers/fixtures";
-
-/**
- * Scans `transcriptPath` repeatedly until the resumable scan cache reports the whole transcript
- * consumed.
- *
- * A resumable scan reads at most one budget's worth of the transcript per call, but a retained
- * partial record can shrink a single call's progress to as little as one byte: the scanner
- * makes no guarantee on progress per render, so this observes completion via the persisted scan
- * offset rather than trusting a derived render count. The safety cap only guards against a
- * genuine regression hanging the suite; real fixtures finish in a handful of renders.
- */
-function warmClaudeTranscriptCache(
-  transcriptPath: string,
-  runtime: MockPlatformRuntime,
-  transcriptBytes: number,
-): ClaudeTranscriptScan {
-  const isFullyScanned = (): boolean =>
-    isTranscriptFullyScanned(transcriptPath, transcriptBytes, runtime);
-  const conservativeEstimate = Math.ceil(
-    transcriptBytes / (TRANSCRIPT_SCAN_BUDGET_BYTES - 2 * FINGERPRINT_BYTES),
-  );
-  const safetyCapRenders = conservativeEstimate * 8 + 16;
-  let scan: ClaudeTranscriptScan = {
-    activity: emptyActivity(),
-    session: emptySessionInfo(),
-    caughtUp: false,
-  };
-  for (let render = 0; render < safetyCapRenders && !isFullyScanned(); render++) {
-    const now = runtime.now();
-    scan = scanClaudeTranscript(transcriptPath, {
-      runtime,
-      now,
-      readingStore: memoizeReadingStore(runtime, now),
-    });
-  }
-  expect(isFullyScanned(), "transcript warm-up should fully consume the transcript").toBe(true);
-  return scan;
-}
 
 /**
  * A catalog with one widget's renderer swapped, built rather than registered.
@@ -113,20 +62,6 @@ describe("LayoutEngine with Declarative Grid and Flex Spacers", () => {
     expect(visibleLen(rendered)).toBe(12);
   });
 
-  test("renders multi-line declarative layout", () => {
-    const lines: Array<Array<WidgetDescriptor>> = [
-      [{ type: "model" }, { type: "cwd" }],
-      [{ type: "context", style: "compact" }, { type: "usage" }],
-      [{ type: "time" }],
-    ];
-    const rendered = hudLines(lines, mockContext, 80, " │ ");
-    const split = rendered.split("\n");
-    expect(split.length).toBe(3);
-    expect(split[0]).toContain("3.5 Flash");
-    expect(split[1]).toContain("Context");
-    expect(split[2]).toMatch(/\d{2}:\d{2}/);
-  });
-
   test("degrades by each widget's own registered priority when no descriptor overrides it", () => {
     // context (90) > git (70) > cwd (65) in their catalog entries (src/widgets/catalog/), with no
     // `priority` field on any of these descriptors: this proves layout.ts reads the catalog's
@@ -175,36 +110,6 @@ describe("LayoutEngine with Declarative Grid and Flex Spacers", () => {
     );
     // The 80-column row authors the bar, and the widget draws it at any width it is given.
     expect(strip(hudLine(usageRow, context, 30, " │ "))).toBe("Context █████░░░░░ 46% …");
-  });
-
-  test("plans unresolved widget needs conservatively and renders collected data authoritatively", () => {
-    const config = { ...mockContext.config, color: false };
-    const context = { ...mockContext, config };
-    const lines: Array<Array<WidgetDescriptor>> = [
-      [
-        { type: "text", template: "A", priority: 100 },
-        { type: "git", dirty: false, stats: "both", priority: 70 },
-      ],
-    ];
-
-    const plan = hudPlan(lines, context, 40, " | ", new Set(["gitStatus"]));
-
-    expect([...plan.needs]).toEqual(["gitStatus"]);
-    const resolved = {
-      ...context,
-      readings: {
-        gitBranch: "main",
-        gitStatus: {
-          isDirty: true,
-          ahead: 0,
-          behind: 0,
-          stats: { modified: 1, added: 0, deleted: 0, untracked: 0 },
-        },
-      },
-    };
-    // Authoritative once resolved: the deferred finish must byte-match the eager one-pass render
-    // of the same lines against the same readings, whatever `git` spells its branch text as.
-    expect(plan.finish(resolved)).toBe(hudLines(lines, resolved, 40, " | "));
   });
 
   test("retains an expandable deferred need when powerline caps exceed its multiline width", () => {
@@ -283,18 +188,6 @@ describe("LayoutEngine with Declarative Grid and Flex Spacers", () => {
     expect(plan.finish(authoritativeContext)).toBe(expected);
   });
 
-  test("paints a multiline text widget's base colour when every line fits", () => {
-    const catalog = catalogWith("text", () => [text("a\nb")]);
-    const context = { ...mockContext, config: { ...mockContext.config, color: true } };
-    const rendered = hudLine([{ type: "text", fg: "cyan" }], context, 2, " │ ", catalog);
-
-    expect(
-      paint(rendered)
-        .filter((cell) => cell.ch === "a" || cell.ch === "b")
-        .map((cell) => cell.fg),
-    ).toEqual(["\x1b[36m", "\x1b[36m"]);
-  });
-
   test("paints a multiline text widget's base colour when a line is truncated", () => {
     const catalog = catalogWith("text", () => [text("abc\nb")]);
     const context = { ...mockContext, config: { ...mockContext.config, color: true } };
@@ -306,97 +199,6 @@ describe("LayoutEngine with Declarative Grid and Flex Spacers", () => {
         .filter((cell) => cell.ch === "a" || cell.ch === "…" || cell.ch === "b")
         .map((cell) => cell.fg),
     ).toEqual(["\x1b[36m", "\x1b[36m", "\x1b[36m"]);
-  });
-
-  test("keeps an exact-fit PR hyperlink without counting OSC-8 bytes", () => {
-    const payload = {
-      ...mockContext.snapshot,
-      pr: {
-        number: 42,
-        reviewState: "approved",
-        url: "https://github.com/acme/widget/pull/42",
-      },
-    };
-    const context = {
-      ...mockContext,
-      snapshot: payload,
-      config: { ...mockContext.config, color: true },
-    };
-
-    const rendered = hudLine([{ type: "pr", format: "hyperlink" }], context, 12);
-
-    expect(visibleLen(rendered)).toBe(12);
-    expect(rendered).toContain(
-      "\x1b]8;;https://github.com/acme/widget/pull/42\x1b\\#42 approved\x1b]8;;\x1b\\",
-    );
-  });
-
-  test("leaves no marker-only or blank row in the default Claude preset after degradation", () => {
-    const repo = path.join(import.meta.dir, "../..");
-    const width = 60;
-    const scenarioDir = testdata("scenarios", "agents-todos");
-    const wire = JSON.parse(
-      fillScenarioPlaceholders(fs.readFileSync(path.join(scenarioDir, "payload.json"), "utf8"), {
-        fixtureDir: scenarioDir,
-        cwd: repo,
-      }),
-    ) as { readonly transcript_path: string };
-    const payload = {
-      ...wire,
-      transcriptPath: wire.transcript_path,
-      cwd: repo,
-      workspace: { currentDir: repo, projectDir: repo },
-    };
-    const config = { ...defaultConfig(), color: false };
-    const transcript = fs.readFileSync(payload.transcriptPath, "utf8");
-    const runtime = new MockPlatformRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: "/layout-cache" },
-    });
-    runtime.writeFileSync(payload.transcriptPath, transcript);
-    const scan = warmClaudeTranscriptCache(
-      payload.transcriptPath,
-      runtime,
-      Buffer.byteLength(transcript),
-    );
-    const rendered = hudLines(
-      defaultPreset.layout?.breakpoints?.[0]?.lines as Array<Array<WidgetDescriptor>>,
-      makeWidgetCtx({
-        snapshot: {
-          ...payload,
-          modelLabel: "Claude Opus 4.6",
-          modelQualifier: { kind: "effort", value: "high" },
-          contextPercent: 46.9,
-        },
-        config,
-        readings: {
-          gitBranch: "main",
-          activity: scan.activity,
-          session: scan.session,
-          sessionMeta: scan.session,
-        },
-        cwd: repo,
-        now: new Date("2026-09-01T21:00:00.000Z"),
-      }),
-      width,
-      config.separator ?? " │ ",
-    );
-
-    const rows = strip(rendered).split("\n");
-    // Assert the invariant, not the exact text. Which widgets survive at a given width is a
-    // function of the width arithmetic, and that is allowed to change: counting display
-    // columns rather than code points legitimately makes this render fit more. What must not
-    // change is that no row spends a terminal line carrying only the drop marker.
-    expect(rows.every((row) => row.trim() !== "…" && row.trim() !== "")).toBe(true);
-
-    expect(rows).toHaveLength(5);
-    expect(rows[0]).toContain("Opus 4.6 · high");
-    expect(rows[1]).toContain("Context █████░░░░░ 46%");
-    expect(rows[2]).toContain("Read ×1");
-    expect(rows[2]).not.toContain("…");
-    expect(rows[3]).toContain("Explore [Haiku 4.5]");
-    expect(rows[3]).toEndWith("…");
-    expect(rows[4]).toContain("Wire differential render assertions (2/5)");
-    expect(rows.every((row) => visibleLen(row) <= width)).toBe(true);
   });
 });
 

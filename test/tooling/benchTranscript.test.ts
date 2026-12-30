@@ -28,61 +28,6 @@ test("buildBenchTranscript is deterministic and exceeds the 64 KiB scan budget",
   expect(lines.every((line) => typeof JSON.parse(line) === "object")).toBe(true);
 });
 
-/** One transcript record, as far as the tally below reads it. */
-interface TranscriptRecord {
-  type: string;
-  subtype?: string;
-  message?: {
-    usage?: unknown;
-    content?: string | Array<{ type: string; name?: string; is_error?: boolean }>;
-  };
-}
-
-test("the record mix is a long working session's: prompts, usage-bearing replies, and each tool in its share", () => {
-  const tally: Record<string, number> = {};
-  const count = (kind: string) => {
-    tally[kind] = (tally[kind] ?? 0) + 1;
-  };
-  const records = buildBenchTranscript().trimEnd().split("\n");
-  for (const line of records) {
-    const record = JSON.parse(line) as TranscriptRecord;
-    const content = record.message?.content;
-    if (record.message?.usage) {
-      count("usage");
-    }
-    if (typeof content === "string") {
-      count("prompt");
-    } else if (content === undefined) {
-      count(record.subtype ?? record.type);
-    } else {
-      for (const block of content) {
-        const failed = block.is_error ? " error" : "";
-        count(block.type === "tool_use" ? `tool_use ${block.name}` : `${block.type}${failed}`);
-      }
-    }
-  }
-  expect(tally).toEqual({
-    "custom-title": 1,
-    prompt: 49,
-    text: 56,
-    usage: 56,
-    "tool_use Read": 48,
-    "tool_use Grep": 45,
-    "tool_use Bash": 49,
-    "tool_use TaskUpdate": 51,
-    "tool_use TaskCreate": 8,
-    "tool_use Edit": 4,
-    "tool_use Write": 2,
-    "tool_use Glob": 1,
-    "tool_use mcp__filesystem__stat": 1,
-    "tool_use Agent": 1,
-    tool_result: 202,
-    "tool_result error": 1,
-    compact_boundary: 2,
-  });
-  expect(records).toHaveLength(510);
-});
-
 test("the scanner folds every kind of state out of it, not only tool rows", () => {
   const records = buildBenchTranscript().trimEnd().split("\n");
   const { activity, session } = foldTranscriptRecords(

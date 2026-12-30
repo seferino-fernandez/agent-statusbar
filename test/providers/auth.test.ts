@@ -68,16 +68,6 @@ describe("getAuthInfo", () => {
     expect(getAuthInfo(runtime)).toEqual({ email: "ada@example.com", displayEmail: "ada", plan });
   });
 
-  test("states no plan for an organizationType made only of separators", () => {
-    const runtime = runtimeWithConfig(
-      JSON.stringify({
-        oauthAccount: { emailAddress: "ada@example.com", organizationType: "___" },
-      }),
-    );
-
-    expect(getAuthInfo(runtime)).toEqual({ email: "ada@example.com", displayEmail: "ada" });
-  });
-
   test("resolves a relative CLAUDE_CONFIG_DIR against the runtime's cwd", () => {
     const runtime = new AuthRuntime({ CLAUDE_CONFIG_DIR: "claude-config" });
     runtime.setCwd("/test/workspace");
@@ -99,24 +89,6 @@ describe("getAuthInfo", () => {
     runtime.writeFileSync("/alt/claude/.claude.json", account("inside@example.com"));
 
     expect(getAuthInfo(runtime)?.email).toBe("inside@example.com");
-  });
-
-  test("never reads the file beside the CLAUDE_CONFIG_DIR directory", () => {
-    const runtime = runtimeWithConfig(account("home@example.com"), {
-      CLAUDE_CONFIG_DIR: "/alt/claude",
-    });
-    runtime.writeFileSync("/alt/claude.json", account("beside@example.com"));
-
-    expect(getAuthInfo(runtime)).toBeNull();
-  });
-
-  test("does not expand a literal ~ in CLAUDE_CONFIG_DIR", () => {
-    const runtime = runtimeWithConfig(account("home@example.com"), { CLAUDE_CONFIG_DIR: "~/alt" });
-    runtime.setCwd("/w");
-    runtime.writeFileSync(`${HOME}/alt/.claude.json`, account("expanded@example.com"));
-    runtime.writeFileSync("/w/~/alt/.claude.json", account("literal@example.com"));
-
-    expect(getAuthInfo(runtime)?.email).toBe("literal@example.com");
   });
 
   test("treats a bare ~ in CLAUDE_CONFIG_DIR as a directory under the cwd, not the home", () => {

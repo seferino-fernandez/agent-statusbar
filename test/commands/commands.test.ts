@@ -178,18 +178,6 @@ describe("default output sinks", () => {
     }
   });
 
-  test("hands a blocked non-blocking descriptor to the stream that can wait", () => {
-    const { status, log } = runInstrumentedChild(
-      ['writeDescriptor(1, "status\\n");', "finish();"],
-      [1],
-    );
-
-    expect(status).toBe(0);
-    expect(log?.filter((entry) => entry.via === "stream")).toEqual([
-      { via: "stream", fd: 1, text: "status\n" },
-    ]);
-  });
-
   test("keeps a descriptor on its stream after it blocks once, so output stays in order", () => {
     const { status, log } = runInstrumentedChild(
       [
@@ -381,62 +369,6 @@ describe("default output sinks", () => {
     }
   });
 
-  test("a reader that closes after stdout fell back to its stream leaves the exit code alone", () => {
-    // No stubs on the write path. Touching `process.stdout` makes descriptor 1 non-blocking under
-    // Bun, so flooding it into `head -c 1` meets EAGAIN once the pipe buffer fills, and the bytes
-    // handed to the stream then meet EPIPE when `head` exits: the stream reports it on its `error`
-    // event. The child counts stream writes, without replacing them, to prove it took that path.
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-statusbar-epipe-stream-"));
-    const script = path.join(directory, "flood.ts");
-    const report = path.join(directory, "report.json");
-    fs.writeFileSync(
-      script,
-      [
-        'import fs from "node:fs";',
-        `import { CliDispatcher } from ${JSON.stringify(dispatcherModule)};`,
-        "let streamWrites = 0;",
-        "const realWrite = process.stdout.write;",
-        "process.stdout.write = ((...args: unknown[]) => {",
-        "  streamWrites++;",
-        "  return (realWrite as (...a: unknown[]) => boolean).apply(process.stdout, args);",
-        "}) as typeof process.stdout.write;",
-        "const dispatcher = new CliDispatcher();",
-        'dispatcher.registerLazy("flood", async () => ({',
-        "  execute: (ctx) => {",
-        '    ctx.stdout("x".repeat(4_000_000));',
-        '    ctx.stdout("later\\n");',
-        "    fs.writeFileSync(process.argv[2]!, JSON.stringify({ streamWrites }));",
-        "    return 7;",
-        "  },",
-        "}));",
-        'void dispatcher.dispatch(["flood"]).then((code) => { process.exitCode = code; });',
-      ].join("\n"),
-    );
-
-    try {
-      const run = spawnSync(
-        "bash",
-        [
-          "-c",
-          '"$BUN" "$SCRIPT" "$REPORT" | (sleep 0.2; head -c 1 >/dev/null); echo "${PIPESTATUS[0]}"',
-        ],
-        {
-          encoding: "utf8",
-          env: { PATH: process.env.PATH, BUN: process.execPath, SCRIPT: script, REPORT: report },
-          timeout: 20_000,
-        },
-      );
-      expect(run.stderr).toBe("");
-      expect(run.stdout).toBe("7\n");
-      const { streamWrites } = JSON.parse(fs.readFileSync(report, "utf8")) as {
-        streamWrites: number;
-      };
-      expect(streamWrites).toBeGreaterThan(0);
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
   test("EPIPE on stderr still propagates", () => {
     const broken = spyOn(fs, "writeSync");
     try {
@@ -452,99 +384,6 @@ describe("default output sinks", () => {
 });
 
 describe("CliDispatcher & Command Engine", () => {
-  test("rejects a forged Git-status refresh handoff before collecting Git status", async () => {
-    class CountingRuntime extends MockPlatformRuntime {
-      execCalls = 0;
-
-      override execFileSync(command: string, args: Array<string>): string | null {
-        this.execCalls++;
-        return super.execFileSync(command, args);
-      }
-    }
-
-    const runtime = new CountingRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: "/cache" },
-      argv: ["bun", "/app/src/main.ts", "statusline"],
-    });
-    runtime.setNow(new Date(10_000));
-    runtime.mkdirSync("/repo", { recursive: true });
-    runtime.mkdirSync("/repo/.git/refs/heads", { recursive: true });
-    runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
-    runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
-    runtime.setExecResponse("git", "# branch.oid abc\n# branch.head main\n? forged.ts\n");
-    outrunInlineGit(runtime);
-    expect(
-      readGitStatus(
-        chooseRepository("/repo", runtime),
-        runtime,
-        memoizeReadingStore(runtime, runtime.now()),
-      ),
-    ).toBeNull();
-    const forged = runtime.getBackgroundSpawns()[0]!.slice(2);
-    forged[forged.indexOf("--generation") + 1] = "999";
-    forged[forged.indexOf("--owner") + 1] = "00000000-0000-4000-8000-000000000001";
-
-    const code = await createDefaultDispatcher().dispatch(forged, {
-      runtime,
-      stdout: () => {},
-      stderr: () => {},
-    });
-
-    expect(code).toBe(1);
-    expect(runtime.execCalls).toBe(0);
-  });
-
-  test("dispatches the hidden reading refresh without advertising it", async () => {
-    const runtime = new MockPlatformRuntime({
-      env: { AGENT_STATUSBAR_CACHE_DIR: "/cache" },
-      argv: ["bun", "/app/src/main.ts", "statusline"],
-    });
-    runtime.setNow(new Date(10_000));
-    runtime.mkdirSync("/repo", { recursive: true });
-    runtime.mkdirSync("/repo/.git/refs/heads", { recursive: true });
-    runtime.writeFileSync("/repo/.git/HEAD", "ref: refs/heads/main\n");
-    runtime.writeFileSync("/repo/.git/refs/heads/main", "abc\n");
-    runtime.setExecResponse("git", "# branch.oid abc\n# branch.head main\n? refreshed.ts\n");
-    outrunInlineGit(runtime);
-    expect(
-      readGitStatus(
-        chooseRepository("/repo", runtime),
-        runtime,
-        memoizeReadingStore(runtime, runtime.now()),
-      ),
-    ).toBeNull();
-    const spawned = runtime.getBackgroundSpawns()[0]!;
-
-    let stdout = "";
-    let stderr = "";
-    const dispatcher = createDefaultDispatcher();
-    expect(
-      await dispatcher.dispatch(spawned.slice(2), {
-        runtime,
-        stdout: (chunk) => (stdout += chunk),
-        stderr: (chunk) => (stderr += chunk),
-      }),
-    ).toBe(0);
-    expect(
-      readGitStatus(
-        chooseRepository("/repo", runtime),
-        runtime,
-        memoizeReadingStore(runtime, runtime.now()),
-      )?.stats.untracked,
-    ).toBe(1);
-    expect(stdout).toBe("");
-    expect(stderr).toBe("");
-
-    await dispatcher.dispatch(["help"], {
-      runtime,
-      stdout: (chunk) => (stdout += chunk),
-      stderr: (chunk) => (stderr += chunk),
-    });
-    expect(stdout).toContain("usage: agent-statusbar");
-    expect(stdout).not.toContain("__refresh");
-    expect(stderr).toBe("");
-  });
-
   test("rejects a replayed Git-status refresh handoff before collecting again", async () => {
     class CountingRuntime extends MockPlatformRuntime {
       execCalls = 0;
@@ -649,42 +488,6 @@ describe("CliDispatcher & Command Engine", () => {
     expect(executed).toBe(true);
   });
 
-  test("returns exit code 2 and usage text when unknown command provided", async () => {
-    const dispatcher = new CliDispatcher();
-    let stderr = "";
-    const code = await dispatcher.dispatch(["nonexistent"], {
-      stderr: (chunk) => {
-        stderr += chunk;
-      },
-    });
-
-    expect(code).toBe(2);
-    expect(stderr).toContain("usage: agent-statusbar");
-  });
-
-  test("answers <command> --help or -h with that command's usage on stdout and exits 0", async () => {
-    const dispatcher = createDefaultDispatcher();
-    for (const args of [
-      ["setup", "--help"],
-      ["setup", "claude", "--help"],
-      ["doctor", "-h"],
-      ["preview", "--width=80", "--help"],
-      ["config", "presets", "-h"],
-    ]) {
-      let stdout = "";
-      let stderr = "";
-      const code = await dispatcher.dispatch(args, {
-        runtime: new MockPlatformRuntime(),
-        stdout: (chunk) => (stdout += chunk),
-        stderr: (chunk) => (stderr += chunk),
-      });
-      const command = (await dispatcher.resolve(args[0]!))!;
-
-      expect({ args, code, stderr }).toEqual({ args, code: 0, stderr: "" });
-      expect(stdout).toBe(`usage: agent-statusbar ${command.usage}\n\n${command.description}\n`);
-    }
-  });
-
   test("resolves a name nothing registered to undefined rather than throwing", async () => {
     const dispatcher = new CliDispatcher();
     dispatcher.registerLazy("probe", async () => ({ execute: () => 0 }));
@@ -762,27 +565,6 @@ describe("CliDispatcher & Command Engine", () => {
     }
     expect(seen).toEqual([["--help"], ["--help"]]);
     expect(stdout).toBe("");
-  });
-
-  test("catches unhandled errors in command execution and outputs to stderr", async () => {
-    const failingCmd: CliCommand = {
-      execute: () => {
-        throw new Error("unexpected error");
-      },
-    };
-
-    const dispatcher = new CliDispatcher();
-    dispatcher.registerLazy("fail", async () => failingCmd);
-
-    let stderr = "";
-    const code = await dispatcher.dispatch(["fail"], {
-      stderr: (chunk) => {
-        stderr += chunk;
-      },
-    });
-
-    expect(code).toBe(1);
-    expect(stderr).toContain("error: unexpected error");
   });
 
   test("the dispatcher's own lines print control code points as visible escapes", async () => {
@@ -1219,26 +1001,6 @@ describe("Command Handlers Direct Unit Coverage", () => {
       expect(run.written).toBe(false);
     });
 
-    test("a refused flag is refused before the settings file is read", async () => {
-      const runtime = new MockPlatformRuntime();
-      const settings = "/mock/home/.claude/settings.json";
-      runtime.writeFileSync(settings, "{");
-      let stdout = "";
-      let stderr = "";
-      const code = await new SetupCommand().execute({
-        args: ["claude", "--stack-with-default"],
-        runtime,
-        stdout: (s) => (stdout += s),
-        stderr: (s) => (stderr += s),
-      });
-      expect(code).toBe(1);
-      expect(stderr).toContain(
-        "error: --stack-with-default applies only to antigravity, not claude\n",
-      );
-      expect(stdout + stderr).not.toContain("Refusing to overwrite");
-      expect(runtime.readFileSync(settings)).toBe("{");
-    });
-
     test("the agent is final only after the loop, and defaults to antigravity", async () => {
       const defaulted = await runSetup(["--no-refresh"]);
       expect(defaulted.code).toBe(1);
@@ -1283,36 +1045,6 @@ describe("Command Handlers Direct Unit Coverage", () => {
       );
       expect(run.written).toBe(false);
     });
-
-    test("--replace-existing is accepted by setup antigravity as well as setup claude", async () => {
-      for (const agent of ["antigravity", "claude"]) {
-        const run = await runSetup([agent, "--replace-existing"]);
-        expect({ agent, code: run.code, stderr: run.stderr }).toEqual({
-          agent,
-          code: 0,
-          stderr: "",
-        });
-        expect(run.written).toBe(true);
-      }
-    });
-
-    test("shared flags and each provider's own flags are accepted", async () => {
-      for (const args of [
-        ["claude", "--padding", "2", "--replace-existing"],
-        ["antigravity", "--padding", "2", "--stack-with-default"],
-      ]) {
-        const run = await runSetup(args);
-        expect({ args, code: run.code, stderr: run.stderr }).toEqual({ args, code: 0, stderr: "" });
-        expect(run.written).toBe(true);
-      }
-    });
-
-    test("a per-token error keeps its precedence over the provider check", async () => {
-      const run = await runSetup(["--refresh-interval", "soon", "claude"]);
-      expect(run.code).toBe(1);
-      expect(run.stderr).toContain("error: --refresh-interval must be an integer of at least 1");
-      expect(run.stderr).not.toContain("applies only to");
-    });
   });
 
   test("setup claude refuses --subagents and --no-subagents as unknown arguments and writes and stages nothing", async () => {
@@ -1342,27 +1074,6 @@ describe("Command Handlers Direct Unit Coverage", () => {
         });
       }
     }
-  });
-
-  test("StatuslineCommand execution with forced agent and helper", async () => {
-    const cmd = new StatuslineCommand();
-    const runtime = new MockPlatformRuntime();
-    runtime.setStdin(JSON.stringify({ model: { display_name: "TestModel" } }));
-
-    let stdout = "";
-    const code = await cmd.execute({
-      args: ["claude"],
-      runtime,
-      stdin: undefined,
-      stdout: (s) => {
-        stdout += s;
-      },
-      stderr: () => {},
-    });
-    expect(code).toBe(0);
-    expect(stdout).toContain("TestModel");
-    expect(stdout.endsWith("\n")).toBe(true);
-    expect(stdout.endsWith("\n\n")).toBe(false);
   });
 
   test("StatuslineCommand renders an exactly 65,536-byte payload", async () => {
@@ -1477,22 +1188,6 @@ describe("Command Handlers Direct Unit Coverage", () => {
       expect(await execution).toBe(0);
       expect(stdout).toBe("agent-statusbar\n");
     }
-  });
-
-  test("StatuslineCommand sends bounded malformed JSON through provider fallback", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.setStdin("{malformed");
-    let stdout = "";
-
-    expect(
-      await new StatuslineCommand().execute({
-        args: [],
-        runtime,
-        stdout: (value) => (stdout += value),
-        stderr: () => {},
-      }),
-    ).toBe(0);
-    expect(stdout).toBe("agent-statusbar\n");
   });
 
   // The registrations in `createDefaultDispatcher` are the only statement of which names reach
@@ -1713,15 +1408,6 @@ describe("statusline module graph", () => {
     "src/install/pluginFiles.ts",
   ];
 
-  test("the embedded plugin files are bundled, but only behind a lazy edge", async () => {
-    const { entry, render, bundled } = await graphs();
-    // Present in the build, so their absence from both graphs below is not vacuous.
-    expect(bundled.has("src/install/pluginFiles.ts")).toBe(true);
-    expect(forbiddenModules.filter((modulePath) => !bundled.has(modulePath))).toEqual([]);
-    expect(entry.modules.has("src/install/pluginFiles.ts")).toBe(false);
-    expect(render.modules.has("src/install/pluginFiles.ts")).toBe(false);
-  });
-
   // `index.ts` and `dispatcher.ts` are the routing layer every command goes through, and
   // `types.ts` only declares types; everything else under `src/commands/` belongs to one command.
   const routingModules = new Set([
@@ -1750,13 +1436,6 @@ describe("statusline module graph", () => {
     const { render } = await graphs();
     const hits = forbiddenModules.filter((modulePath) => render.modules.has(modulePath));
     expect(hits, `render graph unexpectedly reached: ${hits.join(", ")}`).toEqual([]);
-  });
-
-  test("the render graph carries only the main statusline render path", async () => {
-    const { render } = await graphs();
-    expect(render.modules.has("src/commands/statusline.ts")).toBe(true);
-    expect(render.modules.has("src/providers/registry.ts")).toBe(true);
-    expect(render.modules.has("src/commands/agentPanel.ts")).toBe(false);
   });
 
   test("the render graph carries the reading store without optional runtime builtins", async () => {

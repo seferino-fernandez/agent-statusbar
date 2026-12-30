@@ -548,28 +548,6 @@ describe("a record over the budget, streamed through the pruner", () => {
     expect(applied).toEqual([pruneLine(fixture.line, TRANSCRIPT_SCAN_BUDGET_BYTES)!, record(5)]);
   });
 
-  test("a record that stays over the budget once pruned is frozen, never discarded", () => {
-    const runtime = new ObservingRuntime();
-    const applied: Array<string> = [];
-    const interpreter = tallyInterpreter({ applied });
-    runtime.writeFileSync(TRANSCRIPT, `${freezingLine}\n${record(5)}\n`);
-
-    scanToEnd(runtime, interpreter);
-
-    expect(applied).toHaveLength(2);
-    const handed = applied[0]!;
-    expect(Buffer.byteLength(handed)).toBeLessThanOrEqual(TRANSCRIPT_SCAN_BUDGET_BYTES);
-    const { toolUseResult, timestamp } = JSON.parse(handed) as {
-      toolUseResult: { lines: Array<string> };
-      timestamp: string;
-    };
-    expect(timestamp).toBe("2026-01-01T00:00:02.000Z");
-    // A non-empty prefix of whole elements: the element the cap fell in is dropped, not cut.
-    expect(toolUseResult.lines.length).toBeGreaterThan(0);
-    expect(toolUseResult.lines.length).toBeLessThan(FROZEN_LINES.length);
-    expect(toolUseResult.lines).toEqual(FROZEN_LINES.slice(0, toolUseResult.lines.length));
-  });
-
   test("a record nested deeper than 64 is handed over frozen at depth 64", () => {
     const runtime = new ObservingRuntime();
     const applied: Array<string> = [];

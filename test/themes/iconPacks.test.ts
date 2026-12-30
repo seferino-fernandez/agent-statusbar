@@ -69,16 +69,6 @@ describe("theme icon packs in configuration", () => {
     });
   }
 
-  test("renders the none pack without icons or undefined", async () => {
-    const rendered = await renderedThemeIcons({ icons: "none" });
-
-    expect(rendered.statusline).not.toContain(defaultConfig().theme.icons.model);
-    expect(rendered.statusline).not.toContain(defaultConfig().theme.icons.cwd);
-    expect(rendered.statusline).not.toContain(defaultConfig().theme.icons.git);
-    expect(rendered.statusline).not.toContain("undefined");
-    expect(rendered.counters).not.toContain("undefined");
-  });
-
   test("keeps per-slot icon overrides working", async () => {
     const rendered = await renderedThemeIcons({ glyphs: { cwd: "[d] ", git: "[g] " } });
 

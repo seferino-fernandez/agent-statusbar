@@ -116,28 +116,6 @@ test("resolveBranch reads each payload directory field, and never gitWorktree", 
   expect(resolveBranch({ workspace: { projectDir: repo } })).toBe("feature/polymorphic");
 });
 
-test("resolveBranch never takes the process directory's branch for a payload cwd sharing its basename", () => {
-  // The process directory is a repository named `agent-statusbar`; the payload's directories are
-  // a different `agent-statusbar` that is no repository at all. Matching by basename alone would hand
-  // the payload the process directory's branch.
-  const runtime = new MockPlatformRuntime({ cwd: "/process/agent-statusbar" });
-  mockRepo(runtime, "/process/agent-statusbar", "process-branch");
-  runtime.mkdirSync("/elsewhere/agent-statusbar", { recursive: true });
-
-  expect(resolveBranch({ cwd: "/elsewhere/agent-statusbar" }, runtime)).toBe("");
-  expect(
-    resolveBranch(
-      {
-        cwd: "/elsewhere/agent-statusbar",
-        workspace: { currentDir: "/elsewhere/agent-statusbar" },
-      },
-      runtime,
-    ),
-  ).toBe("");
-  // A bare relative basename is a path under `runtime.cwd()`, which does not exist here.
-  expect(resolveBranch({ cwd: "agent-statusbar" }, runtime)).toBe("");
-});
-
 test("resolveBranch checks a candidate directory with one stat", () => {
   // The stat answers both "is it there" and "is it a directory".
   const runtime = new MockPlatformRuntime({

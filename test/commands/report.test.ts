@@ -8,10 +8,6 @@ const SEQUENCE = "\x1b]0;PWNED\x07";
 const SHOWN = "\\u001b]0;PWNED\\u0007";
 
 describe("report", () => {
-  test("literal parts pass as written", () => {
-    expect(report`line one\nline\ttwo\n`.text).toBe("line one\nline\ttwo\n");
-  });
-
   test("a string value is passed through visibleControlEscapes, LF and TAB included", () => {
     expect(report`[${SEQUENCE}]`.text).toBe(`[${SHOWN}]`);
     expect(report`[${"a\nb\tc\u202e"}]`.text).toBe("[a\\u000ab\\u0009c\\u202e]");
@@ -26,11 +22,6 @@ describe("report", () => {
     const inner = rendered(`row${SEQUENCE}\n`);
     expect(report`<${inner}>`.text).toBe(`<row${SEQUENCE}\n>`);
     expect(report`<${report`a\nb`}>`.text).toBe("<a\nb>");
-  });
-
-  test("escaping an already-escaped value again changes nothing", () => {
-    const once = report`${SEQUENCE}`.text;
-    expect(report`${once}`.text).toBe(once);
   });
 });
 

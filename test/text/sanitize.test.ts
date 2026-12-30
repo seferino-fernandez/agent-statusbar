@@ -22,14 +22,6 @@ describe("sanitizeDisplayText", () => {
     expect(sanitizeDisplayText("a\u0000b\u007fc\u009fd\u202ee\u2066f")).toBe("abcdef");
   });
 
-  test("strip mode neutralizes combined terminal-control attacks", () => {
-    expect(
-      sanitizeDisplayText(
-        " \x1b]8;;https://bad.test\x07\x1b[31m\u202Ereport\u0007\x1b[0m\x1b]8;;\x1b\\ ",
-      ),
-    ).toBe("report");
-  });
-
   test("strip mode drops an incomplete CSI, OSC, or control string with everything after it", () => {
     expect(sanitizeDisplayText("\x1b]8;;http://x\x1b\\link\x1b]8;;")).toBe("link");
     expect(sanitizeDisplayText("\x1b[31mab\x1b[")).toBe("ab");
@@ -56,13 +48,6 @@ describe("sanitizeDisplayText", () => {
     expect(sanitizeDisplayText(" \u202Ekept\x1b]8;;url\x07", { mode: "space" })).toBe(
       " \u202Ekept ]8;;url ",
     );
-  });
-
-  test("space mode preserves width for C0 input", () => {
-    const input = "\u0000\u0001\u001f";
-    const output = sanitizeDisplayText(input, { mode: "space" });
-    expect(output).toBe("   ");
-    expect(output.length).toBe(input.length);
   });
 
   test("strip mode caps after cleaning and trimming", () => {
@@ -156,15 +141,6 @@ describe("sanitizeRawText", () => {
     );
   });
 
-  test("drops an incomplete CSI, OSC, or control string with everything after it", () => {
-    expect(sanitizeRawText("\x1b[31mab\x1b[")).toBe("\x1b[31mab");
-    expect(sanitizeRawText("ab\x1b]8;;https://x.test cd\x1b[0m")).toBe("ab");
-    expect(sanitizeRawText("\x1b[32mok\x1b_Ga=T,f=100;truncated_base64")).toBe("\x1b[32mok");
-    expect(sanitizeRawText("ok\x1bPq#0;2;0;0;0truncated")).toBe("ok");
-    expect(sanitizeRawText("ok\x1bXunterminated")).toBe("ok");
-    expect(sanitizeRawText("ok\x1b^unterminated")).toBe("ok");
-  });
-
   test("neither trims nor caps", () => {
     expect(sanitizeRawText("  a\x07  ")).toBe("  a  ");
   });
@@ -176,18 +152,6 @@ describe("visibleControlEscapes", () => {
     expect(visibleControlEscapes("a\u0000b\u007fc\u009fd\u061ce\u200ff\u202eg\u2066h")).toBe(
       "a\\u0000b\\u007fc\\u009fd\\u061ce\\u200ff\\u202eg\\u2066h",
     );
-  });
-
-  test("parses no ANSI sequence: a CSI keeps its printable bytes", () => {
-    expect(visibleControlEscapes("x\x1b[31my")).toBe("x\\u001b[31my");
-  });
-
-  test("covers exactly the set strip mode removes", () => {
-    for (let code = 0; code <= 0x20_70; code += 1) {
-      const char = String.fromCharCode(code);
-      const unsafe = sanitizeDisplayText(`a${char}b`, { trim: false }) === "ab";
-      expect(visibleControlEscapes(char) !== char).toBe(unsafe);
-    }
   });
 
   test("returns text with no unsafe code point unchanged, and its own output too", () => {

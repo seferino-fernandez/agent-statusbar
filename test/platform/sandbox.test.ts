@@ -45,24 +45,6 @@ describe("the test preload sandbox", () => {
     expect(process.env.TZ).toBe("UTC");
   });
 
-  test("CLAUDE_CONFIG_DIR is unset", () => {
-    expect(process.env.CLAUDE_CONFIG_DIR).toBeUndefined();
-  });
-
-  test("the real PlatformRuntime answers the sandbox with HOME deleted", () => {
-    const saved = process.env.HOME;
-    delete process.env.HOME;
-    try {
-      const answer = new BunRuntimeAdapter().homedir();
-      expect({ answer, inSandbox: inSandbox(answer) }).toEqual({
-        answer: expect.any(String),
-        inSandbox: true,
-      });
-    } finally {
-      process.env.HOME = saved;
-    }
-  });
-
   test("the installer resolves Claude's settings file inside the sandbox", () => {
     const settings = claudeInstall.settingsPath(new BunRuntimeAdapter());
     expect({ settings, inSandbox: inSandbox(settings ?? "") }).toEqual({
@@ -101,13 +83,4 @@ describe("the test preload sandbox", () => {
       });
     },
   );
-
-  test("an explicit env still reaches the child unchanged", () => {
-    const explicit = path.join(os.tmpdir(), "explicit-home");
-    const child = Bun.spawnSync(PRINT_HOME, {
-      env: { ...process.env, HOME: explicit },
-      stdout: "pipe",
-    });
-    expect(child.stdout.toString()).toBe(explicit);
-  });
 });

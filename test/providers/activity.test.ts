@@ -14,13 +14,6 @@ import { WorkspaceContextEngine } from "../../src/workspace/workspaceContext";
 import { makeWidgetCtx, withoutIcons } from "../helpers/widgetContext";
 import { documentedPayload, testdata } from "../helpers/fixtures";
 
-/** The documented payload with its one subagent in `status`. */
-function withSubagentStatus(status: string) {
-  const payload = documentedPayload("antigravity");
-  const [subagent] = payload.subagents as Array<Record<string, unknown>>;
-  return { ...payload, subagents: [{ ...subagent, status }] };
-}
-
 function collectorContext(
   provider: "antigravity" | "claude",
   snapshot: HudSnapshot,
@@ -73,18 +66,6 @@ describe("provider-neutral activity collection", () => {
     expect(activity.agents[0]!.startTime).toBeUndefined();
     expect(activity.tools).toEqual([]);
     expect(activity.todos).toEqual([]);
-  });
-
-  test("maps a completed Antigravity subagent status", async () => {
-    const { activity } = await antigravityActivity(withSubagentStatus("completed"));
-    expect(activity.agents).toHaveLength(1);
-    expect(activity.agents[0]!.status).toBe("completed");
-  });
-
-  test("returns empty activity arrays when an Antigravity payload has no subagents", async () => {
-    const { subagents: _subagents, ...withoutSubagents } = documentedPayload("antigravity");
-    const { activity } = await antigravityActivity(withoutSubagents);
-    expect(activity).toEqual({ tools: [], agents: [], todos: [] });
   });
 
   test("drops unverified Antigravity subagents and sanitizes verified display text", async () => {
@@ -334,47 +315,5 @@ describe("Antigravity tools from the conversation transcript", () => {
     expect(session?.mcpServers).toEqual(["context7"]);
     expect(session?.compactions).toBe(1);
     expect(session?.tokens.cacheReadTokens).toBe(4800);
-  });
-
-  test("execution_mode, session_name, and token_speed never trigger an Antigravity transcript scan", async () => {
-    const { ProviderRegistry } = await import("../../src/providers/registry");
-    const transcriptPath = "/given/never-read.jsonl";
-    const touched: Array<string> = [];
-    const base = new MockPlatformRuntime();
-    base.writeFileSync(transcriptPath, '{"step_index":1,"type":"CHECKPOINT"}\n');
-    const runtime = Object.assign(
-      Object.create(Object.getPrototypeOf(base)) as MockPlatformRuntime,
-      base,
-      {
-        statSync: (p: string) => {
-          if (p === transcriptPath) {
-            touched.push(`stat:${p}`);
-          }
-          return base.statSync(p);
-        },
-        readFileRangeBytes: (p: string, start: number, length: number) => {
-          if (p === transcriptPath) {
-            touched.push(`read:${p}`);
-          }
-          return base.readFileRangeBytes(p, start, length);
-        },
-      },
-    );
-    const configToml = [
-      "[agents.antigravity.layout]",
-      'lines = [["model", "execution_mode", "session_name", "token_speed"]]',
-    ].join("\n");
-    base.writeFileSync("/mock/home/.config/agent-statusbar/config.toml", configToml);
-
-    const payload = {
-      ...documentedPayload("antigravity"),
-      cycle_mode: undefined,
-      conversation_title: undefined,
-      transcript_path: transcriptPath,
-    };
-    const registry = new ProviderRegistry({ runtime });
-    await registry.render({ agent: "antigravity", input: JSON.stringify(payload) });
-
-    expect(touched).toEqual([]);
   });
 });

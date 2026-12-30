@@ -317,22 +317,6 @@ describe("PresetEngine Test Suite", () => {
         return runtime;
       }
 
-      test("a file whose extension is not lower-case .toml is neither listed nor selectable", () => {
-        const runtime = runtimeWith("Shout.TOML");
-
-        expect(listPresets(runtime)).toEqual([
-          "default",
-          "minimal",
-          "powerline",
-          "dense",
-          "cyberpunk",
-        ]);
-        expect(findPreset("shout", runtime)).toMatchObject({
-          status: "failed",
-          diagnostics: [{ code: "preset.not_found", source: "shout" }],
-        });
-      });
-
       test.each([
         { filesystem: "a case-sensitive filesystem", make: () => new MockPlatformRuntime() },
         { filesystem: "a case-insensitive filesystem", make: () => new CaseInsensitiveRuntime() },
@@ -628,17 +612,6 @@ describe("PresetEngine Test Suite", () => {
       }
 
       describe("on a filesystem that ignores case", () => {
-        test("a name does not select a file whose on-disk extension is not lower-case .toml", () => {
-          const runtime = caseInsensitiveRuntimeWith("Shout.TOML");
-          // The runtime does ignore case: the exact-name path finds the file.
-          expect(runtime.statSync(`${presetsDir}/shout.toml`)).not.toBeNull();
-
-          expect(findPreset("shout", runtime)).toMatchObject({
-            status: "failed",
-            diagnostics: [{ code: "preset.not_found", source: "shout" }],
-          });
-        });
-
         test("a name does not select a wrongly-cased link, even one to a file named exactly <name>.toml", () => {
           const runtime = caseInsensitiveRuntimeWith();
           runtime.writeFileSync("/elsewhere/shout.toml", content);

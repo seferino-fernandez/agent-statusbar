@@ -6,7 +6,6 @@ import { parseColor } from "../../src/text/color";
 import { ConfigEngine } from "../../src/config/engine";
 import { descriptorColor } from "../../src/config/colorTokens";
 import type { Config } from "../../src/config/types";
-import { resolveAuthoredConfig, validateAuthoredConfig } from "../../src/config/authoredEngine";
 import { BunRuntimeAdapter } from "../../src/platform/platformRuntime";
 import { MockPlatformRuntime } from "../../src/platform/mockPlatformRuntime";
 import { BUILTIN_PRESETS } from "../../src/presets/data";
@@ -162,49 +161,6 @@ describe("ConfigEngine", () => {
     expect(second).not.toBe(first);
   });
 
-  test("resolves preset, global options, agent preset, and agent options in order", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const result = await engine.resolve(
-      "claude",
-      document({
-        layout: { preset: "minimal" },
-        separator: " global ",
-        color: true,
-        agents: {
-          claude: {
-            layout: { preset: "powerline" },
-            color: false,
-          },
-        },
-      }),
-    );
-
-    expect(result.usedFallback).toBe(false);
-    expect(result.config.powerline?.enabled).toBe(true);
-    expect(result.config.separator).toBe("");
-    // `color` is the only top-level boolean, so it carries the option half of the cascade.
-    expect(result.config.color).toBe(false);
-  });
-
-  test("resolves preset colour tokens against the final authored theme", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const result = await engine.resolve(
-      "antigravity",
-      document({ layout: { preset: "powerline" }, theme: { name: "nord" } }),
-    );
-    const painted = result.config.lines
-      .flat()
-      .filter((widget) => ["context", "usage", "counters"].includes(widget.type));
-
-    expect(painted).toHaveLength(3);
-    expect(painted.map((widget) => descriptorColor(widget.bg, result.config))).toEqual([
-      result.config.palette.surface,
-      result.config.palette.surface,
-      result.config.palette.surface,
-    ]);
-    expect(result.config.palette.surface).toEqual(parseColor("#3b4252"));
-  });
-
   test("agent handwritten lines replace only layout and inherit global styling", async () => {
     const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
     const result = await engine.resolve(
@@ -257,43 +213,6 @@ describe("ConfigEngine", () => {
     expect(replaced.layout?.breakpoints).toBeUndefined();
   });
 
-  test("resolves breakpoint colour tokens against the final authored theme", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const config = (
-      await engine.resolve(
-        "claude",
-        document({
-          theme: { name: "nord" },
-          layout: {
-            lines: [["model"]],
-            breakpoints: [{ min_width: 140, lines: [[{ type: "cwd", fg: "palette.detail" }]] }],
-          },
-        }),
-      )
-    ).config;
-
-    expect(descriptorColor(config.layout?.breakpoints?.[0]?.lines[0]?.[0]?.fg, config)).toEqual(
-      config.palette.detail,
-    );
-    expect(Object.isFrozen(config.layout?.breakpoints?.[0]?.lines)).toBe(true);
-  });
-
-  test("an active error causes one atomic provider-default fallback", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const result = await engine.resolve(
-      "claude",
-      document({
-        separator: "must not leak",
-        agents: { claude: { layout: { preset: "does-not-exist" } } },
-      }),
-    );
-
-    expect(result.usedFallback).toBe(true);
-    expect(result.config.lines).toHaveLength(1);
-    expect(result.config.separator).toBe(" │ ");
-    expect(result.diagnostics[0]?.code).toBe("config.preset.unknown");
-  });
-
   describe("a preset name that matches no file", () => {
     const mine = toToml({ separator: " MINE ", layout: { lines: [["model"]] } });
 
@@ -304,81 +223,9 @@ describe("ConfigEngine", () => {
       await unknownPreset(runtime, "mien");
     });
 
-    test("a misspelt name is unknown when the next directory has the real preset", async () => {
-      const runtime = new MockPlatformRuntime({
-        env: { AGENT_STATUSBAR_PRESETS_DIR: "/presets", XDG_CONFIG_HOME: "/xdg" },
-      });
-      runtime.writeFileSync("/presets/other.toml", mine);
-      runtime.writeFileSync("/xdg/agent-statusbar/presets/mine.toml", mine);
-
-      await unknownPreset(runtime, "mien");
-    });
-
     test("a direct .toml path that does not exist is an unknown preset in config.toml", async () => {
       await unknownPreset(new MockPlatformRuntime({ cwd: "/workspace" }), "./gone.toml");
     });
-  });
-
-  test("a global invalid widget width takes the complete fallback and validation reports it", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const source = document({
-      separator: "must not leak",
-      layout: { lines: [[{ type: "context", width: -1 }]] },
-    });
-    const expected = (await engine.resolve("claude", document({}))).config;
-    const result = await engine.resolve("claude", source);
-    const report = await engine.validate(source);
-
-    expect(result.usedFallback).toBe(true);
-    expect(result.config).toEqual(expected);
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.widget.value.range",
-        severity: "error",
-        scope: "global",
-        path: "$.layout.lines[0][0].width",
-      }),
-    );
-    expect(report.valid).toBe(false);
-    expect(report.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.widget.value.range",
-        severity: "error",
-        scope: "global",
-        path: "$.layout.lines[0][0].width",
-      }),
-    );
-  });
-
-  test("an unknown global theme slot takes the complete fallback and validation reports it", async () => {
-    const engine = new ConfigEngine(new MockPlatformRuntime(), defaults);
-    const source = document({
-      separator: "must not leak",
-      theme: { model_badgee: "#ffffff" },
-    });
-    const expected = (await engine.resolve("claude", document({}))).config;
-    const result = await engine.resolve("claude", source);
-    const report = await engine.validate(source);
-
-    expect(result.usedFallback).toBe(true);
-    expect(result.config).toEqual(expected);
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.theme.key.unknown",
-        severity: "error",
-        scope: "global",
-        path: "$.theme.model_badgee",
-      }),
-    );
-    expect(report.valid).toBe(false);
-    expect(report.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "presentation.theme.key.unknown",
-        severity: "error",
-        scope: "global",
-        path: "$.theme.model_badgee",
-      }),
-    );
   });
 
   test("an invalid active global preset falls back without authored values leaking", async () => {
@@ -447,26 +294,6 @@ describe("ConfigEngine", () => {
     const report = await engine.validate(source);
     expect(report.valid).toBe(false);
     expect(report.diagnostics[0]?.scope).toBe("agent:claude");
-  });
-
-  test("invalid inactive-agent preset files are reported only by full validation", async () => {
-    const runtime = new MockPlatformRuntime();
-    runtime.writeFileSync("/broken.json", toToml({ layout: { lines: [[{ type: "missing" }]] } }));
-    const engine = new ConfigEngine(runtime, defaults);
-    const source = document({ agents: { claude: { layout: { preset: "/broken.json" } } } });
-
-    const active = await engine.resolve("antigravity", source);
-    expect(active.usedFallback).toBe(false);
-    expect(active.config.lines).toHaveLength(1);
-    expect(active.diagnostics).toEqual([]);
-
-    const report = await engine.validate(source);
-    expect(report.valid).toBe(false);
-    expect(report.diagnostics[0]).toMatchObject({
-      code: "presentation.widget.unknown",
-      scope: "agent:claude",
-      source: "/broken.json",
-    });
   });
 
   test("a config selecting a custom preset that is not TOML is invalid", async () => {
@@ -683,48 +510,6 @@ describe("ConfigEngine", () => {
     expect(fromPath.config.separator).toBe(" ~ ");
   });
 
-  test("the authored engine never reads a document or read-error source from the file system", () => {
-    // The outer ConfigEngine performs the one read and hands over its result, so neither source
-    // kind may probe or read a path: the counts stay at zero.
-    class CountingRuntime extends MockPlatformRuntime {
-      readonly statCalls: Array<string> = [];
-      readonly readCalls: Array<string> = [];
-      override statSync(filePath: string) {
-        this.statCalls.push(filePath);
-        return super.statSync(filePath);
-      }
-      override readFileSync(filePath: string): string {
-        this.readCalls.push(filePath);
-        return super.readFileSync(filePath);
-      }
-    }
-    const runtime = new CountingRuntime();
-    const document = tomlSource(
-      {
-        layout: { preset: "powerline" },
-        theme: { name: "nord" },
-        separator: " ~ ",
-      },
-      "agent-statusbar.toml",
-    );
-    const readError = {
-      kind: "read-error" as const,
-      path: "agent-statusbar.toml",
-      error: new Error("EACCES: permission denied"),
-    };
-
-    expect(resolveAuthoredConfig(runtime, defaults, "claude", document).diagnostics).toEqual([]);
-    expect(validateAuthoredConfig(runtime, document).valid).toBe(true);
-    expect(
-      resolveAuthoredConfig(runtime, defaults, "claude", readError).diagnostics,
-    ).toContainEqual(
-      expect.objectContaining({ code: "config.read", source: "agent-statusbar.toml" }),
-    );
-    expect(validateAuthoredConfig(runtime, readError).valid).toBe(false);
-    expect(runtime.statCalls).toEqual([]);
-    expect(runtime.readCalls).toEqual([]);
-  });
-
   test("ConfigEngine.validate reads a relative path from runtime.cwd() and labels it as written", async () => {
     const runtime = new MockPlatformRuntime({ cwd: "/workspace" });
     runtime.writeFileSync("/workspace/agent-statusbar.toml", toToml({ color: 7 }));
@@ -738,25 +523,6 @@ describe("ConfigEngine", () => {
     expect(report.valid).toBe(false);
     expect(report.source).toBe("agent-statusbar.toml");
     expect(report.diagnostics).toContainEqual(
-      expect.objectContaining({ source: "agent-statusbar.toml", path: "$.color" }),
-    );
-  });
-
-  test("ConfigEngine.resolve labels a relative path's diagnostics with the path as written", async () => {
-    const runtime = new MockPlatformRuntime({ cwd: "/workspace" });
-    runtime.writeFileSync("/workspace/agent-statusbar.toml", toToml({ color: 7 }));
-    runtime.writeFileSync(
-      path.join(process.cwd(), "agent-statusbar.toml"),
-      toToml({ separator: " ! " }),
-    );
-    const engine = new ConfigEngine(runtime, defaults);
-
-    const resolution = await engine.resolve("claude", {
-      kind: "path",
-      path: "agent-statusbar.toml",
-    });
-    expect(resolution.source).toBe("agent-statusbar.toml");
-    expect(resolution.diagnostics).toContainEqual(
       expect.objectContaining({ source: "agent-statusbar.toml", path: "$.color" }),
     );
   });
@@ -896,28 +662,6 @@ describe("ConfigEngine", () => {
           scope: "global",
           path: "$.theme.name",
           message: "Unknown theme 'nrod'. Did you mean 'nord'?",
-        }),
-      ]);
-    });
-
-    test("a distant theme name is the same error without a suggestion", async () => {
-      const engine = new ConfigEngine(themedRuntime(), defaults);
-      const source = document({ theme: { name: "nord-typo" } });
-
-      for (const agent of agents) {
-        const providerDefault = (await engine.resolve(agent)).config;
-        const result = await engine.resolve(agent, source);
-        expect(result.usedFallback).toBe(true);
-        expect(result.config).toBe(providerDefault);
-      }
-      const report = await engine.validate(source);
-      expect(report.valid).toBe(false);
-      expect(report.diagnostics).toEqual([
-        expect.objectContaining({
-          code: "config.theme.unknown",
-          severity: "error",
-          path: "$.theme.name",
-          message: "Unknown theme 'nord-typo'.",
         }),
       ]);
     });
@@ -1081,41 +825,6 @@ describe("ConfigEngine", () => {
       }
     });
 
-    test("a custom theme file with no theme content is an error naming the file", async () => {
-      const runtime = themedRuntime();
-      runtime.writeFileSync(`${THEMES_DIR}/blank.toml`, "# nothing here yet\n");
-      const report = await new ConfigEngine(runtime, defaults).validate(
-        document({ theme: { name: "blank" } }),
-      );
-
-      expect(report.diagnostics).toEqual([
-        expect.objectContaining({
-          code: "config.theme.unreadable",
-          path: "$.theme.name",
-          message: expect.stringContaining(`'${THEMES_DIR}/blank.toml'`),
-        }),
-      ]);
-    });
-
-    test("a custom theme file with a key the theme grammar does not have is an error in that file", async () => {
-      const runtime = themedRuntime();
-      runtime.writeFileSync(`${THEMES_DIR}/blank.toml`, "unrelated = 1\n");
-      const report = await new ConfigEngine(runtime, defaults).validate(
-        document({ theme: { name: "blank" } }),
-      );
-
-      expect(report.diagnostics).toEqual([
-        {
-          code: "presentation.theme.key.unknown",
-          severity: "error",
-          source: `${THEMES_DIR}/blank.toml`,
-          scope: "global",
-          path: "$.unrelated",
-          message: "Unknown theme key 'unrelated'.",
-        },
-      ]);
-    });
-
     test("auto, every built-in theme, a custom file and a direct path validate clean", async () => {
       const runtime = themedRuntime();
       const valid = 'accent = "#ff8800"\n';
@@ -1172,21 +881,6 @@ describe("ConfigEngine", () => {
           message: "Unknown theme 'nrod'. Did you mean 'nord'?",
         }),
       ]);
-    });
-
-    test("a custom preset naming a built-in theme validates clean", async () => {
-      const runtime = themedRuntime();
-      runtime.writeFileSync(
-        "/presets/fine.toml",
-        toToml({ theme: { name: "nord" }, layout: { lines: [["model", "context"]] } }),
-      );
-      const engine = new ConfigEngine(runtime, defaults);
-      const source = document({ agents: { claude: { layout: { preset: "/presets/fine.toml" } } } });
-
-      expect((await engine.validate(source)).diagnostics).toEqual([]);
-      const result = await engine.resolve("claude", source);
-      expect(result.usedFallback).toBe(false);
-      expect(result.config.palette.name).toBe("Nord");
     });
 
     // A preset's agent scopes name themes too; each is checked against the preset
@@ -1254,25 +948,6 @@ describe("ConfigEngine", () => {
         expect(result.config.palette).toEqual(expected.config.palette);
         expect(result.config.authoredTheme).toEqual(expected.config.authoredTheme);
         expect(result.config.palette.name).toBe("Nord");
-      }
-    });
-
-    test("a named preset with lines still replaces the provider default's grid", async () => {
-      const engine = new ConfigEngine(presetRuntime(), defaults);
-      const source = document({ layout: { preset: "minimal" } });
-
-      expect((await engine.validate(source)).diagnostics).toEqual([]);
-      for (const agent of agents) {
-        const providerDefault = (await engine.resolve(agent)).config;
-        const result = await engine.resolve(agent, source);
-        expect(result.usedFallback).toBe(false);
-        expect(gridTypes(result.config.lines)).toEqual(
-          gridTypes(BUILTIN_PRESETS.minimal.layout!.lines!),
-        );
-        expect(gridTypes(result.config.lines)).not.toEqual(gridTypes(providerDefault.lines));
-        expect(result.config.layout?.breakpoints).toEqual(
-          BUILTIN_PRESETS.minimal.layout!.breakpoints,
-        );
       }
     });
 

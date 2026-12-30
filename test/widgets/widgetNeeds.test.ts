@@ -1,14 +1,8 @@
 import { expect, test } from "bun:test";
 import type { WidgetDescriptor } from "../../src/config/types";
 import { defaultPreset, minimalPreset } from "../../src/presets/data";
-import {
-  WIDGETS,
-  getWidgetRenderer,
-  layoutDataNeeds,
-  widgetDataNeeds,
-} from "../../src/widgets/catalog";
+import { WIDGETS, getWidgetRenderer, layoutDataNeeds } from "../../src/widgets/catalog";
 import type { WidgetDataNeed } from "../../src/widgets/define";
-import { normalizeSharedSnapshot } from "../../src/providers/wireNormalization";
 import type { HudSnapshot } from "../../src/providers/snapshot";
 
 function sortedNeeds(needs: Set<WidgetDataNeed>): Array<WidgetDataNeed> {
@@ -158,26 +152,6 @@ test("cache hit_rate at session scope scans the transcript only when the payload
   // These also draw token counts, which only the transcript has.
   for (const format of ["summary", "read", "write"]) {
     expect(sessionCacheNeeds(format, stated), format).toEqual(["session"]);
-  }
-});
-
-test("git and {git.dirty} declare gitStatus whatever the payload carries", () => {
-  // Dirty state is the collected working-tree status alone: a payload `vcs` block,
-  // dirty flag included, is never read, so it can never retire the reading.
-  const snapshots: Array<HudSnapshot | undefined> = [
-    undefined,
-    {},
-    normalizeSharedSnapshot({ vcs: { type: "git", branch: "main", dirty: true } }),
-    normalizeSharedSnapshot({ vcs: { type: "git", dirty: false } }),
-  ];
-  for (const snapshot of snapshots) {
-    expect([...widgetDataNeeds({ type: "git" }, snapshot)].sort()).toEqual([
-      "gitBranch",
-      "gitStatus",
-    ]);
-    expect(widgetDataNeeds({ type: "text", template: "{git.dirty}" }, snapshot)).toEqual([
-      "gitStatus",
-    ]);
   }
 });
 

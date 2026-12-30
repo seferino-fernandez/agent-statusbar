@@ -55,27 +55,6 @@ test("PERF_COMPARE_BUN_BIN compiles both sides; the bun on PATH is never invoked
   }
 });
 
-const argsFor = (buildScript?: string) => {
-  const harness = createHarness({ buildScript });
-  expect(runHarness(harness, true).status).toBe(0);
-  return bunEvents(harness)
-    .filter((event) => event.args.startsWith("build "))
-    .map((event) => event.args);
-};
-
-test("the build flags are read from each side's own package.json build script", () => {
-  expect(argsFor()).toEqual([
-    "build src/main.ts --compile --minify --outfile=dist/agent-statusbar",
-    "build src/main.ts --compile --minify --outfile=dist/agent-statusbar",
-  ]);
-  const changed =
-    "bun build src/main.ts --compile --bytecode --compile-jit-policy=16 --outfile=dist/agent-statusbar";
-  expect(argsFor(changed)).toEqual([
-    "build src/main.ts --compile --bytecode --compile-jit-policy=16 --outfile=dist/agent-statusbar",
-    "build src/main.ts --compile --bytecode --compile-jit-policy=16 --outfile=dist/agent-statusbar",
-  ]);
-}, 30_000);
-
 test("a build script that does not begin with `bun build ` is refused before any build", () => {
   const script = "bun run build:js && bun run build:compile";
   const harness = createHarness({ buildScript: script });

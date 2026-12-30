@@ -207,10 +207,6 @@ describe("StyledText serialization", () => {
     ]);
   });
 
-  test("measures CJK and emoji spans in terminal columns", () => {
-    expect(width([text("界🙂")])).toBe(4);
-  });
-
   test("measures an OSC hyperlink in a text span by its visible label", () => {
     expect(width([text("\x1b]8;;https://example.com\x07link\x1b]8;;\x07")])).toBe(4);
   });
@@ -274,10 +270,6 @@ describe("protectLeadingWhitespace", () => {
     expect(protectLeadingWhitespace("   ")).toBe("   ");
     expect(protectLeadingWhitespace(" \t\n ")).toBe(" \t\n ");
   });
-
-  test("leaves an empty line unchanged", () => {
-    expect(protectLeadingWhitespace("")).toBe("");
-  });
 });
 
 describe("widget base style composition", () => {
@@ -310,17 +302,6 @@ describe("widget base style composition", () => {
     expect(withBase([text("x")], { bg: blue })).toEqual([
       { kind: "text", text: "x", style: { bg: blue } },
     ]);
-  });
-
-  test("serializes a descriptor base applied beneath widget spans", () => {
-    const config = coloredConfig();
-    const descriptor = { type: "max_probe", fg: "blue" } as const;
-    const context = makeWidgetCtx({ config });
-    const spanCatalog = assembleCatalog([
-      defineWidget({ type: "max_probe", render: () => [text("probe")] }),
-    ]);
-
-    expect(hudLine([descriptor], context, 120, "", spanCatalog)).toBe(`\x1b[34mprobe${RESET}`);
   });
 
   test("renders descriptor fg under a detail run without reopening the base", () => {

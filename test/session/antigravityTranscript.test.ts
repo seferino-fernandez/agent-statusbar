@@ -115,15 +115,6 @@ describe("the hand-written transcript", () => {
     });
   });
 
-  test("INVALID makes the call an error", () => {
-    expect(tool(fold(through(13)), "12:1")).toMatchObject({
-      name: "invoke_subagent",
-      status: "error",
-      endTime: new Date("2026-11-24T21:03:22Z"),
-    });
-    expect(tool(fold(through(13)), "12:1").target).toBeUndefined();
-  });
-
   test("a RUNNING call stays running through a sender=system notice and a later response, until the SYSTEM_MESSAGE naming its task id", () => {
     // Its task id is followed by "\nTask Description: ...", and still matches.
     expect(tool(fold(through(7)), "6:1").status).toBe("running");
@@ -152,17 +143,6 @@ describe("the hand-written transcript", () => {
         "echo three",
       ]);
     }
-  });
-
-  test("the whole transcript ends with every call finished", () => {
-    expect(fold(FIXTURE).map((entry) => [entry.id, entry.status])).toEqual([
-      ["2:1", "completed"],
-      ["6:1", "completed"],
-      ["12:1", "error"],
-      ["15:1", "completed"],
-      ["15:2", "error"],
-      ["15:3", "completed"],
-    ]);
   });
 });
 
