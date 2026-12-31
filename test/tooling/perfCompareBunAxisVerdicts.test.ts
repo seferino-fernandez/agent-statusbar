@@ -1,88 +1,25 @@
 /**
- * The verdict a `perf-compare.sh --bun-ref` run reaches, on median instructions.
+ * The other two outcomes of a `perf-compare.sh --bun-ref` run: a neutral verdict, and a refusal when
+ * Hyperfine counts no instructions. The improvement and regression verdicts are in
+ * `perfCompareBunAxisImprovement.test.ts` and `perfCompareBunAxisRegression.test.ts`.
  */
 
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
-import { BUN_AXIS_POLICY } from "../../scripts/perf/performance-comparison";
-import {
-  bunAxis,
-  createHarness,
-  events,
-  readRecord,
-  removeTemporaryRoots,
-} from "../helpers/perfCompare";
+import { expectBunAxisVerdict } from "../helpers/bunAxisVerdict";
+import { bunAxis, createHarness, events, removeTemporaryRoots } from "../helpers/perfCompare";
 
 afterEach(removeTemporaryRoots);
 
-// Per-block instruction counts, ref 1,000,000 throughout, and wall times chosen to point the
-// other way from each instruction verdict, so a wall-time verdict would be the wrong one.
-const verdictCases = [
-  {
-    name: "a median per-block delta of -1.5% is an improvement",
-    tipInstructions: [985_000, 970_000, 999_000],
-    tipMs: 20,
-    deltaPercent: -1.5,
-    improvement: true,
-    regression: false,
-    status: 0,
-  },
-  {
-    name: "+1.5% is a regression, which is recorded and exits nonzero",
-    tipInstructions: [1_015_000, 1_030_000, 1_001_000],
-    tipMs: 5,
-    deltaPercent: 1.5,
-    improvement: false,
-    regression: true,
-    status: 1,
-  },
-  {
-    name: "-0.5% is neutral",
+test("Bun-axis verdict: -0.5% is neutral; wall time does not change it", () => {
+  expectBunAxisVerdict({
+    label: "neutral",
     tipInstructions: [995_000, 990_000, 999_900],
     tipMs: 20,
     deltaPercent: -0.5,
-    improvement: false,
-    regression: false,
     status: 0,
-  },
-];
-for (const verdict of verdictCases) {
-  test(`Bun-axis verdict: ${verdict.name}; wall time does not change it`, () => {
-    const harness = createHarness({
-      timings: {
-        cold: { ref: [10, 10, 10], tip: [verdict.tipMs, verdict.tipMs, verdict.tipMs] },
-        warm: { ref: [10, 10, 10], tip: [verdict.tipMs, verdict.tipMs, verdict.tipMs] },
-        instructions: {
-          cold: { ref: [1_000_000, 1_000_000, 1_000_000], tip: verdict.tipInstructions },
-          warm: { ref: [1_000_000, 1_000_000, 1_000_000], tip: verdict.tipInstructions },
-        },
-      },
-    });
-    const result = bunAxis(harness);
-    const record = readRecord(harness);
-
-    expect(result.status, result.stderr).toBe(verdict.status);
-    expect(record.classification).toBe("acceptance");
-    expect(record.protocol.axis).toBe("bun");
-    for (const name of ["cold", "warm"] as const) {
-      const scenario = record.scenarios[name];
-      expect(scenario.instructions!.blockDeltaPercents).toHaveLength(9);
-      expect(scenario.instructions!.deltaPercent).toBe(verdict.deltaPercent);
-      expect(scenario.acceptance.policy).toEqual(BUN_AXIS_POLICY);
-      expect(scenario.acceptance.repeatableImprovement).toBe(verdict.improvement);
-      expect(scenario.acceptance.regressionNeedsAttention).toBe(verdict.regression);
-      expect(scenario.acceptance.inconclusive).toBeUndefined();
-      // The wall-time aggregate is still computed and recorded as on the commit axis.
-      expect(scenario.aggregate.deltaMs).toBe(verdict.tipMs - 10);
-    }
-    const label = verdict.regression
-      ? "regression"
-      : verdict.improvement
-        ? "improvement"
-        : "neutral";
-    expect(result.stdout).toContain(`; ${label} (paired wall delta median`);
-  }, 30_000);
-}
+  });
+}, 30_000);
 
 test("a Bun-axis run whose Hyperfine reports no instructions records nothing and exits nonzero", () => {
   const harness = createHarness();
