@@ -98,7 +98,7 @@ if [ "\${1:-}" = "build" ]; then
   printf '{"tool":"compiled","bun":"%s","head":"%s","entry":"%s","content":"%s","outfile":"%s"}\\n' "$label" "$(git rev-parse HEAD 2>/dev/null || echo none)" "$entry" "$(cat "$entry" 2>/dev/null || echo missing)" "$outfile" >> "$PERF_TEST_EVENT_LOG"
   mkdir -p "$(dirname "$outfile")"
   if [ "$entry" = src/main.ts ]; then
-    printf '#!/bin/sh\\nexec node "%s/fake-render.cjs"\\n' "$PWD" > "$outfile"
+    cp fake-render.sh "$outfile"
   else
     printf '#!/bin/sh\\nexit 0\\n' > "$outfile"
   fi
@@ -115,6 +115,15 @@ export function git(cwd: string, ...args: Array<string>): string {
 
 function writeExecutable(filePath: string, content: string): void {
   fs.writeFileSync(filePath, content, { mode: 0o755 });
+}
+
+/** Writes what the fake render reads: one file per field of `config`, under `render/`. */
+function writeRenderConfig(repo: string, config: RenderConfig): void {
+  fs.mkdirSync(path.join(repo, "render"), { recursive: true });
+  for (const phase of ["cold", "seed", "warm"] as const) {
+    fs.writeFileSync(path.join(repo, "render", phase), config[phase]);
+  }
+  fs.writeFileSync(path.join(repo, "render", "settlement"), `${config.settlement}\n`);
 }
 
 export function createHarness(options: HarnessOptions = {}): Harness {
@@ -176,56 +185,33 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     warm: "same warm\n",
     settlement: "current",
   };
+  writeRenderConfig(repo, { ...defaultConfig, ...options.ref });
+  // The compiled binary: the fake build copies it to `dist/` in the tree it builds, and it prints that
+  // tree's output for the phase. A shell script because one run starts it 60 times, and a shell
+  // starts in a fraction of the time Node or Bun takes.
   fs.writeFileSync(
-    path.join(repo, "render-config.json"),
-    `${JSON.stringify({ ...defaultConfig, ...options.ref })}\n`,
-  );
-  fs.writeFileSync(
-    path.join(repo, "fake-render.cjs"),
-    `const fs = require("node:fs");
-const path = require("node:path");
-const config = JSON.parse(fs.readFileSync(path.join(__dirname, "render-config.json"), "utf8"));
-const side = process.env.PERF_COMPARE_SIDE;
-const phase = process.env.PERF_COMPARE_PHASE;
-if (process.env.PERF_TEST_EVENT_LOG) {
-  // What the render was actually handed for descriptors 0 and 1. A statusline gets a pipe on both
-  // in production, and the harness handing it \`/dev/null\` instead is not a cosmetic difference:
-  // \`/dev/null\` is a character device, so it passes the terminal guard and hides any work that
-  // only happens when stdout cannot be a terminal.
-  const kind = (fd) => {
-    try {
-      const stat = fs.fstatSync(fd);
-      if (stat.isCharacterDevice()) return "chardev";
-      if (stat.isFIFO()) return "pipe";
-      if (stat.isSocket()) return "socket";
-      if (stat.isFile()) return "file";
-      return "other";
-    } catch {
-      return "closed";
-    }
-  };
-  // The width a Claude render resolves comes from \`COLUMNS\`, so the render records what it was
-  // handed rather than what the harness says it handed.
-  const columns = process.env.COLUMNS ?? null;
-  const columnsOverride = process.env.AGENT_STATUSBAR_COLUMNS ?? null;
-  const configFile = process.env.AGENT_STATUSBAR_CONFIG ?? null;
-  fs.appendFileSync(process.env.PERF_TEST_EVENT_LOG, JSON.stringify({ tool: "render", side, phase, stdin: kind(0), stdout: kind(1), columns, columnsOverride, configFile }) + "\\n");
-}
-if (phase === "seed") {
-  // The store's layout: <AGENT_STATUSBAR_CACHE_DIR>/git-status/<key hash>/<generation>.<owner>.*
-  const root = path.join(process.env.AGENT_STATUSBAR_CACHE_DIR, "git-status");
-  fs.mkdirSync(root, { recursive: true });
-  if (config.settlement === "current" || config.settlement === "claim-owner") {
-    const container = path.join(root, "cache-key");
-    fs.mkdirSync(container, { recursive: true });
-    fs.writeFileSync(path.join(container, "1.claim"), "owner");
-    fs.writeFileSync(path.join(container, "1.00000000-0000-4000-8000-000000000001.owner"), "owner");
-    if (config.settlement === "current") {
-      fs.writeFileSync(path.join(container, "1.00000000-0000-4000-8000-000000000001.result.json"), "{}\\n");
-    }
-  }
-}
-process.stdout.write(config[phase]);
+    path.join(repo, "fake-render.sh"),
+    `#!/bin/sh
+render=\${0%/dist/*}/render
+if [ "$PERF_COMPARE_PHASE" = seed ]; then
+  # The store's layout: <AGENT_STATUSBAR_CACHE_DIR>/git-status/<key hash>/<generation>.<owner>.*
+  root=$AGENT_STATUSBAR_CACHE_DIR/git-status
+  container=$root/cache-key
+  owner=1.00000000-0000-4000-8000-000000000001
+  read -r settlement < "$render/settlement"
+  case $settlement in
+    none) mkdir -p "$root" ;;
+    *)
+      mkdir -p "$container"
+      printf owner > "$container/1.claim"
+      printf owner > "$container/$owner.owner"
+      ;;
+  esac
+  if [ "$settlement" = current ]; then
+    echo '{}' > "$container/$owner.result.json"
+  fi
+fi
+exec cat "$render/$PERF_COMPARE_PHASE"
 `,
   );
 
@@ -241,7 +227,7 @@ printf '{"tool":"codesign","cwd":"%s","args":"%s"}\\n' "$PWD" "$*" >> "$PERF_TES
 
   writeExecutable(
     path.join(fakeBin, "hyperfine"),
-    `#!/usr/bin/env node
+    `#!${process.execPath}
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
@@ -352,10 +338,7 @@ fs.writeFileSync(output, JSON.stringify({
   git(repo, "add", ".");
   git(repo, "commit", "--quiet", "-m", "ref state");
   const ref = git(repo, "rev-parse", "HEAD");
-  fs.writeFileSync(
-    path.join(repo, "render-config.json"),
-    `${JSON.stringify({ ...defaultConfig, ...options.ref, ...options.tip })}\n`,
-  );
+  writeRenderConfig(repo, { ...defaultConfig, ...options.ref, ...options.tip });
   fs.writeFileSync(path.join(repo, "tip-marker.txt"), "tip\n");
   git(repo, "add", "-A");
   git(repo, "commit", "--quiet", "-m", "tip state");
