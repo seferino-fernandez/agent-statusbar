@@ -46,10 +46,12 @@ released binary is compiled, so a defect in Bun's compiler would otherwise first
 not cover `--trim` or `--minify`: only the tests that run `dist/agent-statusbar` do. When it alone
 fails, suspect the compiler before the code.
 
-Both suites run with `bun test --parallel`, one worker process per core. Workers share out test
-files, never the tests inside one, so the slowest file sets the least time a suite can take: split
-one that grows slow by subject, as `test/tooling/perfCompare*.test.ts` are. A test may not depend
-on another file having run, or on having the machine to itself.
+Both suites run with `bun test --parallel=6`: six worker processes, however many cores there are.
+Several checkouts are often tested at once on one machine, where a worker per core holds far more
+memory and finishes no sooner. Workers share out test files, never the tests inside one, so the
+slowest file sets the least time a suite can take: split one that grows slow by subject, as
+`test/tooling/perfCompare*.test.ts` are. A test may not depend on another file having run, or on
+having the machine to itself.
 
 The first step is `bun run hooks`, which runs the builtin file-hygiene hooks of
 [prek](https://github.com/j178/prek) over every file. It skips the three local hooks — `oxfmt`,
